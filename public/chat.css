@@ -1,0 +1,486 @@
+
+/* Chat-first preview, scoped to the explicit ?chats=1 interface. */
+.app[data-chat-preview="1"] .tabbar { display:none; }
+.app[data-chat-preview="1"] .shell {grid-template-columns:72px minmax(0,1fr);gap:0;padding:0;max-width:none;}
+.app[data-chat-preview="1"] .rail {background:#14251f;display:flex;flex-direction:column;gap:4px;padding:8px 2px;position:static;}
+.app[data-chat-preview="1"] .rail .tab-btn {display:flex;min-height:56px;flex-direction:column;justify-content:center;align-items:center;font-size:10px;color:#f5f6f1;letter-spacing:0;}
+.app[data-chat-preview="1"] .rail .tab-btn.is-active {color:#d6f25b;}
+.app[data-chat-preview="1"] .context,.app[data-chat-preview="1"] .timetable {display:none;}
+.app[data-chat-preview="1"][data-tab="today"] .timetable {display:block;}
+.app[data-chat-preview="1"][data-thread-shell="0"] .main {padding:16px;}
+.app[data-thread-shell="1"][data-state="ready"] {
+  height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden;
+}
+.app[data-thread-shell="1"][data-state="ready"] .shell,
+.app[data-thread-shell="1"][data-state="ready"] .main {min-height:0;overflow:hidden;}
+.app[data-thread-shell="1"] .moot-chat {
+  display:grid;grid-template-columns:minmax(260px,30%) minmax(0,1fr);
+  color:var(--moot-ink);height:100%;min-height:0;min-width:0;font-size:1rem;
+}
+.moot-chat h1,.moot-chat h2,.moot-chat p {margin:0;}
+.moot-chat button,.moot-modal button {
+  min-inline-size:44px;min-block-size:44px;border:0;border-radius:10px;background:transparent;color:inherit;
+  padding:6px 10px;cursor:pointer;font:inherit;
+}
+.moot-chat button:focus-visible,.moot-chat input:focus-visible,.moot-chat textarea:focus-visible,.moot-log:focus-visible {
+  outline:2px solid currentColor;outline-offset:-2px;
+}
+.moot-chat button:disabled {cursor:not-allowed;opacity:.65;}
+.moot-chat [hidden],.moot-modal [hidden] {display:none!important;}
+.moot-chat button:hover:not(:disabled),.moot-modal button:hover:not(:disabled) {background:#dbe8dc;color:#14251f;}
+.moot-chat-list {display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;background:var(--moot-surface);border-inline-end:1px solid var(--moot-line);}
+.moot-chat-list > header,.moot-thread-header {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px;min-height:56px;}
+.moot-chat-list h1,.moot-thread-header h2 {font-weight:700;font-size:1.25rem;line-height:1.2;overflow-wrap:anywhere;}
+.moot-chat .moot-new,.moot-chat #moot-send {background:var(--moot-accent);color:white;font-weight:700;}
+.moot-eyebrow,.moot-thread-header p,.moot-row-text small,.moot-row-meta {font-size:.8rem;color:var(--moot-muted);}
+.moot-chat input,.moot-chat textarea,.moot-modal input {
+  color:inherit;background:var(--moot-surface,#fff);font:inherit;
+  border:1px solid var(--moot-line,#ccdad0);border-radius:12px;padding:8px 12px;min-inline-size:0;
+}
+.moot-chat-list > input {margin:6px 12px;min-height:44px;}
+.moot-filters {display:flex;justify-content:space-between;gap:2px;padding:0 8px;overflow-x:auto;}
+.moot-filters button {text-transform:capitalize;font-size:.82rem;}
+.moot-filters button[aria-pressed="true"] {background:var(--moot-out);}
+.moot-rows {list-style:none;margin:0;padding:0;overflow-y:auto;min-height:0;}
+.moot-rows li {min-width:0;}
+.moot-rows button {text-align:start;width:100%;border-radius:0;display:flex;gap:10px;align-items:center;min-height:68px;}
+.moot-rows button[aria-current="true"] {background:var(--moot-out);}
+.moot-rows .avatar {width:44px;height:44px;flex:0 0 44px;}
+.moot-row-text {display:grid;min-width:0;flex:1;}
+.moot-row-text strong,.moot-row-text small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.moot-row-meta {margin-inline-start:auto;text-align:end;display:grid;justify-items:end;gap:4px;}
+.moot-unread {background:var(--moot-accent);font-weight:700;color:white;border-radius:999px;padding:2px 8px;}
+#moot-list-status:not(:empty) {padding:4px 12px;color:var(--moot-muted);font-size:.85rem;}
+.moot-chat-thread {min-height:0;min-width:0;background:var(--moot-canvas);display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;overflow:hidden;}
+.moot-thread-header {background:var(--moot-surface);border-block-end:1px solid var(--moot-line);justify-content:start;}
+.moot-thread-who {flex:1;min-width:0;}
+.moot-back {display:none;}
+.moot-strip {width:100%;display:block;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:1px solid var(--moot-line)!important;}
+.moot-log {min-height:0;min-inline-size:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 12px;}
+.moot-log-records {display:flex;flex-direction:column;gap:7px;}
+.moot-history-controls {text-align:center;}
+.moot-day,.moot-empty {align-self:center;text-align:center;padding:8px 14px;color:var(--moot-muted);font-size:.84rem;}
+.moot-divider {font-weight:bold;}
+.moot-log .msg {
+  align-self:flex-start;max-inline-size:min(84%,40rem);min-inline-size:0;padding:9px 12px;font-size:1rem;
+  color:var(--moot-ink);background:var(--moot-surface);border-radius:14px;border:1px solid var(--moot-line);
+  box-shadow:none;position:relative;
+}
+.moot-log .msg--you {align-self:flex-end;background:var(--moot-out);}
+.moot-log .msg--summary,.moot-log .msg--reminder {align-self:center;max-inline-size:95%;}
+.moot-log .msg-head {padding-inline-end:42px;}
+.moot-log .msg-head .avatar {display:none;}
+.moot-log .msg-head .msg-author {font-size:.88rem;}
+.moot-log .msg-time {color:var(--moot-muted);font-size:.78rem;}
+.moot-log .msg-text {white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext;}
+.moot-log .moot-grouped {margin-block-start:-4px;}
+.moot-log .moot-grouped .msg-author,.moot-log .moot-grouped .msg-head .badge {display:none;}
+.moot-log .moot-message-menu {position:static;}
+.moot-message-menu summary {list-style:none;position:absolute;inset-inline-end:0;inset-block-start:0;display:grid;place-items:center;min-width:44px;min-height:44px;cursor:pointer;}
+.moot-message-menu summary::-webkit-details-marker {display:none;}
+.moot-message-menu[open] .msg-actions {opacity:1;visibility:visible;display:flex;flex-wrap:wrap;background:var(--moot-surface);}
+.moot-message-menu button {font-size:.9rem;}
+.moot-chat-thread > footer {
+  display:grid;gap:4px;background:var(--moot-surface);border-block-start:1px solid var(--moot-line);
+  padding:4px 12px calc(8px + env(safe-area-inset-bottom));
+}
+#moot-compose {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px;}
+#moot-compose textarea {display:block;min-height:44px;max-block-size:8rem;resize:none;line-height:1.4;}
+#moot-jump {justify-self:end;background:var(--moot-out);}
+.moot-thread-status:not(:empty) {font-size:.84rem;color:var(--moot-muted);padding:4px;}
+#moot-reply {display:flex;align-items:center;justify-content:space-between;}
+.moot-modal form,.moot-detail-actions,.moot-secondary {display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+@media (min-width:760px) {.moot-log .msg {max-inline-size:min(74%,40rem);}}
+@media (max-width:759px) {
+  .app[data-chat-preview="1"] .shell {grid-template-columns:minmax(0,1fr);padding:0;}
+  .app[data-chat-preview="1"] .rail {display:none;}
+  .app[data-chat-preview="1"] .tabbar {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));}
+  .app[data-chat-preview="1"] .tabbar .tab-btn {font-size:.7rem;min-height:48px;}
+  .app[data-thread-shell="1"][data-state="ready"] {grid-template-rows:auto minmax(0,1fr) auto;}
+  .app[data-thread-shell="1"] .tabbar {position:static;}
+  .app[data-thread-shell="1"]:has(.moot-chat[data-thread="true"]) .tabbar {display:none;}
+  .app[data-thread-shell="1"] .moot-chat {grid-template-columns:minmax(0,1fr);}
+  .moot-chat[data-thread="true"] .moot-chat-list,.moot-chat:not([data-thread="true"]) .moot-chat-thread {display:none;}
+  .moot-back {display:block;}
+  .moot-thread-header {padding:4px 6px;gap:3px;}
+  .moot-thread-header h2 {font-size:1rem;}
+}
+
+.moot-thread-detail {min-width:0;overflow-y:auto;overscroll-behavior:contain;border-inline-start:1px solid var(--moot-line);background:var(--moot-surface);padding:8px 14px;}
+.moot-thread-detail header {display:flex;justify-content:space-between;align-items:center;gap:8px;}
+.moot-thread-detail h2 {font-size:1rem;}
+.moot-thread-detail h3,.moot-thread-detail p {margin-block:10px;}
+.moot-thread-detail p,.moot-instructions,.moot-forward-preview {white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext;}
+.moot-forward-preview {margin:8px 0;max-height:45vh;overflow:auto;}
+#moot-results {max-height:52vh;overflow:auto;}
+.moot-modal form select {min-height:44px;max-width:100%;}
+.moot-quote {text-align:start;max-width:100%;overflow-wrap:anywhere;}
+@media (min-width:1260px) {
+  .app[data-thread-shell="1"] .moot-chat[data-details="true"] {grid-template-columns:320px minmax(0,1fr) 320px;}
+}
+@media (max-width:1259px) {.moot-thread-detail {display:none!important;}}
+@media (max-width:480px) {
+  #moot-return-search {min-width:44px;font-size:.7rem;padding:4px;}
+}
+
+/* The Meetings root owns agenda, attendance, and update controls. */
+.app[data-chat-preview="1"][data-tab="today"] .context {display:flex;flex-direction:column;padding:16px;min-inline-size:0;}
+@media (min-width:1020px) {.app[data-chat-preview="1"][data-tab="today"] .shell {grid-template-columns:72px minmax(0,1fr) minmax(280px,330px);}}
+@media (max-width:1019px) {.app[data-chat-preview="1"][data-tab="today"] .context {grid-column:2;}}
+@media (max-width:759px) {.app[data-chat-preview="1"][data-tab="today"] .context {grid-column:1;}}
+
+/* Stretch every level of the bounded Chats shell. Legacy .shell uses auto
+   inline margins and align-items:start, which otherwise shrink this grid. */
+.app[data-chat-preview="1"][data-thread-shell="1"][data-state="ready"] {
+  inline-size:100%;
+  min-block-size:0;
+  block-size:100vh;
+  block-size:100dvh;
+  background:#14251f;
+}
+body:has(> .app[data-chat-preview="1"][data-thread-shell="1"][data-state="ready"]) {
+  min-block-size:0;
+  overflow:hidden;
+}
+.app[data-chat-preview="1"][data-thread-shell="1"][data-state="ready"] > .topbar {
+  position:relative;
+  inset:auto;
+}
+.app[data-chat-preview="1"][data-thread-shell="1"][data-state="ready"] > .shell {
+  margin:0;
+  inline-size:100%;
+  min-inline-size:0;
+  min-block-size:0;
+  align-items:stretch;
+  align-self:stretch;
+  grid-template-rows:minmax(0,1fr);
+}
+.app[data-chat-preview="1"][data-thread-shell="1"][data-state="ready"] > .shell > .main {
+  display:grid;
+  grid-template-rows:minmax(0,1fr);
+  gap:0;
+  padding:0;
+  min-inline-size:0;
+  min-block-size:0;
+  align-self:stretch;
+}
+.app[data-chat-preview="1"][data-thread-shell="1"][data-state="ready"] .moot-chat {
+  block-size:auto;
+  min-block-size:0;
+  align-self:stretch;
+}
+.app[data-chat-preview="1"] :is(.rail,.tabbar) {
+  --moot-nav-bg:#14251f;
+  --moot-nav-fg:#f5f6f1;
+  --moot-nav-hover:#304d3f;
+  --moot-nav-current:#294335;
+  --moot-nav-accent:#d6f25b;
+  background:var(--moot-nav-bg);
+}
+.app[data-chat-preview="1"] :is(.rail,.tabbar) .tab-btn {
+  appearance:none;
+  align-items:center;
+  justify-content:center;
+  min-inline-size:44px;
+  min-block-size:48px;
+  border:0;
+  border-radius:10px;
+  padding:5px 2px;
+  color:var(--moot-nav-fg);
+  background:var(--moot-nav-bg);
+  font-size:.75rem;
+  font-weight:650;
+  line-height:1.2;
+  text-transform:none;
+  text-align:center;
+  letter-spacing:0;
+  cursor:pointer;
+}
+.app[data-chat-preview="1"] :is(.rail,.tabbar) .tab-btn:hover:not(:disabled) {
+  color:var(--moot-nav-fg);
+  background:var(--moot-nav-hover);
+}
+.app[data-chat-preview="1"] :is(.rail,.tabbar) .tab-btn:is(.is-active,[aria-current="page"]) {
+  color:var(--moot-nav-accent);
+  background:var(--moot-nav-current);
+  box-shadow:inset 0 0 0 1px #688273;
+}
+.app[data-chat-preview="1"] :is(.rail,.tabbar) .tab-btn:focus-visible {
+  outline:2px solid var(--moot-nav-accent);
+  outline-offset:-3px;
+}
+.app[data-chat-preview="1"] :is(.rail,.tabbar) .tab-btn:disabled {
+  color:#aebeb1;
+  background:var(--moot-nav-bg);
+  cursor:not-allowed;
+}
+.app[data-chat-preview="1"] :is(.rail,.tabbar) .tab-btn .icon {inline-size:19px;block-size:19px;}
+.app[data-chat-preview="1"] :is(.rail,.tabbar) .tab-btn .tab-badge {
+  background:var(--moot-nav-accent);
+  color:var(--moot-nav-bg);
+  border-radius:999px;
+  min-inline-size:1.15em;
+  padding:2px 3px;
+  line-height:1;
+}
+.app[data-chat-preview="1"][data-thread-shell="1"] .rail {overflow-y:auto;}
+.app[data-chat-preview="1"] .moot-chat .moot-new:hover:not(:disabled),
+.app[data-chat-preview="1"] .moot-chat #moot-send:hover:not(:disabled) {
+  color:#fff;
+  background:#10482f;
+}
+.app[data-chat-preview="1"] .moot-chat #moot-send:disabled {
+  color:var(--moot-muted);
+  background:var(--moot-out);
+  opacity:1;
+}
+@media (max-width:759px) {
+  .app[data-chat-preview="1"][data-thread-shell="1"][data-state="ready"] > .tabbar {
+    inset:auto;
+    box-shadow:none;
+  }
+  .app[data-chat-preview="1"][data-thread-shell="1"][data-state="ready"] .moot-chat-thread > footer {
+    padding-block-end:calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+  .app[data-chat-preview="1"][data-thread-shell="0"][data-state="ready"] > .shell {
+    /* Other tabs remain ordinary document pages, with clearance for fixed nav. */
+    padding-block-end:calc(68px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* In an open conversation, announcements cannot cover or intercept Send.
+   Anchor to the full footer, so drafts, reply context, or safe-area padding
+   can grow naturally. Browsers without anchors use the upper log area. */
+.app[data-chat-preview="1"][data-state="ready"][data-thread-shell="1"] .moot-chat-thread > footer {
+  anchor-name: --moot-chat-footer;
+}
+@media (min-width:760px) {
+  .app[data-chat-preview="1"][data-state="ready"][data-thread-shell="1"]:has(#moot-compose:not([hidden])) ~ #toast-root {
+    inset-inline: auto max(16px, env(safe-area-inset-right, 0px));
+    inset-block: calc(5.5rem + env(safe-area-inset-top, 0px)) auto;
+  }
+  .app[data-chat-preview="1"][data-state="ready"][data-thread-shell="1"]:has(#moot-compose:not([hidden])) ~ #toast-root > .toast {
+    pointer-events: none;
+  }
+}
+@media (max-width:759px) {
+  .app[data-chat-preview="1"][data-state="ready"][data-thread-shell="1"]:has(.moot-chat[data-thread="true"] #moot-compose:not([hidden])) ~ #toast-root {
+    inset-inline: auto max(16px, env(safe-area-inset-right, 0px));
+    inset-block: calc(5.5rem + env(safe-area-inset-top, 0px)) auto;
+  }
+  .app[data-chat-preview="1"][data-state="ready"][data-thread-shell="1"]:has(.moot-chat[data-thread="true"] #moot-compose:not([hidden])) ~ #toast-root > .toast {
+    pointer-events: none;
+  }
+}
+@supports (position-anchor: --moot-chat-footer) and (bottom: anchor(top)) {
+  @media (min-width:760px) {
+    .app[data-chat-preview="1"][data-state="ready"][data-thread-shell="1"]:has(#moot-compose:not([hidden])) ~ #toast-root {
+      position-anchor: --moot-chat-footer;
+      inset-block: auto calc(anchor(top, 144px) + 12px);
+    }
+  }
+  @media (max-width:759px) {
+    .app[data-chat-preview="1"][data-state="ready"][data-thread-shell="1"]:has(.moot-chat[data-thread="true"] #moot-compose:not([hidden])) ~ #toast-root {
+      position-anchor: --moot-chat-footer;
+      inset-block: auto calc(anchor(top, 144px) + 12px);
+    }
+  }
+}
+
+/* Chats appearance. Only the opted-in workspace and its own dialogs receive
+   these data attributes; classic views and the sign-in screen keep their CSS. */
+[data-moot-mode][data-moot-accent] {
+  --moot-green-canvas:#f5f6f1;
+  --moot-green-night:#101b18;
+  --moot-brand-canvas:var(--moot-green-canvas);
+  --moot-brand-night:var(--moot-green-night);
+  --moot-brand-night-card:#1b2b25;
+  --moot-brand-pale:#dbf3e3;
+  --moot-brand-deep:#235841;
+  --moot-brand-action:#176044;
+  --moot-brand-action-hover:#10482f;
+  --moot-brand-bg:#14251f;
+  --moot-brand-fg:#f5f6f1;
+  --moot-brand-bright:#d6f25b;
+  --moot-brand-hover:#304d3f;
+  --moot-brand-current:#294335;
+  --moot-brand-edge:#688273;
+  --moot-mode-scheme:light;
+  --moot-ink:#14251f;
+  --moot-muted:#4e6259;
+  --moot-line:#ccdad0;
+  --moot-control-edge:#64756e;
+  --moot-canvas:var(--moot-brand-canvas);
+  --moot-surface:#fff;
+  --moot-out:var(--moot-brand-pale);
+  --moot-accent:var(--moot-brand-action);
+  --moot-focus:var(--moot-brand-action);
+  --moot-warn:#9c322c;
+}
+[data-moot-mode][data-moot-accent="ocean"] {
+  --moot-brand-canvas:#edf4fc;
+  --moot-brand-night:#121c2b;
+  --moot-brand-night-card:#1b293b;
+  --moot-brand-pale:#d9ebff;
+  --moot-brand-deep:#254b72;
+  --moot-brand-action:#1d548c;
+  --moot-brand-action-hover:#153c67;
+  --moot-brand-bg:#182a42;
+  --moot-brand-fg:#f0f6ff;
+  --moot-brand-bright:#a9dcff;
+  --moot-brand-hover:#334f6c;
+  --moot-brand-current:#2b4560;
+  --moot-brand-edge:#7995ad;
+}
+[data-moot-mode][data-moot-accent="plum"] {
+  --moot-brand-canvas:#f7eef7;
+  --moot-brand-night:#231927;
+  --moot-brand-night-card:#312338;
+  --moot-brand-pale:#f2def1;
+  --moot-brand-deep:#603e63;
+  --moot-brand-action:#6a3d79;
+  --moot-brand-action-hover:#4c295b;
+  --moot-brand-bg:#302139;
+  --moot-brand-fg:#fff3ff;
+  --moot-brand-bright:#ffcef2;
+  --moot-brand-hover:#563b62;
+  --moot-brand-current:#493252;
+  --moot-brand-edge:#a482aa;
+}
+[data-moot-mode][data-moot-accent="amber"] {
+  --moot-brand-canvas:#f9f1e5;
+  --moot-brand-night:#251b13;
+  --moot-brand-night-card:#33271c;
+  --moot-brand-pale:#fae6bf;
+  --moot-brand-deep:#654420;
+  --moot-brand-action:#884514;
+  --moot-brand-action-hover:#62320f;
+  --moot-brand-bg:#322518;
+  --moot-brand-fg:#fff6e8;
+  --moot-brand-bright:#ffdaaa;
+  --moot-brand-hover:#5a422c;
+  --moot-brand-current:#4d3927;
+  --moot-brand-edge:#a68c70;
+}
+[data-moot-mode="dark"][data-moot-accent] {
+  --moot-mode-scheme:dark;
+  --moot-ink:#f0f5f1;
+  --moot-muted:#c5d5ce;
+  --moot-line:#4a5d54;
+  --moot-control-edge:#90a29a;
+  --moot-canvas:var(--moot-brand-night);
+  --moot-surface:var(--moot-brand-night-card);
+  --moot-out:var(--moot-brand-deep);
+  --moot-focus:var(--moot-brand-bright);
+  --moot-warn:#ffb6ac;
+}
+@media (prefers-color-scheme: dark) {
+  [data-moot-mode="system"][data-moot-accent] {
+    --moot-mode-scheme:dark;
+    --moot-ink:#f0f5f1;
+    --moot-muted:#c5d5ce;
+    --moot-line:#4a5d54;
+    --moot-control-edge:#90a29a;
+    --moot-canvas:var(--moot-brand-night);
+    --moot-surface:var(--moot-brand-night-card);
+    --moot-out:var(--moot-brand-deep);
+    --moot-focus:var(--moot-brand-bright);
+    --moot-warn:#ffb6ac;
+  }
+}
+.app[data-chat-preview="1"][data-thread-shell="1"][data-moot-mode] {
+  background:var(--moot-brand-bg);
+}
+.app[data-chat-preview="1"][data-thread-shell="1"][data-moot-mode] > .topbar {
+  --lime:var(--moot-brand-bright);
+  --paper:var(--moot-brand-fg);
+  background:var(--moot-brand-bg);
+  color:var(--moot-brand-fg);
+}
+.app[data-chat-preview="1"][data-thread-shell="1"][data-moot-mode] :is(.rail,.tabbar) {
+  --moot-nav-bg:var(--moot-brand-bg);
+  --moot-nav-fg:var(--moot-brand-fg);
+  --moot-nav-hover:var(--moot-brand-hover);
+  --moot-nav-current:var(--moot-brand-current);
+  --moot-nav-accent:var(--moot-brand-bright);
+}
+.app[data-chat-preview="1"][data-thread-shell="1"][data-moot-mode] :is(.rail,.tabbar) .tab-btn:is(.is-active,[aria-current="page"]) {
+  box-shadow:inset 0 0 0 1px var(--moot-brand-edge);
+}
+.app[data-thread-shell="1"][data-moot-mode] .moot-chat,
+#modal-root[data-moot-mode] .modal:has(.moot-modal) {
+  color-scheme:var(--moot-mode-scheme);
+  --ink:var(--moot-ink);
+  --ink-soft:var(--moot-ink);
+  --muted:var(--moot-muted);
+  --line:var(--moot-line);
+  --line-strong:var(--moot-control-edge);
+  --card-strong:var(--moot-surface);
+  --paper-2:var(--moot-canvas);
+  --forest:var(--moot-focus);
+  --lime-soft:var(--moot-out);
+  --danger:var(--moot-warn);
+}
+#modal-root[data-moot-mode] .modal:has(.moot-modal) {
+  color:var(--moot-ink);
+  background:var(--moot-surface);
+  border-color:var(--moot-control-edge);
+}
+#toast-root[data-moot-mode] .toast {
+  background:var(--moot-brand-bg);
+  color:var(--moot-brand-fg);
+  border-inline-start-color:var(--moot-brand-bright);
+}
+#toast-root[data-moot-mode] .toast--error {border-inline-start-color:#ff988b;}
+[data-moot-mode] :is(.moot-chat,.moot-modal) :is(input,textarea,select) {
+  color:var(--moot-ink);
+  background:var(--moot-surface);
+  border:1px solid var(--moot-control-edge);
+}
+[data-moot-mode] :is(.moot-chat,.moot-modal) :is(input,textarea)::placeholder {color:var(--moot-muted);opacity:1;}
+[data-moot-mode] :is(.moot-chat,.moot-modal) :is(button,textarea,input,select,summary,.moot-log):focus-visible {
+  outline:2px solid var(--moot-focus);
+  outline-offset:-2px;
+}
+[data-moot-mode] :is(.moot-chat,.moot-modal) button:hover:not(:disabled) {color:var(--moot-ink);background:var(--moot-out);}
+.app[data-chat-preview="1"][data-moot-mode] .moot-chat :is(.moot-new,#moot-send):hover:not(:disabled) {
+  background:var(--moot-brand-action-hover);
+  color:#fff;
+}
+.app[data-moot-mode] .moot-log :is(.msg--summary,.msg--reminder) {
+  background:var(--moot-out);
+  color:var(--moot-ink);
+}
+.app[data-moot-mode] .moot-log .msg--summary :is(.msg-text,.msg-author,.msg-time,.reply-to,.msg-action,.badge) {
+  color:var(--moot-ink);
+}
+.app[data-moot-mode] .moot-log .msg--summary .badge {background:var(--moot-surface);border-color:var(--moot-line);}
+.app[data-moot-mode] .moot-log .poll-opt {background:var(--moot-surface);border-color:var(--moot-control-edge);}
+.app[data-moot-mode] .moot-log :is(.poll-opt,.reaction-chip).is-mine {background:var(--moot-out);border-color:var(--moot-focus);}
+.app[data-moot-mode] .moot-log .badge--owner {background:var(--moot-brand-bg);color:var(--moot-brand-bright);}
+.app[data-moot-mode] .moot-log .badge--you {background:var(--moot-brand-bright);color:var(--moot-brand-bg);}
+.moot-appearance h2 {font-size:1.125rem;margin-block-end:4px;}
+.moot-appearance-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 15rem),1fr));gap:12px;margin-block-start:12px;}
+.moot-appearance-fields select {min-block-size:44px;min-inline-size:0;}
+.moot-appearance-fields select:focus-visible {outline:2px solid var(--forest);outline-offset:2px;}
+#moot-appearance-status:not(:empty) {margin-block-start:8px;}
+
+/* Summary cards use the same foreground as the current mode, not the
+   classic light-on-pine reaction controls. */
+.app[data-moot-mode] .moot-log .msg--summary .reaction-chip {
+  color:var(--moot-ink);
+  background:var(--moot-surface);
+  border-color:var(--moot-control-edge);
+}
+.app[data-moot-mode] .moot-log .msg--summary .reaction-chip.is-mine {
+  color:var(--moot-ink);
+  background:var(--moot-out);
+  border-color:var(--moot-focus);
+}
+.app[data-moot-mode] .moot-log .msg--summary .react-menu[open] > summary {
+  color:var(--moot-brand-bright);
+  background:var(--moot-brand-bg);
+}
+
+#moot-recovery-actions:empty, #moot-recovery-actions:not(:has(button:not([hidden]))) {display:none;}
+#moot-recovery-actions {display:flex;flex-wrap:wrap;gap:4px;}

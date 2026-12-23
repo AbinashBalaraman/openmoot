@@ -1,0 +1,11 @@
+{
+  "version": "APPROVED_LOCAL_FFMPEG_VERSION",
+  "tools": {
+    "ffmpeg": {"path": "/usr/bin/ffmpeg", "sha256": "APPROVED_SHA256"},
+    "ffprobe": {"path": "/usr/bin/ffprobe", "sha256": "APPROVED_SHA256"},
+    "bwrap": {"path": "/usr/bin/bwrap", "sha256": "APPROVED_SHA256"},
+    "unshare": {"path": "/usr/bin/unshare", "sha256": "APPROVED_SHA256"},
+    "prlimit": {"path": "/usr/bin/prlimit", "sha256": "APPROVED_SHA256"}
+  },
+  "distro_library_aliases": []
+}

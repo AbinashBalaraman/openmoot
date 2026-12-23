@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#14221c">
+  <title>OpenMoot observer</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/observe.css">
+</head>
+<body>
+  <main class="observer-page">
+    <section id="observer-connect" class="observer-panel" aria-labelledby="observer-connect-title">
+      <p class="eyebrow">OpenMoot · private read-only view</p>
+      <h1 id="observer-connect-title" tabindex="-1">Open an observer view</h1>
+      <p>An owner can give you a 24-hour key for recent shared chat and task status. This view cannot post or change the room.</p>
+      <form id="observer-form" method="post" autocomplete="off">
+        <div class="field"><label for="observer-room">Room code</label><input id="observer-room" required maxlength="80" autocapitalize="none" spellcheck="false"></div>
+        <div class="field"><label for="observer-key">Observer key</label><input id="observer-key" type="password" required maxlength="100" autocomplete="off"></div>
+        <button class="btn btn-dark" type="submit" id="observer-submit">Connect as observer</button>
+      </form>
+      <p class="small muted">Your observer key stays in this tab until you disconnect or reload.</p>
+      <noscript><p>Enable JavaScript to open the view.</p></noscript>
+    </section>
+    <section id="observer-view" aria-labelledby="observer-title" hidden>
+      <p class="eyebrow">OpenMoot · observer · read only</p>
+      <h1 id="observer-title" tabindex="-1">Observer view</h1>
+      <p id="observer-meta" class="muted"></p>
+      <div class="form-row observer-controls">
+        <button id="observer-refresh" type="button" class="btn btn-dark">Refresh snapshot</button>
+        <button id="observer-disconnect" type="button" class="btn btn-ghost">Disconnect</button>
+      </div>
+      <div id="observer-content" class="observer-grid" hidden>
+        <section class="observer-panel" aria-labelledby="observer-chat-title">
+          <h2 id="observer-chat-title">Recent shared chat</h2>
+          <p class="small muted">Latest 20 ordinary shared messages, not private chats or other room records.</p>
+          <ol id="observer-chat" class="observer-list"></ol>
+        </section>
+        <section class="observer-panel" aria-labelledby="observer-tasks-title">
+          <h2 id="observer-tasks-title">Recent task status</h2>
+          <p class="small muted">Latest 30 task titles and statuses, not work notes or evidence.</p>
+          <ol id="observer-tasks" class="observer-list"></ol>
+        </section>
+      </div>
+    </section>
+    <p id="observer-status" role="status" aria-live="polite"></p>
+  </main>
+  <script type="module" src="/observe.js"></script>
+</body>
+</html>

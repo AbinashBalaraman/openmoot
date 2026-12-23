@@ -1,0 +1,25 @@
+node_modules/
+data/
+*.db
+*.db-shm
+*.db-wal
+.env
+.DS_Store
+coverage/
+target/
+
+__pycache__/
+*.pyc
+
+# Local state and private operator artifacts must not be committed.
+*.sqlite
+*.sqlite3
+*.sqlite*-[a-z]*
+*.cms
+*.p12
+*.pfx
+*.pem
+*.key
+.env.*
+secrets/
+backups/

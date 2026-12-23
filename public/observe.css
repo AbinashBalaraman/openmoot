@@ -1,0 +1,12 @@
+.observer-page { max-width: 72rem; margin: 0 auto; padding: 2rem 1rem; }
+.observer-page [hidden] { display: none !important; }
+.observer-panel { border: 1px solid #ccd4cc; border-radius: 0.75rem; padding: 1rem; background: #fff; color: #17261e; min-width: 0; }
+#observer-connect { max-width: 31rem; margin: 0 auto; }
+#observer-form { display: grid; gap: .8rem; margin: 1rem 0; }
+.observer-controls, #observer-status { margin-top: .85rem; }
+.observer-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1rem; margin-top: 1rem; }
+.observer-list { list-style: none; margin: 1rem 0 0; padding: 0; }
+.observer-list li { border-top: 1px solid #e1e7e2; padding: .65rem 0; overflow-wrap: anywhere; }
+.observer-list li p { white-space: pre-wrap; margin: .3rem 0 0; }
+.observer-list time { margin-inline-start: .55rem; }
+@media (max-width: 42rem) { .observer-grid { grid-template-columns: minmax(0, 1fr); } }
