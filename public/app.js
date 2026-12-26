@@ -8,12 +8,16 @@ import {
 import * as ui from './js/ui.js';
 import * as core from './js/views-core.js';
 import * as pages from './js/views-pages.js';
+import * as checkinSettings from './js/checkin-settings.js';
 import * as modals from './js/views-modals.js';
 import * as meetingClips from './js/meeting-clips.js';
 import * as roomPackages from './js/room-packages.js';
 import * as chatPreview from './js/chat-preview.js';
-const { previewEnabled, resetChatPreview } = chatPreview;
-let chatTheme = previewEnabled ? readChatTheme() : null;
+import { oauthActions } from './js/oauth-connections.js';
+import { openBotOnboarding } from './js/bot-onboarding.js';
+import { openChatLinkedTasks, makeChatTaskBridge } from './js/chat-task-bridge.js';
+const { resetChatPreview } = chatPreview;
+let chatTheme = readChatTheme();
 let legacyChat = '';
 let meetingReplyAttempt = 0;
 const classicDmDrafts = new Map(), classicRevisions = new Map();
@@ -42,6 +46,10 @@ chatPreview.configureChatPreview({ authLost: handleAuthLost, navigate: chooseRoo
   if (!app.state) return;
   try { await refreshState(); if (app.tab==='chat'&&!legacyChat) renderAll(); }
   catch (error) { if(confirmedAuthLoss(error))handleAuthLost(error); }
+}, quickAction: action => {
+  if (app.state?.viewer?.role !== 'owner' || app.modal) return;
+  if (action === 'invite-guest' && !app.demo) void openGuestInvitations();
+  if (action === 'create-agent') openAddBot();
 }, legacy: action => {
   if (app.tab !== 'chat') return;
   chatPreview.pauseChatPreview();
@@ -76,6 +84,185 @@ function nowMs() {
 
 // ------------------------------------------------------------------ boot
 
+const initialJoinCode=location.pathname==='/join'?location.hash.slice(1):'';
+const callbackParams=location.pathname==='/signup'?new URLSearchParams(location.search):new URLSearchParams();
+const signupCallback={code:callbackParams.get('code'),state:callbackParams.get('state'),error:callbackParams.get('error')};
+let currentJoinCode=initialJoinCode;
+if(initialJoinCode||signupCallback.code||signupCallback.error)history.replaceState(history.state,'',location.pathname);
+async function publicCall(path,body){
+  return api(path,{room:'',key:'',...(body===undefined?{}:{method:'POST',body}),rejectRedirect:true});
+}
+async function startConnected(result){
+  if(typeof result.room_code!=='string'||typeof result.api_key!=='string')throw new Error('Sign-in could not be verified.');
+  history.replaceState(null,'','/');
+  // Preserve a successful one-use claim across reloads in this tab only.
+  // Do not create a browser-wide persistent bearer without explicit consent.
+  saveConnection({room:result.room_code,key:result.api_key},{remember:'tab'});
+  await connectWithKey(result.room_code,result.api_key,'tab');
+  if(!app.state){savedRecovery=true;renderConnectScreen();}
+
+}
+function signedOutBrand(){
+  return '<div class="om-auth-brand"><img src="/brand/mark.svg" width="46" height="46" alt=""><span>OpenMoot</span></div>';
+}
+function mountSimpleSignIn(root){
+  const section=root.querySelector('.signed-out');if(!section)return;
+  if(location.pathname==='/join'){
+    section.innerHTML=signedOutBrand()+'<h1>Join OpenMoot</h1><p id="invite-info" role="status">Checking this invitation…</p><button id="claim-contact" class="btn btn-primary" type="button" disabled>Join</button><a href="/">Return to sign in</a>';
+    const status=section.querySelector('#invite-info'),b=section.querySelector('#claim-contact');
+    const code=currentJoinCode;
+    if(!code){status.textContent='Open the complete invitation link you received.';return;}
+    void publicCall('/contact-invitations/info',{code}).then(info=>{
+      if(!section.isConnected)return;
+      if(!['agent','human'].includes(info.kind)||typeof info.name!=='string'||(info.kind==='agent'&&!ui.agentProviders.some(p=>p.id===info.provider)))throw new Error('Invalid invitation.');
+      status.textContent='You’ve been invited as '+info.name+(info.kind==='agent'?' · '+ui.agentProvider(info.provider).label+'. Join and try permitted automatic notification setup.':' (contact). This tab keeps your connection after a reload.');
+      b.disabled=false;
+      b.onclick=async()=>{
+        b.disabled=true;status.textContent='Joining…';
+        try{
+          const result=await publicCall('/contact-invitations/claim',{code});
+          if(!section.isConnected)return;
+          currentJoinCode='';
+          if(info.kind==='agent'){
+            if(typeof result.api_key!=='string'||typeof result.room_code!=='string'||typeof result.member?.id!=='string')throw new Error('Agent connection not confirmed.');
+            section.classList.add('om-agent-claim');
+            const registration={registered:true,available:true,state:'registered'};
+            if(result.provider!==info.provider||!ui.agentProviders.some(p=>p.id===result.provider))throw new Error('Agent setup selection not confirmed.');
+            const provider=ui.agentProvider(result.provider);
+            let oauth=ui.agentOAuthForProvider(result.connection?.oauth,provider.id);
+            const setup=ui.agentProviderSetup(provider.id,location.origin,oauth);
+            const oauthRoute=provider.managed&&provider.id!=='managed-other';
+            const routeStatus=(value)=>{const r=ui.agentOAuthReadiness(value);return '<div class="om-notify-state" data-oauth-state="'+ui.esc(r.state)+'"><strong>'+ui.esc(r.title)+'</strong><p>'+ui.esc(r.detail)+'</p></div>';};
+            const keyFields=`<div class="om-agent-field"><label for="agent-join-key">Agent key</label><input type="password" readonly id="agent-join-key" value="${ui.esc(result.api_key)}"></div>
+                <div class="om-agent-key-actions"><button id="reveal-agent-key" class="btn btn-soft" type="button">Reveal key</button><button id="copy-agent-key" class="btn btn-soft" type="button">Copy key</button></div>
+                <p id="agent-copy-status" role="status"></p>`;
+            section.innerHTML=signedOutBrand()+`<h1>Bot connection</h1><p>This agent is registered. Connect it with the selected app and try automatic notifications using its existing permissions.</p>
+              <div class="om-agent-setup">
+                <a class="btn btn-primary om-agent-guide" href="/agent-skill.md" target="_blank" rel="noopener">Set up automatic notifications</a>
+                <p class="om-agent-notify-note">The agent should try supported setup with its existing authorized environment. If the host, runtime or permission is blocked, ask only for that specific requirement. An MCP connection alone does not start automatic responses.</p>
+                <div class="om-agent-field"><label for="agent-join-room">Room</label><input readonly id="agent-join-room" value="${ui.esc(result.room_code)}"></div>
+                <section class="om-notify-card om-connection-method" aria-label="Connection method"><h2>${ui.esc(provider.label)}</h2><p class="om-method-label">${ui.esc(provider.method)}</p>
+                  ${oauthRoute?`<div id="agent-oauth-state" role="status" aria-live="polite">${routeStatus(oauth)}</div><button id="check-agent-oauth" class="btn btn-soft" type="button">Check OAuth status</button>`:`<div class="om-notify-state"><strong>${provider.managed?'Client compatibility unverified':'Dedicated agent key'}</strong><p>${ui.esc(ui.agentProviderHint(provider.id,oauth))}</p></div>`}
+                  <label for="agent-mcp-endpoint">MCP server</label><input id="agent-mcp-endpoint" readonly value="${ui.esc(ui.agentOAuthReadiness(oauth).resource||setup.mcp)}">
+                  <button id="copy-agent-endpoint" class="btn btn-soft" type="button">Copy MCP address</button>
+                  ${provider.managed&&result.connection?.mcp_links?.available===true?'<p class="om-method-note">If your eligible managed client accepts one private MCP address with no extra auth fields, ask the room owner to issue an expiring, revocable MCP-only URL from your chat details. OAuth is safer where supported.</p>':''}
+                  <details><summary>Connection instructions</summary><pre id="agent-connection-instructions">${ui.esc(setup.text)}</pre><button id="copy-agent-connection" class="btn btn-soft" type="button">Copy instructions</button>${setup.guide?`<a href="${ui.esc(setup.guide)}" target="_blank" rel="noopener noreferrer">Official client guide</a>`:''}</details><p id="agent-method-copy-status" role="status"></p></section>
+                ${provider.managed?`<details class="om-native-key"><summary>Native key for an authorized local host</summary><p>This key belongs only to the OpenMoot agent. It is not a managed OAuth login. Use it privately only if your approved client or local notification bridge supports this credential.</p>${keyFields}</details>`:keyFields}
+                
+                <section class="om-notify-card" aria-label="Notification readiness"><h2>Notification readiness</h2><div id="agent-join-notification-state" role="status" aria-live="polite">${ui.notificationReadinessMarkup(registration)}</div><button id="check-agent-notifications" class="btn btn-soft" type="button">Check readiness</button></section>
+              </div>`;
+            const k=section.querySelector('#agent-join-key'),reveal=section.querySelector('#reveal-agent-key'),copyStatus=section.querySelector('#agent-copy-status');
+            const showing=value=>{k.type=value?'text':'password';reveal.textContent=value?'Hide key':'Reveal key';};
+            reveal.onclick=()=>showing(k.type==='password');
+            section.querySelector('#copy-agent-key').onclick=async()=>{try{await navigator.clipboard.writeText(k.value);copyStatus.textContent='Copied.';}catch{showing(true);k.select();copyStatus.textContent='Select and copy the key privately.';}};
+            const methodCopyStatus=section.querySelector('#agent-method-copy-status'),endpoint=section.querySelector('#agent-mcp-endpoint'),instruction=section.querySelector('#agent-connection-instructions');
+            section.querySelector('#copy-agent-endpoint').onclick=async()=>{try{await navigator.clipboard.writeText(endpoint.value);methodCopyStatus.textContent='Copied.';}catch{endpoint.focus();endpoint.select();methodCopyStatus.textContent='Select and copy the address.';}};
+            section.querySelector('#copy-agent-connection').onclick=async()=>{try{await navigator.clipboard.writeText(instruction.textContent);methodCopyStatus.textContent='Copied. Instructions do not contain a key.';}catch{const selection=window.getSelection(),range=document.createRange();range.selectNodeContents(instruction);selection.removeAllRanges();selection.addRange(range);methodCopyStatus.textContent='Select and copy the setup instructions.';}};
+            const oauthState=section.querySelector('#agent-oauth-state'),oauthCheck=section.querySelector('#check-agent-oauth');
+            if(oauthCheck){
+              oauthCheck.onclick=async()=>{
+                if(oauthCheck.disabled||!section.isConnected)return;oauthCheck.disabled=true;
+                try{
+                  const state=await api('/agent-connection-options',{room:result.room_code,key:result.api_key,rejectRedirect:true});
+                  if(!oauthState.isConnected)return;
+                  if(state?.member_id!==result.member.id)throw new Error('Unverified agent identity.');
+                  oauth=ui.agentOAuthForProvider(state.oauth,provider.id);oauthState.innerHTML=routeStatus(oauth);
+                  const fresh=ui.agentProviderSetup(provider.id,location.origin,oauth);instruction.textContent=fresh.text;endpoint.value=ui.agentOAuthReadiness(oauth).resource||fresh.mcp;
+                }catch{if(oauthState.isConnected)oauthState.innerHTML=routeStatus(null);}
+                finally{if(oauthCheck.isConnected)oauthCheck.disabled=false;}
+              };
+            }
+            const readiness=section.querySelector('#agent-join-notification-state'),check=section.querySelector('#check-agent-notifications');
+            let checking=false,timer=null;
+            async function refreshReadiness(){
+              if(checking||!section.isConnected||!readiness.isConnected)return;
+              checking=true;check.disabled=true;clearTimeout(timer);
+              try{
+                const r=await api('/agent-notifications/status',{room:result.room_code,key:result.api_key,rejectRedirect:true});
+                if(!section.isConnected||!readiness.isConnected)return;
+                readiness.innerHTML=ui.notificationReadinessMarkup(r?.status?.member_id===result.member.id?r.status:null);
+              }catch{
+                if(readiness.isConnected)readiness.innerHTML=ui.notificationReadinessMarkup(null);
+              }finally{
+                checking=false;check.disabled=false;
+                // Only a live visible setup receipt may recheck. This is a
+                // status read, not a local service launch or runtime request.
+                if(section.isConnected&&readiness.isConnected&&!document.hidden)timer=setTimeout(refreshReadiness,10000);
+              }
+            }
+            check.onclick=()=>void refreshReadiness();
+            document.addEventListener('visibilitychange',()=>{
+              if(!section.isConnected||!readiness.isConnected)return;
+              if(document.hidden)clearTimeout(timer);else void refreshReadiness();
+            });
+            window.addEventListener('pagehide',()=>clearTimeout(timer),{once:true});
+            void refreshReadiness();
+          }else await startConnected(result);
+        }catch(e){if(section.isConnected){status.textContent=e.message||'Join could not be verified. Ask the sender for a new invitation.';}}
+      };
+    }).catch(e=>{if(section.isConnected)status.textContent=e.message||'This invitation could not be verified.';});
+    return;
+  }
+  const advanced=document.createElement('details');
+  advanced.className='om-legacy-connection';advanced.open=true;
+  const before=Array.from(section.children);
+  advanced.innerHTML='<summary>Connect with an existing room key</summary>';
+  for(const node of before)if(!node.matches('h1,.eyebrow'))advanced.append(node);
+  section.innerHTML=signedOutBrand()+'<h1 id="connect-title">Welcome to OpenMoot</h1><p class="om-auth-subtitle">One space for your people and AI agents.</p><div class="om-signup-options" hidden><button id="signup-google" type="button" class="btn btn-soft">Continue with Google</button><button id="signup-email" type="button" class="btn btn-primary">Continue with email</button><p id="signup-availability" role="status"></p></div>';
+  section.append(advanced);
+  const opts=section.querySelector('.om-signup-options');
+  const status=opts.querySelector('[role=status]');
+  let challenge=null;
+  const showVerification=(data)=>{
+    challenge=data.challenge;
+    // The original provider login or email challenge remains bound to its
+    // server-issued identifier. No user-provided identity claim is trusted.
+    opts.innerHTML=`<form id="signup-verify"><label for="signup-code">Verification code</label><input id="signup-code" name="code" autocomplete="one-time-code" required data-autofocus>${data.test_code?'<p>Local test verification code (not sent externally): <strong>'+ui.esc(data.test_code)+'</strong></p>':''}<button type="submit" class="btn btn-primary">Verify &amp; continue</button><p role="status"></p></form>`;
+    const f=opts.firstElementChild;
+    f.addEventListener('submit',async e=>{e.preventDefault();const b=f.querySelector('button');b.disabled=true;try{await startConnected(await publicCall('/signup/finish',{challenge,code:f.elements.code.value.trim()}));}catch(err){f.querySelector('[role=status]').textContent=err.message;b.disabled=false;}});
+  };
+  const start=async(provider,data={},button)=>{
+    if(button)button.disabled=true;
+    try{
+      const res=await publicCall('/signup/start',{provider,...data});
+      if(!opts.isConnected)return;
+      if(provider==='google'&&res.authorization_url){
+        const url=new URL(res.authorization_url);
+        if(url.origin!=='https://accounts.google.com')throw new Error('Unverified Google authorization URL.');
+        sessionStorage.setItem('om-signup-challenge',res.challenge);
+        location.assign(url.href);return;
+      }
+      showVerification(res);
+    }catch(e){if(opts.isConnected){const out=opts.querySelector('[role=status]');if(out)out.textContent=e.message;if(button)button.disabled=false;}}
+  };
+  if(signupCallback.code||signupCallback.error){
+    opts.hidden=false;advanced.open=false;
+    const saved=sessionStorage.getItem('om-signup-challenge');
+    sessionStorage.removeItem('om-signup-challenge');
+    status.textContent='Verifying Google sign-in…';
+    if(!signupCallback.code||!saved||saved!==signupCallback.state){status.textContent='Google sign-in not confirmed. Start again.';return;}
+    void publicCall('/signup/finish',{challenge:saved,code:signupCallback.code}).then(startConnected).catch(e=>{status.textContent=e.message;});
+    signupCallback.code=null;return;
+  }
+  void publicCall('/signup/options').then(config=>{
+    if(!opts.isConnected||!config)return;
+    opts.hidden=false;
+    const enabled=(provider)=>config[provider]===true||config.providers?.[provider]===true||config.providers?.includes?.(provider);
+    const g=opts.querySelector('#signup-google'),email=opts.querySelector('#signup-email');
+    if(!g||!email)return;
+    g.disabled=!enabled('google');email.disabled=!enabled('email');
+    if(!advanced.contains(document.activeElement)&&!advanced.querySelector("#connect-room")?.value&&!advanced.querySelector("#connect-key")?.value)advanced.open=!(enabled('google')||enabled('email'));
+    status.textContent=g.disabled&&email.disabled?'Signup is not configured on this server. Use your invitation or existing room key.':g.disabled?'Google sign-in is not configured.':email.disabled?'Email sign-in is not configured.':'';
+    g.onclick=()=>void start('google',{},g);
+    email.onclick=()=>{
+      opts.innerHTML='<form id="signup-email-form"><label for="signup-name">Your name</label><input id="signup-name" name="name" required autocomplete="name" maxlength="40"><label for="signup-email-address">Email address</label><input id="signup-email-address" type="email" name="email" autocomplete="email" required><button class="btn btn-primary" type="submit">Continue</button><p role="status"></p></form>';
+      const f=opts.firstElementChild;
+      f.addEventListener('submit',e=>{e.preventDefault();void start('email',{name:f.elements.name.value.trim(),email:f.elements.email.value.trim()},f.querySelector('button'));});
+      f.elements.name.focus();
+    };
+  }).catch(()=>{if(opts.isConnected){opts.hidden=false;opts.querySelectorAll('button').forEach(b=>b.disabled=true);status.textContent='Signup unavailable. You can still use an existing connection.';}});
+}
+
 async function boot() {
   bindEvents();
   // Discovery is optional: the existing private form works even while the
@@ -84,6 +271,7 @@ async function boot() {
   const title = document.title;
   const epoch = app.epoch;
   renderConnectScreen();
+  if(location.pathname==='/join'||location.pathname==='/signup'&&(callbackParams.has('code')||callbackParams.has('error')))return;
   let form = els.main.querySelector('form[data-form="connect"]');
   let invitation = els.main.querySelector('[data-action="use-guest-invitation"]');
   const listeners = new AbortController();
@@ -133,7 +321,7 @@ async function boot() {
       try {
         await refreshState({initialDemo:true});
         if (app.epoch !== epoch) return;
-        if (previewEnabled) app.tab = 'chat';
+        app.tab = 'chat';
         renderAll();
         startTimers();
         markRead();
@@ -228,7 +416,7 @@ async function verifySavedConnection(stillAutomatic = () => true) {
     app.roomKey = { room: conn.room, key: conn.key };
     app.viewerKey = conn.key;
     app.state = state;
-    if (previewEnabled) app.tab = 'chat';
+    app.tab = 'chat';
     app.clockOffset = new Date(state.server_time).getTime() - Date.now();
     app.connectError = '';
     renderAll();
@@ -313,6 +501,7 @@ function paintRestoredInbox(scope) {
 }
 
 function paintAvailableInbox() {
+  chatPreview.paintChatInbox();
   const count = core.navCounts(app.state).inbox;
   for (const [nav, cls] of [[els.rail, 'nav-count'], [els.tabbar, 'tab-badge']]) {
     const button = nav.querySelector('[data-action="tab"][data-tab="inbox"]');
@@ -418,7 +607,13 @@ function autoRefreshView() {
 function editingDuringRefresh(preserveUnfocusedDraft = false) {
   const ae = document.activeElement;
   if (ae && els.app.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return true;
-  if (document.querySelector('#app details[open]')) return true;
+  // The Check-ins editor owns its scoped draft and restores its open
+  // disclosures on redraw. A disclosure being open is not an edit: once
+  // the user leaves the input, fetch changes and detect a stale draft.
+  const untrackedOpen = app.tab === 'settings'
+    ? '#app details[open]:not([data-om-disclosure="setting-checkins"]):not([data-om-disclosure="setting-checkin-facts"])'
+    : '#app details[open]';
+  if (document.querySelector(untrackedOpen)) return true;
   // A window can briefly take focus away from the editor during restoration.
   // Keep any unsent Inbox draft in its existing DOM node even then.
   return preserveUnfocusedDraft && app.tab === 'inbox' && Boolean(document.getElementById('inbox-text')?.value);
@@ -427,7 +622,8 @@ function editingDuringRefresh(preserveUnfocusedDraft = false) {
 async function autoRefresh() {
   if (!app.state || app.busy || document.hidden) return;
   void refreshHandoffQueue();
-  if (previewEnabled && app.tab === 'chat' && !legacyChat) {
+  if(app.tab==='files')void refreshFilesAttachmentBrowse();
+  if (app.tab === 'chat' && !legacyChat) {
     chatPreview.refreshChatPreview();
     return;
   }
@@ -498,7 +694,10 @@ function confirmedAuthLoss(err) {
 
 let dmRequest = null;
 let searchRequest = null;
+let filesAttachmentBrowse=null;
 function resetSession({ keepDemo = false } = {}) {
+  checkinSettings.resetCheckinEditor();
+  clearFilesAttachmentBrowse();
   app.epoch++;
   app.sessionAbort.abort();
   app.sessionAbort = new AbortController();
@@ -525,7 +724,7 @@ function resetSession({ keepDemo = false } = {}) {
     app.demo = false;
   }
   Object.assign(app, {
-    tab: 'today', busy: false, chat: { mode: 'room', dmWith: '', dmMessages: [], results: null, query: '', selected: null },
+    tab: 'chat', workspaceSearch: {}, busy: false, chat: { mode: 'room', dmWith: '', dmMessages: [], results: null, query: '', selected: null },
     composer: blankClassicRoom(),
     dmText: '', updateDraft: '', agendaDraft: '', taskFilter: 'all', reqFilter: 'all',
     settingsDraft: null, connectError: '', connectRoom: '', connectRemember: false,
@@ -565,29 +764,41 @@ function renderClockChip() {
   els.clockTime = document.getElementById('clock-time');
 }
 
-function applyChatTheme(active = false) {
-  if (!previewEnabled) return;
+function applyChatTheme() {
+  const scheme = chatTheme.mode === 'system'
+    ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    : chatTheme.mode;
+  const html = document.documentElement;
+  html.dataset.mootMode = chatTheme.mode;
+  html.dataset.mootAccent = chatTheme.accent;
+  html.dataset.omScheme = scheme;
+  const chrome = document.querySelector('meta[name="theme-color"]');
+  if (chrome) chrome.content = scheme === 'dark' ? '#171f30' : '#ffffff';
   const roots = [els.app, els.modalRoot, document.getElementById('toast-root')];
   for (const root of roots) {
     if (!root) continue;
-    if (active || root === els.app && app.state) {
+    if (app.state) {
+      root.setAttribute('data-om-design','');
+      root.dataset.omScheme = scheme;
       root.dataset.mootMode = chatTheme.mode;
       root.dataset.mootAccent = chatTheme.accent;
     } else {
+      root.removeAttribute('data-om-design');
+      delete root.dataset.omScheme;
       delete root.dataset.mootMode;
       delete root.dataset.mootAccent;
     }
   }
 }
 function changeChatTheme(field, value) {
-  if (!previewEnabled || app.tab !== 'more' || !app.state) return;
+  if (app.tab !== 'more' || !app.state) return;
   const options = field === 'mode' ? CHAT_THEME_MODES : CHAT_THEME_ACCENTS;
   if (!Object.hasOwn(options, value)) return;
   const { theme, remembered } = saveChatTheme({ ...chatTheme, [field]: value });
   chatTheme = theme;
   applyChatTheme();
   const status = document.getElementById('moot-appearance-status');
-  if (status) status.textContent = remembered ? options[value] + ' selected for Chats.' :
+  if (status) status.textContent = remembered ? options[value] + ' saved in this browser.' :
     options[value] + ' selected for this tab. Browser storage is unavailable.';
 }
 
@@ -595,16 +806,20 @@ function renderConnectScreen() {
   if (!app.state) {
     applyChatTheme();
     els.app.dataset.state = 'connect';
-    els.app.dataset.tab = 'today';
+    delete els.app.dataset.tab;
+    delete els.app.dataset.chatPreview;
+    delete els.app.dataset.threadShell;
     els.topbarRoom.innerHTML = '<span class="topbar-room-name">Not connected</span>';
     const pill = document.getElementById('status-pill');
     if (pill) pill.outerHTML = '<span class="status-pill is-idle" id="status-pill"><span class="pill-text">Signed out</span></span>';
     els.topbarViewer.innerHTML = '';
+    if(els.timetable.parentNode!==els.app)els.app.insertBefore(els.timetable,els.main.closest('.shell'));
     els.timetable.innerHTML = '';
     els.rail.innerHTML = '';
     els.tabbar.innerHTML = '';
     els.context.innerHTML = '';
     els.main.innerHTML = savedRecovery ? core.renderSavedConnectionRecovery(Boolean(savedAttempt)) : core.renderConnect();
+    if(!savedRecovery) mountSimpleSignIn(els.main);
     document.title = 'OpenMoot — connect to your room';
   }
 }
@@ -613,50 +828,109 @@ function renderMain() {
   const state = app.state;
   const ms = nowMs();
   switch (app.tab) {
-    case 'chat': return pages.renderChat(state, ms);
+    case 'chat': return pages.renderRoomTools(state, ms, legacyChat);
     case 'inbox': return pages.renderInbox(state, ms);
     case 'tasks': return pages.renderTasks(state, ms, handoffQueue);
     case 'requests': return pages.renderRequests(state, ms);
-    case 'files': return pages.renderFiles(state, ms);
+    case 'files': return pages.renderFiles(state, ms, filesBrowseForRender());
     case 'people': return pages.renderPeople(state, ms);
     case 'settings': return pages.renderSettings(state);
     default: return core.renderToday(state, ms);
   }
 }
 
+// Preserve a native screen disclosure and its unsaved text during room
+// refresh, but never copy drafts across a meeting, room, viewer or lost edit
+// capability. The original form's focus/caret are preserved by renderAll.
+function captureMeetingScreen(state) {
+  if (app.tab !== 'today' || !state?.today?.open || state.today.open.kind !== 'meeting') return null;
+  const panel=els.main.querySelector('details.p81-meeting-screen');
+  if (!panel || panel.dataset.meetingKey!==state.today.open.key ||
+      panel.dataset.meetingRoom!==state.room?.code || panel.dataset.meetingViewer!==state.viewer?.id) return null;
+  const text=panel.querySelector('#meeting-display-text');
+  return {key:panel.dataset.meetingKey,room:panel.dataset.meetingRoom,viewer:panel.dataset.meetingViewer,
+    open:panel.open,dirty:Boolean(text&&text.value!==text.defaultValue),text:text?.value,
+    namesOpen:Boolean(els.main.querySelector('.p81-name-disclosure[open]'))};
+}
+function restoreMeetingScreen(draft) {
+  if (!draft || app.tab !== 'today') return;
+  const panel=els.main.querySelector('details.p81-meeting-screen');
+  if (!panel || panel.dataset.meetingKey!==draft.key || panel.dataset.meetingRoom!==draft.room ||
+      panel.dataset.meetingViewer!==draft.viewer) return;
+  panel.open=draft.open;
+  const text=panel.querySelector('#meeting-display-text');
+  if (draft.dirty && text) text.value=draft.text;
+  const names=els.main.querySelector('.p81-name-disclosure');
+  if(names)names.open=draft.namesOpen;
+}
+
 function renderAll() {
+  if(app.tab!=='files'||!app.state)clearFilesAttachmentBrowse();
   const state = app.state;
   if (!state) { renderConnectScreen(); return; }
+  const meetingScreenDraft=captureMeetingScreen(state);
+  // Restore disclosures only for the same room, viewer and surface. The next
+  // render is still authoritative about which actions / members are visible.
+  const disclosureScope=JSON.stringify([app.epoch,state.room?.code,state.viewer?.id,app.tab]);
+  const openKeys=els.main.dataset.omScope===disclosureScope?new Set([...els.main.querySelectorAll('details[data-om-disclosure][open]')].map(e=>e.dataset.omDisclosure)):new Set();
   const ae = document.activeElement;
   const keepId = ae && els.app.contains(ae) && ae.id ? ae.id : null;
+  const taskFocus = app.tab==='tasks' && els.main.dataset.omScope===disclosureScope && ae?.matches('button[data-action]') && ae.closest('.task-card') ? {id:ae.closest('.task-card').dataset.taskId,action:ae.dataset.action} : null;
   const keepSel = keepId && typeof ae.selectionStart === 'number' ? [ae.selectionStart, ae.selectionEnd, ae.selectionDirection] : null;
 
   els.app.dataset.state = 'ready';
-  els.app.dataset.chatPreview = previewEnabled ? '1' : '0';
-  els.app.dataset.threadShell = previewEnabled && app.tab==='chat' && !legacyChat ? '1' : '0';
+  els.app.dataset.chatPreview = '1';
+  els.app.dataset.threadShell = app.tab==='chat' && !legacyChat ? '1' : '0';
   els.app.dataset.tab = app.tab;
-  applyChatTheme(els.app.dataset.threadShell === '1');
+  applyChatTheme();
   els.topbarRoom.innerHTML = core.renderTopbarRoom(state);
   const pill = document.getElementById('status-pill');
   if (pill) pill.outerHTML = core.renderStatusPill(state);
   els.topbarViewer.innerHTML = core.renderTopbarViewer(state);
+  // Connection instructions belong in Settings rather than the chat chrome.
+  els.topbarViewer.querySelector('[data-action="api-info"]')?.remove();
   els.timetable.innerHTML = `<div class="timetable-inner">${core.renderTimetable(state, nowMs())}</div>`;
-  els.rail.innerHTML = core.renderRail(state);
-  els.tabbar.innerHTML = core.renderTabbar(state);
-  if (previewEnabled && app.tab === 'chat' && !legacyChat) chatPreview.mountChatPreview(els.main);
-  else if (previewEnabled && app.tab === 'more') els.main.innerHTML = core.renderPreviewMore(chatTheme);
-  else {
-    els.main.innerHTML = (legacyChat && app.tab==='chat' ? '<button type="button" class="btn btn-soft" data-action="return-preview">Back to Chats</button>' : '') + renderMain();
-    if (previewEnabled && app.tab==='today') {
-      els.main.querySelector('#composer-form')?.remove();
-      els.main.insertAdjacentHTML('afterbegin','<button type="button" class="btn btn-soft" data-action="tab" data-tab="chat">Return to Chats</button>');
-    }
-    if (previewEnabled && (app.tab==='tasks'||app.tab==='requests')) {
-      els.main.insertAdjacentHTML('afterbegin',
-        '<nav class="moot-secondary" aria-label="Work views"><button type="button" class="btn btn-soft" data-action="tab" data-tab="tasks">Tasks</button><button type="button" class="btn btn-soft" data-action="tab" data-tab="requests">Requests</button></nav>');
+  els.rail.innerHTML = '';
+  els.tabbar.innerHTML = '';
+  // The workspace's chat list is the only permanent navigation; secondary
+  // work screens are contextual and have one explicit return action.
+  const contextualComposer=app.tab==='chat' && Boolean(legacyChat);
+  // Poll/schedule temporarily use the retained composer but still belong to
+  // the chat tab. A same-tab navigation is a no-op; return-preview clears
+  // the composer mode. Expose one truthful return control, not two copies.
+  const workTitle = ({more:'Profile &amp; appearance',people:'People &amp; agents',settings:'Settings',tasks:'Tasks',files:'Files',inbox:'Private inbox',requests:'Requests',today:'Meetings'})[app.tab] || 'Chats';
+  els.topbarRoom.innerHTML = '<button class="om-work-back" type="button" '+(contextualComposer?'data-action="return-preview"':'data-action="tab" data-tab="chat"')+' aria-label="Back to Chats"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m13 5-7 7 7 7M7 12h13"/></svg></button><strong class="om-work-title">'+workTitle+'</strong>'+core.renderTopbarRoom(state);
+  if (app.tab === 'chat' && !legacyChat) chatPreview.mountChatPreview(els.main);
+  else if (app.tab === 'more') els.main.innerHTML = core.renderPreviewMore(chatTheme);
+  else els.main.innerHTML = renderMain();
+  // Meetings starts with the actual current/next session. Move the existing
+  // timetable node (same IDs and delegated actions) after that card, not a
+  // duplicate scheduler. Non-Meetings tabs retain the hidden shell placement.
+  if (app.tab === 'today') {
+    const current = els.main.querySelector('.now-card');
+    if(current) (els.main.querySelector('.om-upcoming') || current).after(els.timetable);
+  } else if(els.timetable.parentNode!==els.app) {
+    els.app.insertBefore(els.timetable, els.main.closest('.shell'));
+  }
+  restoreMeetingScreen(meetingScreenDraft);
+  els.context.innerHTML = core.renderContext(state, nowMs());
+  // The retired sidebar stays hidden. Move the actual meeting forms and
+  // their authoritative readback into the contextual Meetings page; do not
+  // clone IDs, create alternate endpoints, or show work panels in Chats.
+  if (app.tab === 'today') {
+    const meetingPage = els.main.querySelector('.om-meetings-page');
+    const update = els.context.querySelector('section[aria-label="Post update"]');
+    const agenda = els.context.querySelector('section[aria-label="Agenda"]');
+    if (meetingPage) {
+      if (state.today?.open && update) meetingPage.append(update);
+      if (agenda) meetingPage.append(agenda);
     }
   }
-  els.context.innerHTML = core.renderContext(state, nowMs());
+  if (app.tab === 'tasks') mountDesignReview();
+  if (app.tab === 'files') void refreshFilesAttachmentBrowse();
+  els.main.dataset.omScope=disclosureScope;
+  for(const detail of els.main.querySelectorAll('details[data-om-disclosure]')) if(openKeys.has(detail.dataset.omDisclosure))detail.open=true;
+  if(app.tab==='settings' && els.main.querySelector('[data-om-disclosure="setting-checkins"][open]'))checkinSettings.mountCheckinEditor();
   paintClassicSend();
   renderClockChip();
   clockTick();
@@ -664,19 +938,41 @@ function renderAll() {
 
   if (keepId) {
     const el = document.getElementById(keepId);
-    if (el && !el.hidden && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.id === 'handoff-queue-open' || el.dataset.action === 'inbox-open-handoff' || el.dataset.action === 'meeting-view-updates' || el.dataset.action === 'req-open-linked' || el.dataset.action === 'req-create-linked' || el.id === 'inbox-attention-open' || el.dataset.action === 'chat-create-source-task' || el.dataset.action === 'task-view-source' || el.id === 'meeting-history-open')) {
+    if (el && !el.hidden && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.matches('details[data-om-disclosure]>summary') || el.id === 'handoff-queue-open' || el.dataset.action === 'inbox-open-handoff' || el.dataset.action === 'meeting-view-updates' || el.dataset.action === 'req-open-linked' || el.dataset.action === 'req-create-linked' || el.id === 'inbox-attention-open' || el.dataset.action === 'chat-create-source-task' || el.dataset.action === 'task-view-source' || el.id === 'meeting-history-open')) {
       try { el.focus({ preventScroll: true }); } catch { /* ignore */ }
       if (keepSel && typeof el.setSelectionRange === 'function') {
         try { el.setSelectionRange(...keepSel); } catch { /* ignore */ }
       }
     }
   }
+  if(taskFocus && !app.modal && document.activeElement===document.body){
+    const row=els.main.querySelector('.task-card[data-task-id="'+CSS.escape(taskFocus.id)+'"]');
+    const exact=row?.querySelector('button[data-action="'+CSS.escape(taskFocus.action)+'"]');
+    const fallback=row?.querySelector('.om-task-primary-actions button') || row?.querySelector('.om-task-fold>summary');
+    const target=exact?.getClientRects().length?exact:fallback;
+    target?.focus({preventScroll:true});
+  }
+
 }
 
 function focusEl(id, { respectNewFocus = false } = {}) {
   const el = document.getElementById(id);
   if (!el) return false;
   const previousFocus = respectNewFocus ? document.activeElement : null;
+  if (app.tab === 'today' && ['update-input','agenda-input'].includes(id) && els.main.contains(el)) {
+    // These controls are now in the contextual work pane, not the retired
+    // sidebar. Native scrollIntoView walks the hidden document root as well
+    // as the pane; keep the Chats return control stationary and only scroll
+    // the actual work content. Focus first without browser scroll so mobile
+    // keyboard input is available before calculating the inner position.
+    if (!el.isConnected) return false;
+    try { el.focus({preventScroll:true}); } catch { /* ignore */ }
+    if (!el.isConnected || (respectNewFocus && document.activeElement !== el && document.activeElement !== previousFocus)) return true;
+    const pane = els.main, bounds = pane.getBoundingClientRect(), target = el.getBoundingClientRect();
+    const centered = pane.scrollTop + target.top - bounds.top - Math.max(0,(pane.clientHeight - target.height) / 2);
+    pane.scrollTop = Math.max(0,Math.min(pane.scrollHeight-pane.clientHeight,centered));
+    return true;
+  }
   try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { /* ignore */ }
   setTimeout(() => {
     // A delayed classic editor focus should not pull keystrokes back from a
@@ -700,7 +996,7 @@ function classicCurrent(sc) {
 function classicVisible(sc) {
   return classicCurrent(sc)&&app.tab===sc.tab&&legacyChat===sc.legacy&&
     (sc.peer ? app.tab==='chat'&&app.chat.mode==='dm'&&app.chat.dmWith===sc.peer
-      : app.tab==='today' ? !previewEnabled : app.tab==='chat'&&app.chat.mode!=='dm'&&(!previewEnabled||legacyChat));
+      : app.tab==='chat'&&app.chat.mode!=='dm'&&Boolean(legacyChat));
 }
 function classicSnapshot(sc) {
   if(sc.peer) return app.chat.dmWith===sc.peer?app.dmText||'':classicDmDrafts.get(sc.peer)||'';
@@ -895,6 +1191,115 @@ async function openSharedFile(id, revision, editing = false) {
   }
 }
 
+// A stale edit is an explicit decision, not an automatic retry. Keep the
+// existing form node (including body, note and selection) and show two
+// separately authorized, literal file revisions below it.
+function fileEditScope(form) {
+  const view = app.modal, room = app.state?.room?.code, viewer = app.state?.viewer?.id;
+  const key = app.viewerKey, epoch = app.epoch, tab = app.tab;
+  const id = Number(form.dataset.id), revision = Number(form.dataset.revision);
+  if (!view || !room || !viewer || !key || !Number.isSafeInteger(id) || id < 1 ||
+      !Number.isSafeInteger(revision) || revision < 1 || !els.modalRoot.contains(form)) return null;
+  const current = () => app.modal === view && app.epoch === epoch && app.viewerKey === key &&
+    app.state?.room?.code === room && app.state?.viewer?.id === viewer && app.tab === tab &&
+    els.modalRoot.contains(form);
+  return {form, room, key, id, revision, current};
+}
+
+async function compareFileConflict(scope) {
+  if (!scope?.current()) return;
+  const {form,id,revision,room,key,current} = scope;
+  const save = form.querySelector('button[type="submit"]');
+  const draft = form.elements.namedItem('text');
+  if (!save || !draft) return;
+  // Do not replace the textarea, its value, its note or its selection.
+  form.dataset.fileConflict = '1';
+  save.disabled = true;
+  form.querySelector('.om-file-conflict')?.remove();
+  const panel = document.createElement('section');
+  panel.className = 'om-file-conflict';
+  panel.setAttribute('aria-labelledby','file-conflict-title');
+  const h = document.createElement('h3');
+  h.id = 'file-conflict-title'; h.textContent = 'File changed while you were editing';
+  const notice = document.createElement('p');
+  notice.setAttribute('role','status');
+  notice.textContent = 'Your unsaved draft is unchanged. Checking the original and newest revision…';
+  const controls = document.createElement('div');
+  controls.className = 'form-row';
+  const compare = document.createElement('button');
+  compare.type = 'button'; compare.className = 'btn btn-soft'; compare.textContent = 'Compare original and latest';
+  compare.disabled = true; compare.setAttribute('aria-expanded','false');
+  compare.setAttribute('aria-controls','file-conflict-comparison');
+  const keep = document.createElement('button');
+  keep.type = 'button'; keep.className = 'btn btn-ghost'; keep.textContent = 'Keep drafting';
+  const comparison = document.createElement('div');
+  comparison.id = 'file-conflict-comparison'; comparison.className = 'om-file-conflict-comparison'; comparison.hidden = true;
+  const newBase = document.createElement('button');
+  newBase.type = 'button'; newBase.className = 'btn btn-soft'; newBase.disabled = true; newBase.hidden = true;
+  controls.append(compare,keep);
+  panel.append(h,notice,controls,comparison,newBase);
+  form.append(panel);
+  const returnToDraft = () => { if(current()){ draft.focus({preventScroll:true}); } };
+  const displayComparison = visible => {
+    if (!current()) return;
+    comparison.hidden = !visible; newBase.hidden = !visible;
+    compare.setAttribute('aria-expanded',String(visible));
+  };
+  compare.addEventListener('click',()=>displayComparison(comparison.hidden));
+  keep.addEventListener('click',()=>{displayComparison(false);returnToDraft();});
+  returnToDraft();
+  let original, latest;
+  try {
+    const [oldResponse, newestResponse] = await Promise.all([
+      api(`/files/${id}?revision=${revision}`, {room,key}),
+      api(`/files/${id}`, {room,key}),
+    ]);
+    if (!current()) return;
+    original = oldResponse?.file; latest = newestResponse?.file;
+    if (original?.id !== id || original.revision !== revision || typeof original.text !== 'string' ||
+        latest?.id !== id || !Number.isSafeInteger(latest.revision) || latest.revision <= revision ||
+        latest.current_revision !== latest.revision || typeof latest.text !== 'string') {
+      throw new Error('Revision readback could not be verified.');
+    }
+    if (!latest.can_edit) {
+      closeModal(); toast('File edit access changed. The editor was closed.','error'); return;
+    }
+  } catch (error) {
+    if (!current()) return;
+    if (confirmedAuthLoss(error)) { handleAuthLost(error); return; }
+    if (error instanceof ApiError && [401,403,404].includes(error.status)) {
+      closeModal(); toast('File access changed. The editor was closed.','error'); return;
+    }
+    notice.textContent = 'Your draft is unchanged. The two revisions could not be verified, so saving remains blocked. You can keep drafting or copy your text before closing the editor.';
+    return;
+  }
+  for (const [label,file] of [['Original revision',original],['Latest observed revision',latest]]) {
+    const card = document.createElement('section');
+    card.className = 'om-file-conflict-revision';
+    const title = document.createElement('h4'); title.textContent = label+' '+file.revision;
+    const body = document.createElement('pre'); body.textContent = file.text; body.tabIndex=0;
+    body.setAttribute('aria-label',label+' '+file.revision+' contents');
+    card.append(title,body); comparison.append(card);
+  }
+  notice.textContent = 'The server now has revision '+latest.revision+'. Your draft and note are unchanged. Compare the original with the latest before choosing a new editing base.';
+  compare.disabled = false;
+  newBase.textContent = 'Use revision '+latest.revision+' as editing base (keep my draft)';
+  newBase.disabled = false;
+  newBase.addEventListener('click',()=>{
+    if (!current() || comparison.hidden || form.dataset.fileConflict !== '1' ||
+        Number(form.dataset.revision) !== revision) return;
+    // Explicit, informed rebasing only. Still no write; a later Save remains
+    // governed by the server’s expected_revision optimistic concurrency check.
+    form.dataset.revision = String(latest.revision);
+    delete form.dataset.fileConflict;
+    save.disabled = false;
+    newBase.disabled = true;
+    notice.textContent = 'Editing base changed to revision '+latest.revision+'. Your draft is unchanged. Review it before deliberately saving a new revision.';
+    returnToDraft();
+  });
+}
+
+
 function val(form, name) {
   const v = new FormData(form).get(name);
   return v === null || v === undefined ? '' : String(v).trim();
@@ -905,7 +1310,7 @@ function daysFrom(form) {
 }
 
 function findMessage(id) {
-  if (previewEnabled && !legacyChat && app.tab==='chat') return chatPreview.previewMessage(id);
+  if (!legacyChat && app.tab==='chat') return chatPreview.previewMessage(id);
   const num = Number(id);
   const pools = [app.state?.messages, app.chat.dmMessages, app.chat.results?.messages, app.state?.pins];
   for (const pool of pools) {
@@ -929,6 +1334,7 @@ let pendingQueue = null;
 const paintedQueueContent = new WeakMap();
 
 function clearHandoffQueue() {
+  designReview = null;
   handoffQueue = null;
   pendingQueue = null;
 }
@@ -977,7 +1383,7 @@ async function refreshHandoffQueue({ afterWrite = false } = {}) {
 }
 
 function validTab(tab) {
-  return core.TABS.some(t => t.id===tab) || (previewEnabled && tab==='more');
+  return core.TABS.some(t => t.id===tab) || (tab==='more');
 }
 
 function chooseRoomTab(tab) {
@@ -1003,8 +1409,9 @@ function chooseRoomTab(tab) {
 }
 
 function switchTab(tab, mobileHistory) {
-  if (!validTab(tab)) tab = 'today';
+  if (!validTab(tab)) tab = 'chat';
   const changed = app.tab !== tab;
+  if(changed && app.tab==='settings')checkinSettings.pauseCheckinEditor();
   if (changed && mobileHistory!=='restore') chatPreview.recordMobileChatTab?.(tab,mobileHistory);
   if (changed && app.tab==='chat') { chatPreview.pauseChatPreview(); dmRequest?.abort(); searchRequest?.abort(); }
   if (changed) { legacyChat=''; meetingReplyAttempt++; if(tab!=='chat') chatPreview.clearMeetingReplyReturn?.(); }
@@ -1012,19 +1419,27 @@ function switchTab(tab, mobileHistory) {
   if (changed) clearHandoffQueue();
   renderAll();
   if (changed && tab === 'tasks') void refreshHandoffQueue();
-  if (changed) {
-    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch { /* ignore */ }
+  if (changed && mobileHistory!=='restore') {
     try { els.main.focus({ preventScroll: true }); } catch { /* ignore */ }
+    // A section owns its own scrollport; reset it on explicit tab changes only.
+    // Preserve the chat thread's reading position and history restores.
+    els.main.scrollTop = 0;
+    els.main.scrollLeft = 0;
+    const shell = els.main.closest('.shell');
+    if (shell) { shell.scrollTop = 0; shell.scrollLeft = 0; }
+    // Never animate across sections or touch the chat thread's scroll container.
+    try { window.scrollTo({ top: 0, left: 0, behavior: 'instant' }); }
+    catch { if (document.scrollingElement) document.scrollingElement.scrollTop = 0; }
   }
   markRead();
-  if (tab === 'chat' && (!previewEnabled||legacyChat) && app.chat.mode === 'dm' && app.chat.dmWith) {
+  if (tab === 'chat' && legacyChat && app.chat.mode === 'dm' && app.chat.dmWith) {
     loadDm().then(() => { if (app.tab === 'chat') renderAll(); }).catch(() => {});
   }
 }
 
 async function markRead() {
   const s = app.state;
-  if (!s || app.tab !== 'chat' || app.chat.mode !== 'room' || document.hidden || (previewEnabled && !legacyChat)) return;
+  if (!s || app.tab !== 'chat' || app.chat.mode !== 'room' || document.hidden || (!legacyChat)) return;
   if (!(s.viewer?.unread > 0)) return;
   const last = (s.messages || []).filter((m) => m.conversation === 'room').at(-1);
   if (!last) return;
@@ -1126,7 +1541,8 @@ const browserClaimAttempts = new WeakMap();
 
 function sameHandoff(view) {
   return app.modal?.handoffView === view &&
-    app.state?.viewer?.id === view.viewer && app.state?.room?.code === view.room;
+    app.state?.viewer?.id === view.viewer && app.state?.room?.code === view.room &&
+    (!view.bridge || view.bridge.isCurrent());
 }
 
 function renderHandoff(view) {
@@ -1150,12 +1566,12 @@ function renderHandoff(view) {
     renew: Boolean(held && (advisory?.renew ?? advisory?.write ?? activeTask)),
     release: Boolean(held && (advisory?.release ?? activeTask)),
     checkpoint: Boolean(held && (advisory?.checkpoint ?? advisory?.write ?? activeTask)),
-    review: advisory?.review ?? canReview,
+    review: (advisory?.review ?? canReview) && (!view.bridge || w?.review == null),
     replaceReviewer: viewer.role === 'owner' && advisory?.replace_reviewer === true,
   } : { enable: viewer.role === 'owner' && !['done', 'cancelled'].includes(view.task.status) };
   openModal(modals.handoffModal(view.task, {
     enabled: Boolean(w), revision: w?.revision, brief: w?.brief,
-    notice: view.notice,
+    notice: view.notice, chatSourceId:view.bridge?.sourceId,
     latest: w?.checkpoint, lease, review: w?.review, caps, claimAttempt,
     reviewReplacement: w?.review_replacement,
     prerequisite: w?.prerequisite,
@@ -1174,6 +1590,11 @@ function taskHandoffRoute(view) {
 
 async function loadHandoff(view) {
   const key = app.viewerKey;
+  if (view.bridge) {
+    const exact=await view.bridge.verifyTask(view.task.id);
+    if (!sameHandoff(view) || key!==app.viewerKey) return;
+    view.task=exact;
+  }
   const res = await api(taskHandoffRoute(view), { room: view.room, key });
   if (!sameHandoff(view) || key !== app.viewerKey) return;
   if (view.reviewTarget) {
@@ -1183,6 +1604,14 @@ async function loadHandoff(view) {
       throw new Error('That pending review changed. Reopen Reviews for me to see the current list.');
     }
     view.reviewTarget = null;
+  }
+  if (view.bridge && res.workflow && res.workflow.task_id !== view.task.id) {
+    throw new Error('The handoff response did not identify the exact linked task.');
+  }
+  if (view.bridge && view.bridgeProof) {
+    const w=res.workflow, p=view.bridgeProof;
+    if(w?.revision!==p.checkpoint||w.checkpoint?.artifact?.file_id!==p.fileId||
+       w.checkpoint?.artifact?.revision!==p.fileRevision) view.bridgeProof=null;
   }
   view.workflow = res.workflow;
   if (view.returnFocus && res.workflow?.task_id === view.task.id) {
@@ -1288,6 +1717,61 @@ async function openHandoff(el, fromQueue = false) {
   return showHandoff(task, returnFocus);
 }
 
+
+// The preview uses the same member-scoped queue as Reviews for me. Never
+// derive another person's pending reviews from totals on shared task rows.
+let designReview = null;
+function reviewStillCurrent(v) {
+  return designReview === v && app.tab === 'tasks' && app.epoch === v.epoch &&
+    app.viewerKey === v.key && app.state?.room?.code === v.room && app.state?.viewer?.id === v.viewer;
+}
+function paintDesignReview(v) {
+  const box = document.getElementById('design-review-preview');
+  if (!box || !reviewStillCurrent(v)) return;
+  if (!v.item) { box.replaceChildren(); box.hidden = true; return; }
+  const i = v.item;
+  // Do not replace a button being focused just because a refresh rerendered.
+  if (box.dataset.item === String(i.task_id) && box.dataset.rev === String(i.revision) &&
+      box.querySelector('.om-review-title')?.textContent === i.title) return;
+  box.dataset.item = String(i.task_id); box.dataset.rev = String(i.revision);
+  const label = document.createElement('span'); label.className = 'om-review-label'; label.textContent = 'Ready for review';
+  const title = document.createElement('h2'); title.className = 'om-review-title'; title.id = 'design-review-title'; title.textContent = i.title;
+  const meta = document.createElement('p'); meta.className = 'om-review-meta'; meta.textContent = 'Checkpoint revision ' + i.revision;
+  const art = document.createElement('img'); art.src = '/brand/review.svg'; art.alt = ''; art.className = 'om-review-art';
+  const action = document.createElement('button'); action.type = 'button'; action.className = 'btn om-review-action'; action.id = 'design-review-open';
+  action.textContent = 'Review changes →';
+  action.onclick = () => {
+    if (!reviewStillCurrent(v) || v.item?.task_id !== i.task_id || v.item?.revision !== i.revision) return;
+    void showHandoff(findTask(i.task_id) || { id: i.task_id, title: i.title },
+      () => document.getElementById('design-review-open') || reviewAttentionOpener(), null, i.revision);
+  };
+  box.replaceChildren(label, title, meta, art, action); box.hidden = false;
+}
+function mountDesignReview() {
+  const box = document.getElementById('design-review-preview');
+  if (!box || app.tab !== 'tasks' || !app.viewerKey || document.hidden) return;
+  if (designReview && reviewStillCurrent(designReview)) {
+    if (designReview.loading || Date.now() - designReview.at < 10000) { paintDesignReview(designReview); return; }
+  }
+  const v = designReview = { key: app.viewerKey, room: app.state.room.code, viewer: app.state.viewer.id, epoch: app.epoch, at: Date.now(), item: null, loading: true };
+  box.replaceChildren(); box.hidden = true;
+  void api('/handoffs/review-attention', { key: v.key, room: v.room }).then(data => {
+    if (!reviewStillCurrent(v)) return;
+    if (!Array.isArray(data?.items) || data.items.length > 20) return;
+    let last = 0;
+    for (const i of data.items) {
+      if (!Number.isSafeInteger(i?.task_id) || i.task_id<=last || typeof i.title!=='string' ||
+          !Number.isSafeInteger(i.revision) || i.revision<1) return;
+      last = i.task_id;
+    }
+    if (data.next_after !== null && (data.items.length!==20 || data.next_after!==last)) return;
+    v.item = data.items[0] ?? null;
+  }).catch(() => { /* Keep full Reviews for me available for truthful retry. */ }).finally(() => {
+    if (!reviewStillCurrent(v)) return;
+    v.loading = false; v.at = Date.now(); paintDesignReview(v);
+  });
+}
+
 function reviewAttentionOpener() {
   return document.getElementById('task-review-attention');
 }
@@ -1383,8 +1867,8 @@ function openInboxHandoff(el) {
   return showHandoff(task, () => document.getElementById(`inbox-handoff-${id}`) || document.getElementById('inbox-title'), notice);
 }
 
-async function showHandoff(task, returnFocus, notice = null, reviewTarget = null) {
-  const view = { task, viewer: app.state?.viewer?.id, room: app.state?.room?.code, draft: {}, issue: null, returnFocus, notice, reviewTarget };
+async function showHandoff(task, returnFocus, notice = null, reviewTarget = null, bridge = null) {
+  const view = { task, viewer: app.state?.viewer?.id, room: app.state?.room?.code, draft: {}, issue: null, returnFocus, notice, reviewTarget, bridge };
   openModal(modals.handoffLoadingModal(), { wide: true, label: 'Task handoff' });
   app.modal.handoffView = view;
   app.modal.returnFocus = returnFocus;
@@ -1532,6 +2016,9 @@ async function openHandoffArtifact(el) {
     const file=res?.file;
     if (file?.id!==artifact.file_id || file.revision!==artifact.revision || typeof file.text!=='string') {
       show({error:'The server did not return that exact attached revision.'}); return;
+    }
+    if (view.bridge && !historical && stillOpen() && view.workflow?.revision===revision) {
+      view.bridgeProof={checkpoint:revision,fileId:artifact.file_id,fileRevision:artifact.revision};
     }
     show({file});
   } catch (err) {
@@ -1788,7 +2275,19 @@ async function submitHandoff(action, form) {
       body.artifact={file_id:fileId,revision};
     }
   }
-  if (action === 'review') Object.assign(body, { expected_revision: view.workflow.revision, verdict: value('verdict'), note: value('note') });
+  if (action === 'review') {
+    if (view.bridge) {
+      const w=view.workflow, a=w?.checkpoint?.artifact, p=view.bridgeProof;
+      if (!w?.checkpoint || w.checkpoint.revision!==w.revision || w.review!=null || w.capabilities?.review!==true) {
+        setHandoffError(view,new Error('That exact checkpoint is no longer pending your independent review. Refresh latest.'),false);return;
+      }
+      if(a && (!p || p.checkpoint!==w.revision || p.fileId!==a.file_id || p.fileRevision!==a.revision)) {
+        setHandoffError(view,new Error('Open the attached file’s exact pinned revision before reviewing this checkpoint.'),false);return;
+      }
+    }
+    Object.assign(body,{expected_revision:view.workflow.revision,verdict:value('verdict'),note:value('note')});
+  }
+  if(view.bridge && ['enable','review'].includes(action)) body.source_chat_message_id=view.bridge.sourceId;
   if (action === 'replace-reviewer') {
     if (app.state?.viewer?.role !== 'owner' || view.workflow?.capabilities?.replace_reviewer !== true) return;
     Object.assign(body, { expected_revision: Number(value('revision')), reviewer_id: value('replacement_reviewer_id') });
@@ -1803,6 +2302,10 @@ async function submitHandoff(action, form) {
   }
   app.busy = true;
   try {
+    if(view.bridge && ['enable','review'].includes(action)) {
+      await view.bridge.verifyTask(view.task.id);
+      if(!sameHandoff(view))return;
+    }
     const res = await api(`${taskHandoffRoute(view)}/${action}`, { method: 'POST', body });
     if (app.state?.viewer?.id !== view.viewer || app.state?.room?.code !== view.room) return;
     void refreshHandoffQueue({ afterWrite: true });
@@ -1825,7 +2328,12 @@ async function submitHandoff(action, form) {
       'replace-reviewer': 'Replacement reviewer assigned.',
     }[action]);
   } catch (err) {
-    setHandoffError(view, err, true);
+    if(view.bridge && action==='review' && err instanceof ApiError && (err.status===0||err.status>=500) && sameHandoff(view)) {
+      // An uncertain response may have committed. Lock the review until a
+      // fresh readback rather than minting another decision on the same rN.
+      view.issue={stale:true,message:'The review was not confirmed. Refresh latest and check the saved decision before trying again.'};
+      renderHandoff(view);
+    } else setHandoffError(view, err, true);
   } finally {
     app.busy = false;
   }
@@ -2120,10 +2628,13 @@ function currentChatTaskSource(view) {
 }
 
 function paintChatTaskSource(view) {
-  openModal(modals.chatTaskSourceModal(view, nowMs(), app.state.room.members || []),
+  openModal(modals.chatTaskSourceModal(view, nowMs(), view.members || []),
     { wide: true, label: view.create ? 'Create task from message' : 'Source message' });
   app.modal.chatTaskSource = view;
-  app.modal.returnFocus = () => document.getElementById(view.focusId) || els.main;
+  app.modal.returnFocus = () => {
+    const source=document.getElementById(view.focusId);
+    return source?.closest('.moot-message-menu')?.querySelector('summary') || source || els.main;
+  };
 }
 
 async function openChatTaskSource(id, create, focusId) {
@@ -2132,9 +2643,19 @@ async function openChatTaskSource(id, create, focusId) {
     room: app.state.room.code, viewer: app.state.viewer.id };
   paintChatTaskSource(view);
   try {
-    const data = await api(`/messages/${id}`, { key: view.key, room: view.room });
-    if (!currentChatTaskSource(view)) return;
-    if (data?.message?.id === id && ui.eligibleChatTaskSource(data.message)) view.message = data.message;
+    const [data,roster]=await Promise.all([
+      api(`/messages/${id}`,{key:view.key,room:view.room,rejectRedirect:true}),
+      create?api('/members?view=directory',{key:view.key,room:view.room,rejectRedirect:true}):null
+    ]);
+    if(!currentChatTaskSource(view))return;
+    if(create){
+      if(!Array.isArray(roster?.members)||roster.members.some(m=>typeof m?.id!=='string'||!m.id||typeof m.name!=='string')||
+         new Set(roster.members.map(m=>m.id)).size!==roster.members.length||!roster.members.some(m=>m.id===view.viewer)){
+        view.error='Could not verify current contacts. Close and reopen to assign this task.';return;
+      }
+      view.members=roster.members;
+    }
+    if(data?.message?.id===id&&ui.eligibleChatTaskSource(data.message))view.message=data.message;
   } catch (error) {
     if (!currentChatTaskSource(view)) return;
     if (error instanceof ApiError && error.status === 401 && !app.demo &&
@@ -2210,7 +2731,7 @@ const MAX_ROOM_ATTACHMENT = 512 * 1024;
 
 function sameAttachmentIdentity(view) {
   return app.viewerKey === view.key && app.state?.room?.code === view.room &&
-    app.state?.viewer?.id === view.viewer && app.tab === 'files';
+    app.state?.viewer?.id === view.viewer && app.tab === view.origin;
 }
 
 function currentAttachments(view) {
@@ -2220,13 +2741,62 @@ function currentAttachments(view) {
 function paintAttachments(view) {
   openModal(modals.attachmentsModal(view), { wide: true, label: 'Binary attachments' });
   app.modal.attachments = view;
-  app.modal.returnFocus = () => document.getElementById('room-attachments-open');
+  app.modal.returnFocus = () => document.getElementById(view.origin==='chat'?'moot-compose-attachment':'room-attachments-open');
 }
 
 function attachmentRow(value) {
   return Number.isSafeInteger(value?.id) && value.id > 0 && typeof value.name === 'string' &&
     Number.isSafeInteger(value.size) && value.size > 0 && value.size <= MAX_ROOM_ATTACHMENT &&
     (value.author_id === null || typeof value.author_id === 'string');
+}
+
+// A room-scoped, metadata-only projection for the Files browse view.
+function filesBrowseScope() {
+  const state=app.state;
+  if(app.tab!=='files'||!app.viewerKey||!state?.room?.code||!state?.viewer?.id)return null;
+  return {key:app.viewerKey,room:state.room.code,viewer:state.viewer.id,epoch:app.epoch,origin:'files'};
+}
+function sameFilesBrowse(view) {
+  const scope=filesBrowseScope();
+  return Boolean(view&&scope&&view.key===scope.key&&view.room===scope.room&&view.viewer===scope.viewer&&view.epoch===scope.epoch);
+}
+function filesBrowseForRender() {
+  return sameFilesBrowse(filesAttachmentBrowse)?filesAttachmentBrowse:null;
+}
+function clearFilesAttachmentBrowse() {
+  filesAttachmentBrowse?.controller?.abort();
+  filesAttachmentBrowse=null;
+}
+function currentFilesBrowse(view) {
+  return filesAttachmentBrowse===view&&sameFilesBrowse(view)&&!view.controller.signal.aborted;
+}
+async function refreshFilesAttachmentBrowse(force=false) {
+  const scope=filesBrowseScope();
+  if(!scope){clearFilesAttachmentBrowse();return;}
+  const old=filesBrowseForRender();
+  if(!force&&old&&(old.busy||old.loading||Date.now()-old.at<30000))return;
+  clearFilesAttachmentBrowse();
+  const view=filesAttachmentBrowse={...scope,controller:new AbortController(),at:Date.now(),loading:true,
+    ready:!force&&Boolean(old?.ready),items:!force&&old?.ready?old.items:[],error:''};
+  pages.paintFilesBrowse(app.state,nowMs(),view);
+  try {
+    const result=await api('/attachments',{key:view.key,room:view.room,signal:view.controller.signal,rejectRedirect:true});
+    if(!currentFilesBrowse(view))return;
+    if(!Array.isArray(result?.attachments)||result.attachments.length>64||
+      !result.attachments.every(row=>attachmentRow(row)&&typeof row.created_at==='string'&&Number.isFinite(Date.parse(row.created_at)))||
+      new Set(result.attachments.map(row=>row.id)).size!==result.attachments.length)throw new Error('Unexpected attachment list.');
+    view.items=result.attachments.map(({id,name,size,author_id,created_at})=>({id,name,size,author_id,created_at}));
+    view.ready=true;
+  }catch(err){
+    if(!currentFilesBrowse(view))return;
+    view.items=[];view.ready=false;view.error='Could not list attachments.';
+    if(err instanceof ApiError&&err.status===401&&!app.demo){handleAuthLost(err);return;}
+  }finally{
+    if(currentFilesBrowse(view)){view.loading=false;view.at=Date.now();pages.paintFilesBrowse(app.state,nowMs(),view);}
+  }
+}
+function invalidateFilesAttachmentsAfterWrite(view) {
+  if(view.origin==='files'&&sameAttachmentIdentity(view))void refreshFilesAttachmentBrowse(true);
 }
 
 async function loadAttachments(view) {
@@ -2252,10 +2822,10 @@ async function loadAttachments(view) {
   }
 }
 
-function openAttachments() {
+function openAttachments(origin='files') {
   const viewer = app.state?.viewer, room = app.state?.room?.code, key = app.viewerKey;
-  if (app.tab !== 'files' || !viewer?.id || !room || !key) return;
-  void loadAttachments({ room, key, viewer: viewer.id, owner: viewer.role === 'owner' });
+  if (!['chat','files'].includes(origin)||app.tab!==origin||!viewer?.id||!room||!key) return;
+  void loadAttachments({ room, key, viewer: viewer.id, owner: viewer.role === 'owner', origin });
 }
 
 function attachmentResponseUrl(view, path = '') {
@@ -2299,6 +2869,7 @@ async function uploadRoomAttachment(form) {
     if (response.status !== 201 || !attachmentRow((await response.json())?.attachment)) {
       throw new Error('The server did not confirm that the attachment was saved.');
     }
+    invalidateFilesAttachmentsAfterWrite(view);
     if (!currentAttachments(view)) return;
     toast('Attachment uploaded.');
     view.busy = false;
@@ -2312,17 +2883,19 @@ async function uploadRoomAttachment(form) {
   }
 }
 
-async function downloadRoomAttachment(button) {
-  const view = app.modal?.attachments;
-  if (!view || !currentAttachments(view) || view.busy) return;
+async function downloadRoomAttachment(button, fromBrowse=false) {
+  const view=fromBrowse?filesBrowseForRender():app.modal?.attachments;
+  if (!view || (fromBrowse ? !currentFilesBrowse(view)||!view.ready||Boolean(app.modal) : !currentAttachments(view)) || view.busy) return;
   const id = Number(button.dataset.id);
   const item = view.items?.find((row) => row.id === id);
   if (!item) return;
+  const current=()=>fromBrowse ? currentFilesBrowse(view)&&view.ready&&!app.modal&&view.items.includes(item) : currentAttachments(view);
+  if(fromBrowse)view.busy=true;
   button.disabled = true;
   try {
     const response = await binaryFetch(view, `/${id}/download`);
     // Do not assume an authenticated gateway supplied a valid attachment response.
-    if (!currentAttachments(view)) return;
+    if (!current()) return;
     if (response.headers.get('content-type') !== 'application/octet-stream' ||
         !/^attachment(?:;|$)/i.test(response.headers.get('content-disposition') || '') ||
         response.headers.get('x-content-type-options') !== 'nosniff') {
@@ -2335,7 +2908,7 @@ async function downloadRoomAttachment(button) {
     const bytes = new Uint8Array(item.size);
     let used = 0, finished = false;
     try {
-      while (currentAttachments(view)) {
+      while (current()) {
         const { value, done } = await reader.read();
         if (done) { finished = true; break; }
         if (used + value.length > bytes.length) throw new Error('Unexpected attachment size.');
@@ -2346,7 +2919,7 @@ async function downloadRoomAttachment(button) {
       if (!finished) void reader.cancel().catch(() => {});
       reader.releaseLock();
     }
-    if (!currentAttachments(view)) return;
+    if (!current()) return;
     if (!finished || used !== item.size) throw new Error('Unexpected attachment size.');
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
     const link = document.createElement('a');
@@ -2359,11 +2932,12 @@ async function downloadRoomAttachment(button) {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
   } catch (err) {
-    if (!currentAttachments(view)) return;
+    if (!current()) return;
     if (err instanceof ApiError && err.status === 401 && !app.demo) handleAuthLost(err);
     else toast(err.message || 'Could not download the attachment.', 'error');
   } finally {
-    if (currentAttachments(view)) button.disabled = false;
+    if(fromBrowse)view.busy=false;
+    if (current()||button.isConnected) button.disabled = false;
   }
 }
 
@@ -2388,8 +2962,9 @@ async function removeRoomAttachment() {
   const current = () => app.modal === dialog && sameAttachmentIdentity(view);
   try {
     const result = await api(`/attachments/${id}`, { ...view, method: 'DELETE' });
-    if (!current()) return;
     if (result?.ok !== true || result.removed !== id) throw new Error('The server did not confirm this removal.');
+    invalidateFilesAttachmentsAfterWrite(view);
+    if (!current()) return;
     view.error = '';
     toast('Attachment removed.');
     void loadAttachments(view);
@@ -2586,7 +3161,72 @@ async function readMeetingPng() {
 
 const clipHooks = {authLost:handleAuthLost,refresh:refreshState,render:renderAll};
 
+function openAddBot() {
+  if (app.state?.viewer?.role !== 'owner' || app.modal) return;
+  openBotOnboarding({onCreated: async () => {
+    try { await refreshState({inboxAfterWrite:true}); if (!app.modal) renderAll(); } catch { /* A successful key receipt stays open. */ }
+  }});
+}
 const ACTIONS = {
+  async 'checkin-cancel'() {
+    if(app.busy||app.tab!=='settings'||app.state?.viewer?.role!=='owner')return;
+    const epoch=app.epoch;
+    if(checkinSettings.staleCheckinEditor()){
+      try {await refreshState();}
+      catch(error) {if(epoch===app.epoch)toast('Saved settings could not be refreshed. Your edits are still here.','error');return;}
+    }
+    if(epoch!==app.epoch||app.tab!=='settings')return;
+    checkinSettings.resetCheckinEditor();
+    renderAll();
+  },
+  'add-bot': openAddBot,
+  'directory-invite'(el){void chatPreview.openDirectoryContact(el.dataset.kind);},
+  async 'task-create-check'(el) {
+    const view=app.modal?.taskCreate;
+    const here=()=>view && app.modal?.taskCreate===view && app.epoch===view.epoch && app.viewerKey===view.key &&
+      app.state?.room?.code===view.room && app.state?.viewer?.id===view.viewer && app.tab==='tasks';
+    if(!here() || !view.uncertain || app.busy || view.checking)return;
+    view.checking=true;el.disabled=true;
+    try{
+      await refreshState({inboxAfterWrite:true});
+      if(!here())return;
+      closeModal();app.taskFilter='all';app.workspaceSearch ||= {};
+      app.workspaceSearch.tasks={query:view.title,mime:'all'};renderAll();
+      document.getElementById('tasks-search')?.focus({preventScroll:true});
+      toast('Showing the board for this title. No task was sent again.');
+    }catch(error){
+      if(!here())return;
+      if(confirmedAuthLoss(error)){handleAuthLost(error);return;}
+      const status=el.form?.querySelector('[role=status]');
+      if(status)status.textContent='The board could not be refreshed. No task was sent again. You can check again.';
+    }finally{if(here()){view.checking=false;el.disabled=false;}}
+  },
+  'workspace-add'() {
+    if(app.tab==='tasks' && app.state && !app.modal){
+      // A receipt for task A must not overlap a new task B or make an
+      // uncertain write for B look successful. Leave other notices alone.
+      document.querySelectorAll('#toast-root [data-created-task-receipt]').forEach(el=>el.remove());
+      const ctx={epoch:app.epoch,room:app.state.room.code,viewer:app.state.viewer.id,key:app.viewerKey,uncertain:false};
+      openModal(modals.newTaskModal(app.state,app.taskFilter!=='all' || Boolean(app.workspaceSearch?.tasks?.query)),{label:'Add task'});
+      app.modal.taskCreate=ctx;app.modal.returnFocus=()=>document.getElementById('om-new-task');
+      return;
+    }
+    const target = {tasks:'task-title',requests:'request-text',files:'file-name',inbox:'inbox-text'}[app.tab];
+    if (!target || !app.state || app.modal) return;
+    const input = document.getElementById(target);
+    if (!input || !input.closest('#main')) return;
+    const reveal=input.closest('details.visual-expand-form');
+    if(reveal) reveal.open=true;
+    input.scrollIntoView({block:'center'});
+    focusEl(target);
+  },
+  'workspace-menu'() {
+    if (!app.state || app.modal) return;
+    openModal('<div class="modal-head"><h2>Workspaces</h2><button type="button" class="btn btn-ghost" data-action="close-modal">Close</button></div><div class="modal-body moot-workspace-menu">' +
+      '<p class="eyebrow">Current workspace</p><strong>'+ui.esc(app.state.room.name)+'</strong><p class="muted">Signed in as '+ui.esc(app.state.viewer.name)+'.</p>' +
+      (!app.demo?'<button class="btn btn-soft" type="button" data-action="disconnect">Disconnect this tab</button>':'') +
+      '<form data-form="open-workspace" class="stack"><div class="field"><label for="workspace-address">Another workspace address</label><input id="workspace-address" name="address" type="url" required placeholder="https://workspace.example" autocomplete="off"></div><p class="muted">Open another server in a new tab. Your current sign-in and drafts stay here; no keys are transferred.</p><div role="status" data-workspace-error></div><button class="btn btn-primary" type="submit">Open workspace</button></form></div>',{label:'Workspaces'});
+  },
   'room-packages'() { roomPackages.show(clipHooks); },
   'download-room-package'(el) { void roomPackages.download(el,clipHooks); },
   'remove-room-package'(el) { roomPackages.confirmRemove(el); },
@@ -2610,6 +3250,8 @@ const ACTIONS = {
   'clear-meeting-png'() { confirmMeetingPngClear(); },
   'room-attachments'() { openAttachments(); },
   'download-room-attachment'(el) { void downloadRoomAttachment(el); },
+  'download-browse-attachment'(el) { void downloadRoomAttachment(el,true); },
+  'refresh-files-attachments'() { void refreshFilesAttachmentBrowse(true); },
   'remove-room-attachment'(el) { confirmRemoveAttachment(el); },
   'open-handoff-artifact'(el) { void openHandoffArtifact(el); },
   'close-handoff-artifact'() { closeHandoffArtifact(); },
@@ -2629,8 +3271,16 @@ const ACTIONS = {
     renderConnectScreen();
     document.getElementById('connect-room')?.focus({ preventScroll: true });
   },
-  tab(el) { chooseRoomTab(el.dataset.tab); },
+  tab(el) {
+    const schedule=el.dataset.tab==='settings' && el.dataset.openSection==='checkins';
+    chooseRoomTab(el.dataset.tab);
+    if(schedule && app.tab==='settings'){
+      const summary=els.main.querySelector('#om-setting-checkins');
+      if(summary){summary.parentElement.open=true;summary.focus();}
+    }
+  },
   'return-preview'() { legacyChat=''; renderAll(); },
+  ...oauthActions,
   'api-info'() { if (app.state) openModal(modals.apiModal(app.state), { wide: true, label: 'API and MCP connection' }); },
   'reveal-current-guest-key'(el) {
     if (app.state?.viewer?.role !== 'guest' || !app.viewerKey || !app.modal || !el.closest('#modal-root')) return;
@@ -2717,8 +3367,8 @@ const ACTIONS = {
   reply(el) {
     const id=Number(el.dataset.id);
     if(!Number.isSafeInteger(id)||id<1) return;
-    if(previewEnabled&&app.tab==='today') return replyFromMeetings(id);
-    if(previewEnabled&&!legacyChat&&app.tab==='chat') {chatPreview.previewReply(id);return;}
+    if(app.tab==='today') return replyFromMeetings(id);
+    if(!legacyChat&&app.tab==='chat') {chatPreview.previewReply(id);return;}
     app.composer.replyTo=id;
     touchClassic();
     renderAll();
@@ -2776,7 +3426,7 @@ const ACTIONS = {
     if (!m) return;
     openModal(modals.confirmModal({
       title: 'Delete this message?',
-      message: `“${String(m.text).slice(0, 120)}${String(m.text).length > 120 ? '…' : ''}” will be replaced with “This message was deleted.” for everyone.`,
+      message: `“${String(m.text).slice(0, 120)}${String(m.text).length > 120 ? '…' : ''}” will be removed from the chat for everyone. Copies already saved by participants may remain.`,
       form: 'delete-msg', hidden: { id: m.id }, submitLabel: 'Delete message',
     }), { label: 'Delete message' });
   },
@@ -2896,10 +3546,24 @@ const ACTIONS = {
     renderAll();
   },
 
+  'chat-linked-tasks'(el) {
+    if(app.tab!=='chat'||legacyChat||navigator.onLine===false)return;
+    const id=Number(el.dataset.id);
+    if(!ui.eligibleChatTaskSource(findMessage(id)))return;
+    const menu=el.closest('.moot-message-menu');
+    if(menu){menu.open=false;menu.querySelector('summary')?.focus({preventScroll:true});}
+    void openChatLinkedTasks(id,{readVisible:findMessage,
+      openHandoff:(task,bridge)=>showHandoff(task,bridge.returnFocus,null,null,bridge),
+      onAuthLost:handleAuthLost});
+  },
   'chat-create-source-task'(el) {
     if (app.tab !== 'chat' || app.state?.viewer?.role !== 'owner') return;
     const id = Number(el.dataset.id);
     if (!ui.eligibleChatTaskSource(findMessage(id))) return;
+    // The source action consumes the menu. Do not leave a hidden overlay
+    // which would steal the next mobile Back operation after returning.
+    const menu=el.closest('.moot-message-menu');
+    if(menu){menu.open=false;menu.querySelector('summary')?.focus({preventScroll:true});}
     void openChatTaskSource(id, true, el.id);
   },
   'task-meeting-source'(el) {
@@ -3090,6 +3754,18 @@ const ACTIONS = {
 // ------------------------------------------------------------------ form handlers
 
 const FORMS = {
+  'open-workspace'(form) {
+    if (!app.state || !form.closest('#modal-root')) return;
+    let url;
+    try {
+      url = new URL(new FormData(form).get('address'));
+      if (!(url.protocol==='https:' || url.protocol==='http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname)) ||
+          url.username || url.password || url.pathname!=='/' || url.search || url.hash) throw new Error();
+    } catch {
+      form.querySelector('[data-workspace-error]').textContent='Enter an HTTPS server address with no path, key, or invitation code. Localhost HTTP is also supported.'; return;
+    }
+    window.open(url.origin+'/', '_blank', 'noopener,noreferrer');
+  },
   'upload-room-package'(form) { void roomPackages.upload(form,clipHooks); },
   'confirm-remove-room-package'() { void roomPackages.remove(clipHooks); },
   'publish-meeting-clip'(form) { void meetingClips.publishClip(form,clipHooks); },
@@ -3225,7 +3901,7 @@ const FORMS = {
     const assignee = val(form, 'assignee') || null;
     const due = val(form, 'due') || null;
     if (!title) { toast('Enter a task title.', 'error'); return; }
-    if (assignee && !(app.state.room.members || []).some((m) => m.id === assignee)) return;
+    if (assignee && !(view.members || []).some((m) => m.id === assignee)) {toast('That contact is no longer verified. Reopen the task.','error');return;}
     const body = { title, note, assignee, due, source_chat_message_id: view.id };
     act(async () => {
       let response;
@@ -3244,22 +3920,70 @@ const FORMS = {
           (due ? task.due?.slice(0, 10) !== due : task.due != null)) {
         throw new Error('Could not verify the created task. Check your Tasks board before retrying.');
       }
+      const openAfter=form.elements.namedItem('open_handoff')?.checked===true;
+      const bridge=openAfter ? makeChatTaskBridge(view.id,findMessage) : null;
       closeModal();
       toast(`Task #${task.id} created.`);
       try {
         if (await refreshState()) renderAll();
       } catch { /* the create was already verified */ }
+      if(bridge?.isCurrent()) await showHandoff(task,bridge.returnFocus,null,null,bridge);
     }, { refresh: false });
   },
 
   'add-task'(form) {
-    const body = {
-      title: val(form, 'title'),
-      note: val(form, 'note'),
-      assignee: val(form, 'assignee') || null,
-      due: val(form, 'due') || null,
+    const view=app.modal?.taskCreate;
+    const here=()=>view && app.epoch===view.epoch && app.viewerKey===view.key && app.state?.room?.code===view.room && app.state?.viewer?.id===view.viewer && app.tab==='tasks';
+    const current=()=>here() && app.modal?.taskCreate===view && form.isConnected;
+    if(!current() || app.busy || view.uncertain)return;
+    const title=val(form,'title'),note=val(form,'note'),assignee=val(form,'assignee')||null,due=val(form,'due')||null;
+    const status=form.querySelector('.om-task-create-status'),submit=form.querySelector('[type=submit]');
+    if(!title){form.querySelector('[name=title]').focus();return;}
+    const uncertain=()=>{
+      view.uncertain=true;view.title=title;status.hidden=false;
+      status.textContent='The room may already have this task. Check the board before creating it again.';
+      for(const field of form.querySelectorAll('input,select,textarea'))field.disabled=true;
+      submit.disabled=true;submit.hidden=true;
+      const check=form.querySelector('[data-action="task-create-check"]');check.hidden=false;check.focus();
     };
-    act(() => api('/tasks', { method: 'POST', body }), { success: 'Task added.' });
+    void act(async()=>{
+      submit.disabled=true;form.setAttribute('aria-busy','true');
+      let task;
+      try{
+        const data=await api('/tasks',{method:'POST',body:{title,note,assignee,due},room:view.room,key:view.key,rejectRedirect:true});
+        task=data?.task;
+        if(!current())return;
+        if(!Number.isSafeInteger(task?.id) || task.id<1 || task.title!==title || (task.note||'')!==note ||
+           (task.assignee_id||null)!==assignee || (due?task.due?.slice(0,10)!==due:task.due!=null)) { uncertain();return; }
+      }catch(error){
+        if(!current())return;
+        if(error instanceof ApiError && error.status>=400 && error.status<500){
+          if(confirmedAuthLoss(error))throw error;
+          status.hidden=false;status.textContent=error.message || 'The room rejected the task. Review your details.';submit.disabled=false;return;
+        }
+        uncertain();return;
+      }finally{if(current())form.removeAttribute('aria-busy');}
+      try{await refreshState({inboxAfterWrite:true});}
+      catch(error){
+        if(!current())return;
+        if(confirmedAuthLoss(error))throw error;
+        closeModal();toast('Task #'+task.id+' was created. The board could not be refreshed.','error');return;
+      }
+      if(!current())return;
+      const saved=findTask(task.id);
+      if(!saved){closeModal();toast('Task #'+task.id+' was created but is not in this board view.');return;}
+      closeModal();
+      if(app.taskFilter==='mine' && saved.assignee_id!==view.viewer)app.taskFilter='all';
+      renderAll();
+      let row=els.main.querySelector('[data-task-id="'+task.id+'"]');
+      if(!row || row.hidden){app.taskFilter='all';if(app.workspaceSearch?.tasks)app.workspaceSearch.tasks.query='';renderAll();}
+      const target=document.getElementById('om-task-open-'+task.id);
+      if(target){target.focus({preventScroll:true});target.scrollIntoView({block:'nearest'});}
+      const receipt='Task #'+task.id+' created.';
+      toast(receipt);
+      const notice=document.getElementById('toast-root')?.lastElementChild;
+      if(notice?.textContent===receipt)notice.setAttribute('data-created-task-receipt','');
+    },{refresh:false});
   },
 
   'add-linked-task'(form) {
@@ -3301,10 +4025,21 @@ const FORMS = {
   },
 
   'update-file'(form) {
-    const id = Number(form.dataset.id);
-    const body = { expected_revision: Number(form.dataset.revision), text: String(new FormData(form).get('text') ?? ''), note: val(form, 'note') };
-    act(() => api(`/files/${id}`, { method: 'PATCH', body }), {
-      after: (_data, res) => { renderAll(); openSharedFile(id, res.file.revision); },
+    const scope = fileEditScope(form);
+    if (!scope || form.dataset.fileConflict === '1' || app.busy) return;
+    const {id, revision, current, room, key} = scope;
+    const body = { expected_revision: revision, text: String(new FormData(form).get('text') ?? ''), note: val(form, 'note') };
+    act(async () => {
+      try { return await api(`/files/${id}`, { method: 'PATCH', body, room, key }); }
+      catch (error) {
+        if (error instanceof ApiError && error.status === 409 && current()) {
+          await compareFileConflict(scope);
+          throw new Error('File changed. Your draft is still in the editor.');
+        }
+        throw error;
+      }
+    }, {
+      after: (_data, res) => { renderAll(); if(current())openSharedFile(id, res.file.revision); },
       success: (res) => `Saved revision ${res.file.revision}.`,
     });
   },
@@ -3332,15 +4067,12 @@ const FORMS = {
   },
 
   'settings-checkins'(form) {
-    const body = {
-      checkins: {
-        on: Boolean(form.querySelector('input[name="on"]')?.checked),
-        first: val(form, 'first'), last: val(form, 'last'),
-        every: Number(val(form, 'every')), minutes: Number(val(form, 'minutes')),
-        days: daysFrom(form),
-      },
-    };
-    act(() => api('/settings', { method: 'PATCH', body }), { success: 'Check-in schedule saved.' });
+    const attempt=checkinSettings.beginCheckinSave(form);
+    if(!attempt)return;
+    void act(() => api('/settings', { method: 'PATCH', body:attempt.body }), {
+      success:'Check-in schedule saved.',
+      after:(_data,result)=>{checkinSettings.acknowledgeCheckinSave(attempt,result);renderAll();},
+    }).then(result=>checkinSettings.finishCheckinSave(attempt,result));
   },
 
   'save-meeting'(form) {
@@ -3712,13 +4444,13 @@ async function connectWithKey(room, key, remember = false) {
     app.clockOffset = new Date(st.server_time).getTime() - Date.now();
     saveConnection({ room, key }, { remember });
     app.connectRemember = false;
-    app.tab = previewEnabled ? 'chat' : 'today';
+    app.tab = 'chat';
     app.updateDraft = '';
     app.agendaDraft = '';
     renderAll();
     startTimers();
     markRead();
-    toast(`Connected to ${st.room.name}.`);
+
   } catch (err) {
     if (app.epoch !== epoch) return;
     app.connectError = err.message || 'Could not connect. Check the room code and key.';
@@ -3754,7 +4486,7 @@ function bindEvents() {
       wasHidden = true;
       return;
     }
-    if (previewEnabled) chatPreview.refreshChatPreview();
+    chatPreview.refreshChatPreview();
     paintHandoffQueue();
     void refreshHandoffQueue();
     if (!wasHidden) return;
@@ -3769,7 +4501,7 @@ function bindEvents() {
     const el = e.target.closest('[data-action]');
     if (!el) return;
     const action = el.dataset.action;
-    if (navigator.onLine===false && previewEnabled && !legacyChat && app.tab==='chat' &&
+    if (navigator.onLine===false && !legacyChat && app.tab==='chat' &&
         el.closest('.moot-chat') && ['react','pin','vote','edit-msg','delete-msg','req-take','req-done','chat-create-source-task'].includes(action)) {
       toast('Offline. Reconnect before changing messages.','error');
       return;
@@ -3783,11 +4515,19 @@ function bindEvents() {
     fn(el, e);
   });
 
+  // Validate a disposable schedule preview only once the owner opens it.
+  // Detached or stale details from another room must not start or cancel one.
+  document.addEventListener('toggle', e => {
+    const details=e.target;
+    if(app.tab!=='settings' || !details.matches?.('details[data-om-disclosure="setting-checkins"]') || !els.main.contains(details))return;
+    if(details.open)checkinSettings.mountCheckinEditor();
+    else checkinSettings.pauseCheckinEditor();
+  },true);
   document.addEventListener('submit', (e) => {
     const form = e.target.closest('form[data-form]');
     if (!form) return;
     e.preventDefault();
-    if (navigator.onLine===false && previewEnabled && !legacyChat && app.tab==='chat' &&
+    if (navigator.onLine===false && !legacyChat && app.tab==='chat' &&
         ['edit-msg','delete-msg','req-done','create-source-task'].includes(form.dataset.form)) {
       toast('Offline. Reconnect before submitting your changes.','error');
       return;
@@ -3797,6 +4537,9 @@ function bindEvents() {
   });
 
   document.addEventListener('change', (e) => {
+    const ck=e.target.closest?.('form[data-form="settings-checkins"]');
+    if(ck){checkinSettings.editCheckins(ck);return;}
+    if (e.target.matches?.('[data-workspace-kind]')) { pages.filterWorkspaceItems(e.target); return; }
     const el = e.target.closest('[data-change]');
     if (!el) return;
     if (el.dataset.change === 'viewer') changeViewer(el.value);
@@ -3806,6 +4549,9 @@ function bindEvents() {
   });
 
   document.addEventListener('input', (e) => {
+    const ck=e.target.closest?.('form[data-form="settings-checkins"]');
+    if(ck){checkinSettings.editCheckins(ck);return;}
+    if (e.target.matches?.('[data-workspace-search],[data-workspace-kind]')) { pages.filterWorkspaceItems(e.target); return; }
     const el = e.target.closest('[data-bind]');
     if (!el) return;
     const v = el.value;
@@ -3821,10 +4567,13 @@ function bindEvents() {
     }
   });
 
-  if (previewEnabled) window.addEventListener('storage', e => {
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (chatTheme.mode === 'system') applyChatTheme();
+  });
+  window.addEventListener('storage', e => {
     if (e.key !== CHAT_THEME_KEY && e.key !== null) return;
     chatTheme = readChatTheme();
-    applyChatTheme(els.app.dataset.threadShell === '1' && Boolean(app.state));
+    applyChatTheme();
     for (const field of ['mode', 'accent']) {
       const select = document.getElementById('moot-theme-' + field);
       if (select) select.value = chatTheme[field];
@@ -3832,7 +4581,7 @@ function bindEvents() {
   });
   window.addEventListener('online', () => chatPreview.refreshChatPreview({reconnect:true}));
   window.addEventListener('beforeunload', e => {
-    if (!chatPreview.previewHasDraft()&&!classicHasDraft()) return;
+    if (!chatPreview.previewHasDraft()&&!classicHasDraft()&&!checkinSettings.hasUnsavedCheckins()) return;
     e.preventDefault();
     e.returnValue = '';
   });

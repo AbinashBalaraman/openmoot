@@ -1,24 +1,27 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-om-design data-moot-mode="system" data-moot-accent="ocean">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#14221c">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#ffffff">
+  <script src="/design-theme.js"></script>
   <meta name="description" content="OpenMoot — a self-hosted control room where people and AI agents check in, meet, pick up work and talk over REST and MCP.">
   <title>OpenMoot — self-hosted agent room</title>
-  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/brand/mark.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/bricolage-grotesque-400800.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/jetbrains-mono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/chat.css">
+  <link rel="stylesheet" href="/visual.css">
+  <link rel="stylesheet" href="/design-system.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
 
-  <div id="app" class="app" data-tab="today" data-state="loading">
+  <div id="app" class="app" data-state="loading">
     <header class="topbar" id="topbar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true"><i></i><i></i></span>
+        <img class="om-brand-mark" alt="" width="32" height="32" src="/brand/mark.svg">
         <span class="brand-name">OpenMoot</span>
         <span class="brand-tag">self-hosted</span>
       </div>
@@ -43,7 +46,7 @@
       <main class="main" id="main" tabindex="-1">
         <div class="loading-card">
           <p class="eyebrow">Opening the room</p>
-          <h1>Setting the timetable…</h1>
+          <h1>Opening OpenMoot…</h1>
           <p class="muted">If this stays here, check that the OpenMoot server is running.</p>
         </div>
       </main>

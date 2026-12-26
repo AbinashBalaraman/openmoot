@@ -313,6 +313,21 @@ fn verify_lease(db:&Connection,room:&str,member:&str,task:i64,epoch:i64,token:&s
     Ok(row.0)
 }
 
+// Explicit conversation-bridge writes must match the original immutable
+// shared source inside the same transaction as the handoff mutation.
+fn check_chat_bridge(db:&Connection,room:&str,task:i64,body:&Value)->AResult<bool>{
+    let Some(source)=body.get("source_chat_message_id") else{return Ok(false)};
+    let id=source.as_i64().filter(|id|*id>0).ok_or_else(||bad("A chat bridge source ID must be positive."))?;
+    let exact:bool=db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task_chat_sources s JOIN messages m
+          ON m.room_id=s.room_id AND m.id=s.message_id
+          WHERE s.room_id=?1 AND s.task_id=?2 AND s.message_id=?3
+            AND m.conversation='room' AND m.kind='chat' AND m.deleted_at IS NULL
+            AND m.poll_json IS NULL AND m.author_id IS NOT NULL)",
+        params![room,task,id],|r|r.get(0)).map_err(db_err)?;
+    if !exact{return Err(conflict("The linked shared message is no longer available for this chat action."))}
+    Ok(true)
+}
 impl Engine {
     pub fn enable_workflow(&self,room:&str,member:&str,task:i64,body:&Value)->AResult<Value>{
         let brief=exact(body,"brief",8_000)?;
@@ -320,6 +335,7 @@ impl Engine {
         if self.ensure_member(room,member)?.kind!="owner" {
             return Err(forbidden("Only the room owner can enable a workflow on a task."));
         }
+        check_chat_bridge(&tx,room,task,body)?;
         let reviewer=opt_text(body,"reviewer",160)?.map(|r| {
             self.find_member(room,r.trim())?.ok_or_else(||not_found("No such reviewer in this room."))
         }).transpose()?.map(|m|m.id);
@@ -799,6 +815,9 @@ impl Engine {
         }
         if current["checkpoint"]["author_id"].as_str()==Some(member){
             return Err(forbidden("Reviewers cannot verify or reject their own checkpoint."));
+        }
+        if check_chat_bridge(&tx,room,task,body)? && !current["review"].is_null() {
+            return Err(conflict("That linked checkpoint already has a review. Refresh the current decision."));
         }
         let count:i64=tx.query_row("SELECT COUNT(*) FROM task_workflow_reviews WHERE room_id=?1 AND task_id=?2 AND revision=?3",
             params![room,task,expected], |r|r.get(0)).map_err(db_err)?;

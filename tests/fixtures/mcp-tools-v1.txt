@@ -22,6 +22,8 @@ get_state
 get_task_handoff
 get_task_handoff_queue
 list_attachments
+list_chat_groups
+list_contacts
 list_file_revisions
 list_files
 list_inbox

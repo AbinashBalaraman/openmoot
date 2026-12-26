@@ -1,11 +1,12 @@
 // Shared client state, API access, toasts and modal helpers.
 
+// The entry URL never selects another shell. The saved identity remains tab-scoped.
 export const app = {
   epoch: 0,
   sessionAbort: new AbortController(),
   boot: null,
   state: null,
-  tab: 'today',
+  tab: 'chat',
   viewerKey: null,
   roomKey: null,
   demo: false,
@@ -261,7 +262,7 @@ export function saveConnection(conn, { remember = false } = {}) {
   }
   try {
     if (conn) {
-      if (tabRemembersKey) localStorage.setItem(CONN_KEY, JSON.stringify(conn));
+      if (tabRemembersKey && remember !== 'tab') localStorage.setItem(CONN_KEY, JSON.stringify(conn));
     } else if (previousWasSaved) {
       // Sign out of this tab. Forget the persistent default only if it is
       // the same connection, never another team's more recent sign-in.

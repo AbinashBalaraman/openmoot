@@ -6,7 +6,9 @@ The three bundled WOFF2 assets are not MIT-licensed. Bricolage Grotesque and Jet
 
 ## Locked build dependencies
 
-This source distribution **does not include** Cargo crate source trees, downloaded crate archives, compiled binaries or system libraries. The table gives the declared license metadata for the exact registry versions in the included Cargo.lock; some are platform-specific or transitive. A build can link bundled SQLite from its dependency tree. Consult the respective crates and their bundled components for their own notices and all obligations when separately redistributing binaries or vendoring dependencies. Optional system SQLCipher and operator-supplied tools such as Python/Pillow, FFmpeg, Bubblewrap and OpenSSL are not included.
+This source distribution **does not include** the registry Cargo crate source trees, downloaded crate archives, compiled binaries or system libraries. The table gives the declared license metadata for the exact registry versions in the included Cargo.lock; some are platform-specific or transitive. A build can link bundled SQLite from its dependency tree. Consult the respective crates and their bundled components for their own notices and all obligations when separately redistributing binaries or vendoring dependencies. Optional system SQLCipher and operator-supplied tools such as Python/Pillow, FFmpeg, Bubblewrap and OpenSSL are not included.
+
+The included modified tiny_http 0.12.0 source retains its [MIT](vendor/tiny_http/LICENSE-MIT) and [Apache-2.0](vendor/tiny_http/LICENSE-APACHE) notices and [local patch explanation](vendor/tiny_http/OPENMOOT-PATCH.md).
 
 | Package | Version | Declared license |
 | --- | --- | --- |
@@ -14,7 +16,9 @@ This source distribution **does not include** Cargo crate source trees, download
 | android_system_properties | 0.1.7 | MIT OR Apache-2.0 |
 | ascii | 1.1.0 | Apache-2.0 OR MIT |
 | autocfg | 1.5.2 | Apache-2.0 OR MIT |
+| base64 | 0.22.1 | MIT OR Apache-2.0 |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 |
+| block-buffer | 0.10.4 | MIT OR Apache-2.0 |
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 |
 | cc | 1.15.0 | MIT OR Apache-2.0 |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
@@ -22,12 +26,16 @@ This source distribution **does not include** Cargo crate source trees, download
 | chrono-tz | 0.10.4 | MIT OR Apache-2.0 |
 | chunked_transfer | 1.5.0 | MIT OR Apache-2.0 |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 |
+| cpufeatures | 0.2.17 | MIT OR Apache-2.0 |
+| crypto-common | 0.1.7 | MIT OR Apache-2.0 |
+| digest | 0.10.7 | MIT OR Apache-2.0 |
 | fallible-iterator | 0.3.0 | MIT/Apache-2.0 |
 | fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 |
 | find-msvc-tools | 0.1.18 | MIT OR Apache-2.0 |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 |
 | futures-task | 0.3.34 | MIT OR Apache-2.0 |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 |
+| generic-array | 0.14.7 | MIT |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 |
 | getrandom | 0.4.4 | MIT OR Apache-2.0 |
 | hashbrown | 0.14.5 | MIT OR Apache-2.0 |
@@ -60,13 +68,16 @@ This source distribution **does not include** Cargo crate source trees, download
 | serde_core | 1.0.230 | MIT OR Apache-2.0 |
 | serde_derive | 1.0.230 | MIT OR Apache-2.0 |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 |
+| sha2 | 0.10.9 | MIT OR Apache-2.0 |
 | shlex | 2.0.1 | MIT OR Apache-2.0 |
 | siphasher | 1.0.5 | MIT OR Apache-2.0 |
 | slab | 0.4.12 | MIT |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 |
+| subtle | 2.6.1 | BSD-3-Clause |
 | syn | 2.0.119 | MIT OR Apache-2.0 |
 | syn | 3.0.10 | MIT OR Apache-2.0 |
 | tiny_http | 0.12.0 | MIT OR Apache-2.0 |
+| typenum | 1.20.1 | MIT OR Apache-2.0 |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | vcpkg | 0.2.15 | MIT/Apache-2.0 |
 | version_check | 0.9.5 | MIT/Apache-2.0 |

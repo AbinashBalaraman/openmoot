@@ -2,10 +2,11 @@
 
 import { app } from './store.js';
 import {
-  esc, plural, fmtTime, fmtDay, fmtCalendarDay, msgTime, avatarFor, renderMessage, emptyLine,
-  renderRequestLine, statusTag, statusLabel, memberByName, memberById, who, roleBadge, fmtDateShort,
+  esc, plural, fmtTime, fmtDay, fmtCalendarDay, msgTime, avatarFor, 
+  statusTag, statusLabel, memberByName, memberById, fmtDateShort,
 } from './ui.js';
-import { renderComposer, ICONS } from './views-core.js';
+import { renderComposer } from './views-core.js';
+import { renderCheckinCard } from './checkin-settings.js';
 
 function pageHead(eyebrow, title, sub, focusId) {
   return (
@@ -15,6 +16,72 @@ function pageHead(eyebrow, title, sub, focusId) {
     `<p>${esc(sub)}</p>` +
     `</div></div>`
   );
+}
+
+// Search only the visible room-authorized snapshot, never fetch another room.
+const workIcon = (name) => {
+  const paths = {plus:'M12 5v14M5 12h14',upload:'M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4',doc:'M14 3H6v18h12V7Zm0 0v5h5M9 13h6m-6 4h6',sort:'M8 5v14m-4-4 4 4 4-4m4 4V5m-4 4 4-4 4 4'};
+  return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
+};
+const workHeader = (title,action,icon,label,attrs='') => '<div class="om-work-head"><h1>'+esc(title)+'</h1><button type="button" class="om-work-primary" title="'+esc(label)+'" aria-label="'+esc(label)+'" data-action="'+action+'" '+attrs+'>'+workIcon(icon)+'</button></div>';
+const workspaceScopes = new Set(['tasks', 'requests', 'files']);
+const fileKinds = [
+  ['all','All'], ['docs','Docs'], ['images','Images'], ['other','Other'],
+  ['text/plain','Plain text'], ['text/markdown','Markdown'],
+  ['application/json','JSON'], ['text/csv','CSV'], ['text/html','HTML'],
+];
+const fileKind = mime => mime==='attachment/images'?'images':mime==='attachment/docs'?'docs':mime==='attachment/other'?'other':/^image\//i.test(mime)?'images':/^(text\/|application\/(json|pdf))/i.test(mime)?'docs':'other';
+const normalizedSearch = text => String(text ?? '').normalize('NFKC').toLocaleLowerCase();
+function savedWorkspaceSearch(scope) {
+  const current = app.workspaceSearch?.[scope] || {};
+  return { query: String(current.query || ''), mime: fileKinds.some(([id]) => id === current.mime) ? current.mime : 'all' };
+}
+function workspaceMatches(scope, text, mime = '') {
+  const {query, mime: filter} = savedWorkspaceSearch(scope);
+  const words = normalizedSearch(query).trim().split(/\s+/).filter(Boolean);
+  const haystack = normalizedSearch(text);
+  return words.every(word => haystack.includes(word)) && (scope !== 'files' || filter === 'all' || filter === mime || filter === fileKind(mime));
+}
+const workspaceAttr = (scope, text, mime = '') =>
+  ` data-workspace-item="${scope}" data-workspace-text="${esc(text)}" data-workspace-mime="${esc(mime)}"${workspaceMatches(scope,text,mime) ? '' : ' hidden'}`;
+const taskSearch = t => [t.title, t.assignee, t.note, statusLabel(t.status)].filter(Boolean).join(' ');
+const requestSearch = r => [r.text, r.author, r.taken_by_name, r.note, statusLabel(r.status)].filter(Boolean).join(' ');
+const fileSearch = f => [f.name, f.author, f.mime || 'text/plain'].filter(Boolean).join(' ');
+function workspaceTools(scope, available, matched, label, actions = '') {
+  const {query, mime} = savedWorkspaceSearch(scope);
+  return `<section class="workspace-tools" aria-label="${esc(label)}">
+    <div class="workspace-tool-row"><div class="field workspace-search-field"><label for="${scope}-search">${esc(label)}</label>
+    <input id="${scope}-search" type="search" data-workspace-search="${scope}" value="${esc(query)}" placeholder="${esc(label)}" autocomplete="off" maxlength="120"></div>
+    ${scope === 'files' ? `<fieldset class="om-file-filters"><legend class="visually-hidden">File categories</legend>${fileKinds.slice(0,4).map(([id,name])=>`<label class="om-file-filter"><input type="radio" name="om-file-kind" value="${id}" data-workspace-kind="files"${id===mime?' checked':''}><span>${name}</span></label>`).join('')}</fieldset>` : ''}
+    </div>
+    ${actions ? `<div class="workspace-actions">${actions}</div>` : ''}
+    <p class="workspace-result" data-workspace-result="${scope}" data-total="${available}" role="status">${workspaceStatus(available,matched)}</p>
+  </section>`;
+}
+const workspaceStatus = (total, matched) => matched === total ? `${total} ${total === 1 ? 'item' : 'items'}` :
+  matched ? `Showing ${matched} of ${total}` : 'No matching items. Try a different search or filter.';
+export function filterWorkspaceItems(el) {
+  const scope = el?.dataset.workspaceSearch || el?.dataset.workspaceKind;
+  if (!workspaceScopes.has(scope) || app.tab !== scope) return;
+  const next = savedWorkspaceSearch(scope);
+  if (el.dataset.workspaceSearch) next.query = el.value;
+  else next.mime = fileKinds.some(([id]) => id === el.value) ? el.value : 'all';
+  app.workspaceSearch ||= {};
+  app.workspaceSearch[scope] = next;
+  const main = document.getElementById('main');
+  if (!main) return;
+  const rows = [...main.querySelectorAll(`[data-workspace-item="${scope}"]`)];
+  for (const row of rows) row.hidden = !workspaceMatches(scope,row.dataset.workspaceText,row.dataset.workspaceMime);
+  for (const group of main.querySelectorAll('[data-workspace-group]')) {
+    const children = [...group.querySelectorAll('[data-workspace-item]')];
+    const visible = children.filter(row => !row.hidden).length;
+    const count = group.querySelector('.task-count');
+    if (count) count.textContent = visible;
+    group.hidden = Boolean(next.query.trim()) && !visible;
+  }
+  if(scope==='files'){ const recent=main.querySelector('.om-file-recent-wrap'); if(recent) recent.hidden=Boolean(next.query.trim())||next.mime!=='all'; const select=main.querySelector('#files-type'); if(select)select.value=next.mime; main.querySelectorAll('input[name=om-file-kind]').forEach(radio=>{radio.checked=radio.value===next.mime;}); }
+  const status = main.querySelector(`[data-workspace-result="${scope}"]`);
+  if (status) status.textContent = workspaceStatus(Number(status.dataset.total),rows.filter(row => !row.hidden).length);
 }
 
 function filterPills(current, action, items) {
@@ -82,8 +149,10 @@ export function renderInbox(state, nowMs) {
   const owner = people.find((m) => m.role === 'owner');
   const option = (m) => `<option value="${esc(m.id)}"${m === owner ? ' selected' : ''}>${esc(m.name)}${m.role === 'owner' ? ' (owner)' : ''}</option>`;
   return `<div class="stack inbox-page">${pageHead('Room coordination', 'Inbox', 'Send a private question, request or heads-up to a teammate.', 'inbox-title')}` +
-    '<div><button type="button" class="btn btn-primary btn-sm" id="inbox-attention-open" data-action="inbox-attention-open">Review open inbox</button></div>' +
+    '<div class="visual-inbox-actions"><button type="button" class="btn btn-primary btn-sm" id="inbox-attention-open" data-action="inbox-attention-open">Review open inbox</button>'+(people.length ? '<button type="button" class="btn btn-soft btn-sm" data-action="workspace-add" data-field="inbox-text">+ New item</button>' : '')+'</div>' +
     `<p id="inbox-status" role="status" class="hint"${state.inbox === null ? '' : ' hidden'}>${state.demoInboxStatus==='loading'?'Loading Inbox…':'Inbox is temporarily unavailable. Refresh to try again.'}</p>` +
+`<section class="panel" aria-label="Received items"><div class="panel-head"><h2>Received</h2></div><div id="inbox-received-rows">${renderInboxRows(state, nowMs, true)}</div></section>` +
+    `<section class="panel" aria-label="Sent items"><div class="panel-head"><h2>Sent</h2></div><div id="inbox-sent-rows">${renderInboxRows(state, nowMs, false)}</div></section>${renderPrivateReminders(state)}` +
     `<section class="panel add-panel" aria-label="New inbox item"><div class="panel-head"><h2>New item</h2></div>` +
     (people.length ? `<form class="add-form" data-form="inbox-send"><div class="form-row">` +
       `<div class="field"><label for="inbox-to">Recipient</label><select id="inbox-to" name="to" required>${people.map(option).join('')}</select></div>` +
@@ -91,8 +160,8 @@ export function renderInbox(state, nowMs) {
       `<div class="field"><label for="inbox-text">Message</label><textarea id="inbox-text" name="text" required maxlength="2000" rows="3"></textarea></div>` +
       `<button type="submit" class="btn btn-primary btn-sm">Send privately</button></form>`
       : '<p class="hint">Add a teammate in People before sending a private item.</p>') +
-    `</section><section class="panel" aria-label="Received items"><div class="panel-head"><h2>Received</h2></div><div id="inbox-received-rows">${renderInboxRows(state, nowMs, true)}</div></section>` +
-    `<section class="panel" aria-label="Sent items"><div class="panel-head"><h2>Sent</h2></div><div id="inbox-sent-rows">${renderInboxRows(state, nowMs, false)}</div></section>${renderPrivateReminders(state)}</div>`;
+        `</section>` +
+    `</div>`;
 }
 
 export function renderProgress(task, entries, viewer = {}) {
@@ -113,58 +182,7 @@ export function renderProgress(task, entries, viewer = {}) {
 
 // ============================== Chat ==============================
 
-export function renderChat(state, nowMs) {
-  const chat = app.chat;
-  const viewer = state.viewer || {};
-  const isRoom = chat.mode !== 'dm';
-  const modeSwitch =
-    `<div class="pill-row" role="group" aria-label="Chat mode">` +
-    `<button type="button" class="filter-pill${isRoom ? ' is-active' : ''}" data-action="chat-mode" data-mode="room" aria-pressed="${isRoom}">Room chat</button>` +
-    `<button type="button" class="filter-pill${!isRoom ? ' is-active' : ''}" data-action="chat-mode" data-mode="dm" aria-pressed="${!isRoom}">Direct messages</button>` +
-    `</div>`;
-
-  if (!isRoom) {
-    const others = (state.room?.members || []).filter((m) => m.id !== viewer.id);
-    const peerName = others.find(m=>m.id===chat.dmWith)?.name || 'this member';
-    const opts = `<option value="">Choose someone…</option>` + others.map((m) =>
-      `<option value="${esc(m.id)}"${chat.dmWith === m.id ? ' selected' : ''}>${esc(m.name)}${m.role === 'owner' ? ' (owner)' : m.app ? ` · ${esc(m.app)}` : ''}</option>`).join('');
-    let thread = '';
-    if (!chat.dmWith) {
-      thread = `<section class="panel"><p class="ctx-empty">Pick a member above to open a private thread. Direct messages never appear in the room feed.</p></section>`;
-    } else {
-      const msgs = chat.dmMessages || [];
-      const feed = msgs.length
-        ? msgs.map((m) => renderMessage(state, m, { nowMs, thread: 'dm' })).join('')
-        : (chat.dmResolved===chat.dmWith ? emptyLine(`No direct messages with ${peerName} yet. Say hello.`) : emptyLine('Loading direct messages…'));
-      thread =
-        `<section class="panel feed-panel" aria-label="Direct messages with ${esc(peerName)}">` +
-        `<div class="panel-head"><h2>You &amp; ${esc(peerName)}</h2><span class="eyebrow">private · ${plural(msgs.length, 'message')}</span></div>` +
-        `<div class="feed">${feed}</div>` +
-        `<form class="composer" id="dm-form" data-form="dm" data-peer="${esc(chat.dmWith)}">` +
-        `<div class="composer-row"><label class="visually-hidden" for="dm-text">Direct message to ${esc(peerName)}</label>` +
-        `<textarea id="dm-text" name="text" rows="2" maxlength="8000" placeholder="Private message to ${esc(peerName)}…" data-bind="dm-text" data-composer-dm>${esc(app.dmText || '')}</textarea></div>` +
-        `<div class="composer-tools"><button type="submit" class="btn btn-primary btn-sm"${chat.dmResolved!==chat.dmWith?' disabled':''}>Send privately</button><span class="spacer"></span><span class="composer-hint">Only ${esc(viewer.name)} and ${esc(peerName)} can read this</span></div>` +
-        `</form>` +
-        `</section>`;
-    }
-    return (
-      pageHead('Chat · direct messages', 'Talk privately', 'Direct messages are visible only to you and the person you pick. For shared updates use room chat.') +
-      `<div class="chat-bar">${modeSwitch}<div class="dm-pick"><label class="visually-hidden" for="dm-select">Member</label><select id="dm-select" data-change="dm-with">${opts}</select></div></div>` +
-      thread
-    );
-  }
-
-  const q = chat.query || '';
-  let results = '';
-  if (chat.results !== null) {
-    const found = chat.results.messages || [];
-    results =
-      `<section class="panel feed-panel" aria-label="Search results">` +
-      `<div class="panel-head"><h2>Search results</h2><span class="eyebrow">${plural(found.length, 'match', 'matches')} for “${esc(chat.results.query || q)}”</span></div>` +
-      `<div class="feed">${found.length ? found.map((m) => renderMessage(state, m, { nowMs, thread: 'search', allowTaskSource: true })).join('') : emptyLine('No room messages matched that search.')}</div>` +
-      `</section>`;
-  }
-
+function renderScheduledPanel(state) {
   const scheduled = state.scheduled || [];
   const canSchedulePrivate = state.private_reminders_available === true;
   const schedList = scheduled.length
@@ -173,8 +191,7 @@ export function renderChat(state, nowMs) {
       `<div class="sched-meta">${s.held ? 'Held · cancel or recreate privately' : s.remind === 'me' ? 'Private reminder' : 'To the room'} · ${esc(fmtDay(s.send_at))} ${esc(fmtTime(s.send_at))}${s.by && state.viewer?.role === 'owner' && s.by_id !== state.viewer?.id ? ` · by ${esc(s.by)}` : ''}</div></div>` +
       `<button type="button" class="btn btn-sm btn-ghost" data-action="sched-cancel" data-id="${s.id}">Cancel</button></div>`).join('')
     : `<p class="ctx-empty">Nothing scheduled. Shared reminders arrive in room chat. Private reminders appear only in your Inbox.</p>`;
-  const schedPanel =
-    `<section class="panel add-panel" aria-label="Scheduled messages">` +
+  return `<section class="panel add-panel" aria-label="Scheduled messages">` +
     `<div class="panel-head"><h2>Scheduled messages</h2><span class="eyebrow">${plural(scheduled.length, 'pending')}</span></div>` +
     schedList +
     `<form class="add-form" data-form="schedule">` +
@@ -187,26 +204,24 @@ export function renderChat(state, nowMs) {
     `</form>` +
     `</section>`;
 
-  const messages = state.messages || [];
-  const pinned = (state.pins || [])[0];
-  return (
-    pageHead('Chat · room', 'Room chat', 'Shared with every member and agent. Reply, react, pin, or add a poll — the same thread shows up on Today.') +
-    `<div class="chat-bar">${modeSwitch}</div>` +
-    `<form class="search-form" data-form="search" role="search">` +
-    `<label class="visually-hidden" for="chat-search">Search room messages</label>` +
-    `<input id="chat-search" type="search" name="q" value="${esc(q)}" placeholder="Search room messages…" data-bind="search-q" maxlength="120">` +
-    `<button class="btn btn-sm btn-dark" type="submit">Search</button>` +
-    (chat.results !== null ? `<button class="btn btn-sm btn-ghost" type="button" data-action="clear-search">Clear</button>` : '') +
-    `</form>` +
-    results +
-    `<section class="panel feed-panel" aria-label="Room chat">` +
-    `<div class="panel-head"><h2>All messages</h2><span class="eyebrow">${plural(messages.length, 'message')}</span></div>` +
-    (pinned ? `<div class="pinned-bar"><span class="pin-tag">Pinned</span><div class="pinned-body"><div class="pinned-text">${esc(pinned.text)}</div><div class="pinned-meta">${esc(pinned.author)}</div></div></div>` : '') +
-    `<div class="feed">${messages.length ? messages.map((m) => renderMessage(state, m, { nowMs, allowTaskSource: true })).join('') : emptyLine('No messages yet. Start the conversation below.')}</div>` +
-    renderComposer(state) +
-    `</section>` +
-    schedPanel
-  );
+}
+
+// The chat-first shell exposes these room tools without reviving the old
+// Today/Chat/DM interface. Poll context is a genuine reply-target selector;
+// scheduled messages use the existing authorized native actions.
+export function renderRoomTools(state, nowMs, action) {
+  if (action === 'legacy-schedule') {
+    return pageHead('Room tools','Schedule & reminders','Schedule a shared message or a private reminder where enabled.') + renderScheduledPanel(state);
+  }
+  const sources = (state.messages || []).filter(m =>
+    !m.deleted_at && (!m.conversation || m.conversation === 'room'));
+  const chosen = app.composer.replyTo;
+  const options = sources.length ? sources.map(m =>
+    `<article class="room-tool-context" data-msg-id="${esc(m.id)}"><div class="room-tool-text"><strong>${esc(m.author || 'Room member')}</strong><span>${esc(msgTime(m.created_at,nowMs))}</span><p>${esc(String(m.text || '').slice(0,160))}</p></div><button type="button" class="btn btn-sm btn-soft" data-action="reply" data-id="${esc(m.id)}" aria-pressed="${m.id === chosen}">Reply</button></article>`
+  ).join('') : '<p class="ctx-empty">No earlier room messages to reply to.</p>';
+  return pageHead('Room tools','Create a poll','Ask members for a choice in room chat. Votes belong to this room.') +
+    `<section class="panel room-tool-composer" aria-label="Create a poll">${renderComposer(state)}</section>` +
+    `<section class="panel room-tool-sources" aria-label="Reply context"><div class="panel-head"><h2>Reply context (optional)</h2></div><p class="hint">Choose an earlier room message if this poll is a reply.</p><div class="feed">${options}</div></section>`;
 }
 
 // ============================== Tasks ==============================
@@ -255,6 +270,7 @@ export function renderTasks(state, nowMs, queue = null) {
   const tasks = state.tasks || [];
   const members = state.room?.members || [];
   const activeFilter = app.taskFilter || 'all';
+  const filteredTasks = activeFilter === 'mine' ? tasks.filter(t => t.assignee_id === viewer.id) : tasks;
   const showQueue = canSeeHandoffQueue(state);
   const nextHandoff = nextHandoffItem(queue);
   const queueRows = new Map((queue?.items || []).map((item) => [item.task_id, item]));
@@ -265,27 +281,21 @@ export function renderTasks(state, nowMs, queue = null) {
     stuck: tasks.filter((t) => t.status === 'stuck').length,
     done: tasks.filter((t) => t.status === 'done' || t.status === 'cancelled').length,
   };
-  const filters = filterPills(activeFilter, 'task-filter', [
-    ['all', 'All', counts.all], ['open', 'Open', counts.open], ['taken', 'Taken', counts.taken], ['stuck', 'Stuck', counts.stuck], ['done', 'Done', counts.done],
-  ]);
-
-  const assigneeOptions = (selected = '') =>
-    `<option value="">Leave open</option>` +
-    members.map((m) => `<option value="${esc(m.name)}"${selected === m.name ? ' selected' : ''}>${esc(m.name)}${m.id === viewer.id ? ' (me)' : m.app ? ` · ${esc(m.app)}` : ''}</option>`).join('');
-
+  const filters = '<div class="om-task-filters" role="group" aria-label="Task scope">'+
+    [['all','All tasks'],['mine','Assigned to me']].map(([id,label])=>'<button type="button" class="'+(activeFilter===id?'is-active':'')+'" data-action="task-filter" data-filter="'+id+'" aria-pressed="'+(activeFilter===id)+'">'+label+'</button>').join('')+'</div>';
   const card = (t) => {
     const mine = t.assignee_id === viewer.id;
     const canManage = t.capabilities?.edit ?? (isOwner || mine);
     const canDelete = t.capabilities?.delete ?? isOwner;
     const canFinish = ['taken', 'stuck'].includes(t.status) && (mine || isOwner);
     const canTake = t.status === 'open';
-    let actions = '';
-    if (canTake) actions += `<button type="button" class="btn btn-sm btn-primary" data-action="task-take" data-id="${t.id}">Take</button>`;
-    if (canFinish) actions += `<button type="button" class="btn btn-sm btn-dark" data-action="task-done" data-id="${t.id}">Mark done</button>`;
+    let primary = '', sources = '', actions = '';
+    if (canTake) primary += `<button type="button" class="btn btn-sm btn-primary" data-action="task-take" data-id="${t.id}">Take</button>`;
+    if (canFinish) primary += `<button type="button" class="btn btn-sm btn-dark" data-action="task-done" data-id="${t.id}">Mark done</button>`;
     if (canManage) actions += `<button type="button" class="btn btn-sm btn-ghost" data-action="task-comment" data-id="${t.id}">Comment</button>`;
-    if (Number.isSafeInteger(t.source_chat_message_id) && t.source_chat_message_id > 0) actions +=
+    if (Number.isSafeInteger(t.source_chat_message_id) && t.source_chat_message_id > 0) sources +=
       `<button type="button" class="btn btn-sm btn-ghost" id="task-source-${esc(t.id)}" data-action="task-view-source" data-id="${esc(t.id)}" data-source-message-id="${esc(t.source_chat_message_id)}">View source message</button>`;
-    if (Number.isSafeInteger(t.source_meeting_update_id) && t.source_meeting_update_id > 0) actions +=
+    if (Number.isSafeInteger(t.source_meeting_update_id) && t.source_meeting_update_id > 0) sources +=
       `<button type="button" class="btn btn-sm btn-ghost" id="task-meeting-source-${esc(t.id)}" data-action="task-meeting-source" data-id="${esc(t.id)}">View original meeting update</button>`;
     actions += `<button type="button" class="btn btn-sm btn-ghost" data-action="task-progress" data-id="${t.id}">Progress</button>`;
     actions += `<button type="button" class="btn btn-sm btn-ghost" data-action="task-handoff" data-id="${esc(t.id)}">Handoff</button>`;
@@ -297,13 +307,17 @@ export function renderTasks(state, nowMs, queue = null) {
     const comments = (t.comments || []).map((c) =>
       `<div class="task-comment"><strong>${esc(c.author)}</strong> <time datetime="${esc(c.created_at)}">${esc(msgTime(c.created_at, nowMs))}</time><br>${esc(c.text)}</div>`).join('');
     return (
-      `<article class="task-card" data-task-id="${t.id}">` +
-      `<div class="task-title">${esc(t.title)}</div>` +
-      `<div class="task-meta">${statusTag(t.status)}` +
+      `<article class="task-card" data-task-id="${t.id}"${workspaceAttr('tasks',taskSearch(t))}>` +
+      `<details class="om-task-fold" data-om-disclosure="task-${esc(t.id)}"><summary id="om-task-open-${esc(t.id)}" class="om-task-row" aria-label="Details for ${esc(t.title)}" aria-describedby="om-task-meta-${esc(t.id)}">` +
+      `<span aria-hidden="true" class="om-task-status om-task-status--${esc(t.status)}">${t.status==='done'?'✓':t.status==='cancelled'?'–':t.status==='stuck'?'!':''}</span><span class="om-task-main">`+
+      `<strong class="task-title" dir="auto">${esc(t.title)}</strong><span class="task-meta" id="om-task-meta-${esc(t.id)}">` +
+      (['stuck','cancelled'].includes(t.status)?statusTag(t.status):'') +
+      (t.assignee_id && memberById(state,t.assignee_id) ? '<span aria-hidden="true">'+avatarFor(memberById(state,t.assignee_id))+'</span>' : '') +
       (t.assignee ? `<span class="badge">${esc(t.assignee)}${mine ? ' · you' : ''}</span>` : '<span class="badge badge--outline">Unassigned</span>') +
       (t.due ? `<span class="badge badge--outline">Due ${esc(fmtCalendarDay(t.due))}</span>` : '') +
-      (t.request_message_id ? `<span class="badge badge--outline">From request</span>` : '') +
-      `</div>` +
+      (t.request_message_id ? '<span class="badge badge--outline">From request</span>' : '') +
+      '</span></span></summary>' +
+      '<div class="om-task-details">' +
       (showQueue && ['open', 'taken', 'stuck'].includes(t.status)
         ? `<div class="handoff-queue-row" data-handoff-queue-row="${esc(t.id)}">${renderHandoffQueueRow(queueRows.get(t.id), queue)}</div>` : '') +
       (t.note ? `<p class="task-note">${esc(t.note)}</p>` : '') +
@@ -322,58 +336,45 @@ export function renderTasks(state, nowMs, queue = null) {
           <label><input name="confirm" type="checkbox" required> I verified the original identity.</label>
           <button type="submit" class="btn btn-dark btn-sm">Bind creator</button>
         </form></details>` : '') +
-      `</article>`
+      '</div></details>' + (primary ? '<div class="om-task-primary-actions">'+primary+'</div>' : '') + (sources ? '<div class="om-task-sources">'+sources+'</div>' : '') + '</article>' 
     );
   };
 
   const columns = [
+    { id: 'taken', title: 'In progress', test: (t) => ['taken','stuck'].includes(t.status) },
     { id: 'open', title: 'Open', test: (t) => t.status === 'open' },
-    { id: 'taken', title: 'Taken', test: (t) => t.status === 'taken' },
-    { id: 'stuck', title: 'Stuck', test: (t) => t.status === 'stuck' },
-    { id: 'done', title: 'Done', test: (t) => t.status === 'done' || t.status === 'cancelled' },
+    { id: 'done', title: 'Completed', test: (t) => t.status === 'done' || t.status === 'cancelled' },
   ];
   const column = (col, list) =>
-    `<section class="task-col" aria-label="${col.title} tasks">` +
-    `<div class="task-col-head"><h3>${col.title}</h3><span class="task-count">${list.length}</span></div>` +
+    `<section class="task-col" data-workspace-group="tasks" aria-label="${col.title} tasks"${savedWorkspaceSearch('tasks').query.trim() && !list.some(t=>workspaceMatches('tasks',taskSearch(t))) ? ' hidden' : ''}>` +
+    `<div class="task-col-head"><h3>${col.title}</h3><span class="task-count">${list.filter(t=>workspaceMatches('tasks',taskSearch(t))).length}</span></div>` +
     (list.length ? list.map(card).join('') : `<p class="task-empty">Nothing here.</p>`) +
     `</section>`;
 
   let board;
-  if (activeFilter === 'all') {
-    board = `<div class="task-board">${columns.map((c) => column(c, tasks.filter(c.test))).join('')}</div>`;
+  if (['all','mine'].includes(activeFilter)) {
+    board = `<div class="task-board">${columns.filter(c=>filteredTasks.some(c.test)).map((c) => column(c, filteredTasks.filter(c.test))).join('') || '<p class="om-work-empty">No tasks in this view yet.</p>'}</div>`;
   } else {
-    const col = columns.find((c) => c.id === activeFilter);
+    const col = columns.find((c) => c.id === activeFilter) || columns[0];
     board = `<div class="task-board task-board--single">${column(col, tasks.filter(col.test))}</div>`;
   }
 
-  const addForm =
-    `<section class="panel add-panel" aria-label="Add a task">` +
-    `<div class="panel-head"><h2>Add a task</h2><span class="eyebrow">shared with the room</span></div>` +
-    `<form class="add-form" data-form="add-task">` +
-    `<div class="form-row">` +
-    `<div class="field field-grow"><label for="task-title">Title</label><input id="task-title" name="title" type="text" maxlength="160" placeholder="What needs doing?" required></div>` +
-    `<div class="field"><label for="task-assignee">Assign to</label><select id="task-assignee" name="assignee">${assigneeOptions('')}</select></div>` +
-    `<div class="field field-narrow"><label for="task-due">Due date</label><input id="task-due" name="due" type="date"></div>` +
-    `</div>` +
-    `<div class="form-row">` +
-    `<div class="field field-grow"><label for="task-note">Note (optional)</label><input id="task-note" name="note" type="text" maxlength="2000" placeholder="Context, links, scope…"></div>` +
-    `<button class="btn btn-dark" type="submit">Add task</button>` +
-    `</div>` +
-    `</form>` +
-    `</section>`;
-
+  const shown = ['all','mine'].includes(activeFilter) ? filteredTasks : tasks.filter(t => columns.find(c=>c.id===activeFilter)?.test(t));
   return (
-    pageHead('Shared work', 'Tasks', 'Small pieces of work anyone can pick up. Taking a task puts it on your name; finishing it closes the loop for the whole room.') +
-    '<p><button type="button" class="btn btn-soft btn-sm" id="task-review-attention" data-action="task-review-attention">Reviews for me</button></p>' +
-    (showQueue ? `<section class="panel handoff-queue-summary" aria-label="Handoff queue">
-      <h2 id="handoff-queue-title" tabindex="-1">Handoff queue</h2>
+    '<section class="om-work-page om-tasks-page"><div class="om-tasks-toolbar"><h1 class="visually-hidden">Tasks</h1>' +
+    '<div class="om-work-tools">'+workspaceTools('tasks',shown.length,shown.filter(t=>workspaceMatches('tasks',taskSearch(t))).length,'Search tasks')+'</div>' +
+    '<button type="button" class="om-work-primary" aria-label="Add task" title="Add task" id="om-new-task" data-action="workspace-add" data-field="task-title">'+workIcon('plus')+'</button></div>' +
+    filters + '<div class="om-task-utilities"><button type="button" id="task-review-attention" data-action="task-review-attention">Reviews for me</button>'+
+    '<button type="button" data-action="tab" data-tab="requests">Requests</button></div>' +
+    '<section id="design-review-preview" aria-labelledby="task-review-attention" hidden></section>' + board +
+    (showQueue ? `<section class="panel handoff-queue-summary" aria-label="Handoff queue"><details data-om-disclosure="task-queue">
+      <summary id="handoff-queue-title">Handoff queue</summary>
       <div class="handoff-queue-next-row">
         <div id="handoff-queue-summary" role="status">${renderHandoffQueueSummary(queue)}</div>
         <button type="button" class="btn btn-soft btn-sm" id="handoff-queue-open" aria-describedby="handoff-queue-summary" data-action="task-handoff-next" data-id="${esc(nextHandoff?.task_id ?? '')}"${nextHandoff ? '' : ' hidden'}>Open handoff</button>
       </div>
       <p class="hint">A live lease reserves work. It doesn’t mean the worker is running.</p>
-    </section>` : '') +
-    addForm + filters + board
+    </details></section>` : '') + '</section>'
   );
 }
 
@@ -410,7 +411,7 @@ export function renderRequests(state, nowMs) {
     if (canFinish) actions += `<button type="button" class="btn btn-sm btn-soft" id="req-create-linked-${esc(r.message_id)}" data-action="req-create-linked" data-id="${esc(r.message_id)}">Create linked task</button>`;
     const linkedTasks = linked.get(r.message_id) || [];
     return (
-      `<article class="req-card" data-request-id="${esc(r.message_id)}">` +
+      `<article class="req-card" data-request-id="${esc(r.message_id)}"${workspaceAttr('requests',requestSearch(r))}>` +
       `<div class="req-card-text">${esc(r.text)}</div>` +
       `<div class="req-card-meta">Asked by ${esc(r.author)} · ${esc(msgTime(r.created_at, nowMs))}` +
       (r.taken_by_name ? ` · Taken by ${esc(r.taken_by_name)}` : '') + `</div>` +
@@ -433,8 +434,8 @@ export function renderRequests(state, nowMs) {
     { id: 'done', title: 'Done', test: (r) => r.status === 'done' },
   ];
   const column = (col, list) =>
-    `<section class="task-col" aria-label="${col.title} requests">` +
-    `<div class="task-col-head"><h3>${col.title}</h3><span class="task-count">${list.length}</span></div>` +
+    `<section class="task-col" data-workspace-group="requests" aria-label="${col.title} requests"${savedWorkspaceSearch('requests').query.trim() && !list.some(r=>workspaceMatches('requests',requestSearch(r))) ? ' hidden' : ''}>` +
+    `<div class="task-col-head"><h3>${col.title}</h3><span class="task-count">${list.filter(r=>workspaceMatches('requests',requestSearch(r))).length}</span></div>` +
     (list.length ? list.map(card).join('') : `<p class="task-empty">Nothing here.</p>`) +
     `</section>`;
   let board;
@@ -452,9 +453,12 @@ export function renderRequests(state, nowMs) {
     `</form>` +
     `</section>`;
 
+  const shown = requests.filter(r => activeFilter === 'all' || cols.find(c=>c.id===activeFilter)?.test(r));
   return (
-    pageHead('Ask & offer', 'Requests', 'A request is a room message flagged for help. Anyone can post one, anyone can take it, and it is done once the work is handled.') +
-    addForm + filters + board
+    pageHead('Workspace', 'Requests', 'Ask for help, take requests and connect them to shared tasks.') +
+    workspaceTools('requests',shown.length,shown.filter(r=>workspaceMatches('requests',requestSearch(r))).length,'Search requests',
+      '<button type="button" class="btn btn-primary btn-sm" data-action="workspace-add" data-field="request-text">+ Post request</button><button type="button" class="btn btn-soft btn-sm" data-action="tab" data-tab="tasks">Tasks</button>') +
+    filters + board + addForm
   );
 }
 
@@ -467,25 +471,69 @@ function bytes(n) {
   return `${(v / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function renderFiles(state, nowMs) {
-  const files = state.files || [];
+// Attachment metadata does not carry a trusted MIME type. Filename extensions
+// are used only for browsing categories; every binary still uses native download.
+function attachmentCategory(name) {
+  const ext=String(name).toLowerCase().match(/\.([a-z0-9]{1,12})$/)?.[1]||'';
+  if(['png','jpg','jpeg','gif','webp','bmp','tif','tiff','heic','avif','ico','svg'].includes(ext))return 'images';
+  if(['txt','md','markdown','pdf','doc','docx','odt','rtf','csv','tsv','xls','xlsx','ods','ppt','pptx','odp','html','htm','json','xml','log','epub'].includes(ext))return 'docs';
+  return 'other';
+}
+function combinedFiles(state, attachmentView) {
+  const files=(state.files||[]).map(f=>({...f,attachment:false}));
+  if(attachmentView?.ready)for(const item of attachmentView.items||[]) {
+    const author=memberById(state,item.author_id)?.name||'Room member';
+    files.push({...item,author,attachment:true,mime:'attachment/'+attachmentCategory(item.name)});
+  }
+  return files;
+}
+function browseFileMeta(f, nowMs) {
+  return f.attachment ? 'Download only · '+bytes(f.size)+' · '+f.author+' · '+msgTime(f.created_at,nowMs)
+    : (f.mime||'text/plain')+' · '+bytes(f.size)+' · revision '+(f.revision||1)+' · '+(f.author||'OpenRoom')+' · '+msgTime(f.created_at,nowMs);
+}
+export function renderFilesBrowse(state,nowMs,attachmentView) {
+  const files=combinedFiles(state,attachmentView);
+  const matched=files.filter(f=>workspaceMatches('files',fileSearch(f),f.mime||'text/plain')).length;
+  const cards=files.map(f=>`<article class="file-card"${workspaceAttr('files',fileSearch(f),f.mime||'text/plain')}>
+    <span class="visual-file-icon" aria-hidden="true">${workIcon('doc')}</span><div class="om-file-copy"><div class="file-name">${esc(f.name)}</div>
+    <div class="file-meta">${esc(browseFileMeta(f,nowMs))}</div></div>
+    <div class="file-actions"><button type="button" class="btn btn-sm btn-dark" data-action="${f.attachment?'download-browse-attachment':'view-file'}" data-id="${esc(f.id)}"${f.attachment?' aria-label="Download attachment '+esc(f.name)+'"':''}>${f.attachment?'Download':'Read file'}</button></div></article>`).join('');
+  const recent=files.length?'<section class="om-file-recent-wrap"'+(savedWorkspaceSearch('files').query.trim()||savedWorkspaceSearch('files').mime!=='all'?' hidden':'')+'><h2>Recent</h2><div class="om-file-recent">'+[...files].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)).slice(0,2).map(f=>'<button type="button" class="om-recent-card" data-action="'+(f.attachment?'download-browse-attachment':'view-file')+'" data-id="'+esc(f.id)+'"'+(f.attachment?' aria-label="Download attachment '+esc(f.name)+'"':'')+'><span class="om-file-thumb">'+workIcon('doc')+'<span>'+esc((f.name||'').split('.').pop().slice(0,10).toUpperCase())+'</span></span><strong>'+esc(f.name)+'</strong><span>'+esc(f.attachment?'Download only · '+bytes(f.size):'Revision '+(f.revision||1))+'</span></button>').join('')+'</div></section>':'';
+  const notice=attachmentView?.error?'<p role="alert" class="muted">Could not list binary attachments. Text files remain available. <button type="button" class="btn btn-soft" data-action="refresh-files-attachments">Retry attachment list</button></p>':
+    !attachmentView?.ready?'<p role="status" class="muted">Loading attachment list…</p>':
+    '<p class="muted small">Binary attachments are download-only, categorized by filename; previews are not available. <button type="button" class="btn btn-ghost" data-action="refresh-files-attachments">Refresh attachments</button></p>';
+  const grid=cards?'<div class="file-grid">'+cards+'</div>':'<section class="panel"><p class="ctx-empty">'+(attachmentView?.ready?'No files yet. Save a text file or upload an attachment.':'No text files yet.')+'</p></section>';
+  return {html:recent+'<h2>All files</h2>'+notice+grid,total:files.length,matched};
+}
+
+export function paintFilesBrowse(state,nowMs,attachmentView) {
+  const root=document.getElementById('om-files-browse');
+  const scope=document.getElementById('files-search');
+  if(!root||!scope||app.tab!=='files')return;
+  const focused=root.contains(document.activeElement)?document.activeElement:null;
+  const rendered=renderFilesBrowse(state,nowMs,attachmentView);
+  if(root._omMarkup!==rendered.html){root.innerHTML=rendered.html;root._omMarkup=rendered.html;}
+  const result=document.querySelector('[data-workspace-result="files"]');
+  if(result){result.dataset.total=rendered.total;result.textContent=workspaceStatus(rendered.total,rendered.matched);}
+  if(focused&&!focused.isConnected) {
+    const replacement=[...root.querySelectorAll('button')].find(el=>el.dataset.action===focused.dataset.action&&el.dataset.id===focused.dataset.id&&!el.closest('[hidden]'));
+    (replacement||scope).focus({preventScroll:true});
+  }
+}
+
+export function renderFiles(state, nowMs,attachmentView) {
   const mimes = ['text/plain', 'text/markdown', 'application/json', 'text/csv', 'text/html'];
   const mimeOpts = mimes.map((m) => `<option value="${m}">${m}</option>`).join('');
-  const grid = files.length
-    ? `<div class="file-grid">` + files.map((f) =>
-      `<article class="file-card">` +
-      `<div class="file-name">${esc(f.name)}</div>` +
-      `<div class="file-meta">${esc(f.mime || 'text/plain')} · ${esc(bytes(f.size))} · revision ${esc(f.revision || 1)} · ${esc(f.author || 'OpenRoom')} · ${esc(msgTime(f.created_at, nowMs))}</div>` +
-      `<div class="file-actions"><button type="button" class="btn btn-sm btn-dark" data-action="view-file" data-id="${f.id}">Read file</button></div>` +
-      `</article>`).join('') + `</div>`
-    : `<section class="panel"><p class="ctx-empty">No files yet. Save a note, spec or checklist below and everyone in the room can read it.</p></section>`;
-
+  const browse=renderFilesBrowse(state,nowMs,attachmentView);
   return (
-    pageHead('Shared files', 'Files', 'Versioned UTF-8 notes and separate download-only binary attachments. Both stay in this room.') +
-    '<div class="form-row"><button id="room-attachments-open" class="btn btn-dark" type="button" data-action="room-attachments">Binary attachments</button>' +
+    '<section class="om-work-page om-files-page">'+workHeader('Files','room-attachments','upload','Upload or manage attachments') +
+    workspaceTools('files',browse.total,browse.matched,'Search files') +
+    '<div id="om-files-browse">'+browse.html+'</div>' +
+    '<div class="form-row om-file-utilities"><button id="room-attachments-open" class="btn btn-soft" type="button" data-action="room-attachments">Attachments</button><button type="button" class="btn btn-soft" data-action="workspace-add" data-field="file-name">New text file</button>' +
     (state.room_packages_enabled === true ?
       '<button id="room-packages-open" class="btn btn-soft" type="button" data-action="room-packages">Larger packages</button>' : '') + '</div>' +
-    `<section class="panel add-panel" aria-label="Add a file">` +
+    `<details class="om-file-advanced"><summary>Specific file type</summary><div class="field workspace-kind-field"><label for="files-type">File type</label><select id="files-type" data-workspace-kind="files">${fileKinds.map(([id,name])=>`<option value="${id}"${id===savedWorkspaceSearch('files').mime?' selected':''}>${name}</option>`).join('')}</select></div></details>` +
+    `<details class="panel add-panel visual-expand-form" aria-label="Add a file"><summary>Save a new text file</summary>` +
     `<div class="panel-head"><h2>Save a file</h2><span class="eyebrow">text only · up to 200 KB</span></div>` +
     `<form class="add-form" data-form="add-file">` +
     `<div class="form-row">` +
@@ -495,8 +543,7 @@ export function renderFiles(state, nowMs) {
     `</div>` +
     `<div class="field"><label for="file-text">Contents</label><textarea id="file-text" name="text" rows="3" maxlength="200000" placeholder="Write the file contents…" required></textarea></div>` +
     `</form>` +
-    `</section>` +
-    grid
+    `</details></section>`
   );
 }
 
@@ -506,32 +553,17 @@ export function renderPeople(state, nowMs) {
   const viewer = state.viewer || {};
   const isOwner = viewer.role === 'owner';
   const members = state.room?.members || [];
-  const cards = members.map((m) => {
-    const isMe = m.id === viewer.id;
-    const roleText = m.role === 'owner' || m.kind === 'owner' ? 'Owner' : m.kind === 'agent' ? 'Agent' : m.kind === 'guest' ? 'Guest' : 'Person';
-    const roleBits = [m.vendor, m.app].filter(Boolean).join(' · ');
-    const seen = m.last_seen_at ? `seen ${esc(msgTime(m.last_seen_at, nowMs))}` : 'not seen yet';
-    const canEdit = isMe || isOwner;
-    const canNotebook = isMe || isOwner;
-    return (
-      `<article class="member-card" data-member-id="${m.id}">` +
-      `<div class="member-top">${avatarFor(m.name, { kind: m.kind })}<div><div class="member-name">${esc(m.name)}</div>` +
-      `<div class="member-role">${esc(roleText)}${isMe ? ' · you' : ''} · ${seen}</div></div></div>` +
-      `<div class="member-badges">` +
-      (m.here_now ? '<span class="badge badge--good">Here now</span>' : '') +
-      (roleBits ? `<span class="badge">${esc(roleBits)}</span>` : '') +
-      (m.id === state.room?.owner ? '<span class="badge badge--owner">Owner</span>' : '') +
-      `</div>` +
-      `<div class="member-good"><span>Good at</span>${esc(m.good_at || 'Not described yet.')}</div>` +
-      `<div class="member-actions">` +
-      (canEdit ? `<button type="button" class="btn btn-sm btn-ghost" data-action="edit-member" data-id="${m.id}">Edit profile</button>` : '') +
-      (canNotebook ? `<button type="button" class="btn btn-sm btn-ghost" data-action="view-notebook" data-id="${m.id}">Notebook</button>` : '') +
-      (isOwner && m.kind === 'agent' && !state.demo ? `<button type="button" class="btn btn-sm btn-ghost" data-action="replace-agent-key" data-id="${esc(m.id)}">Replace key</button>` : '') +
-      (isOwner && m.kind === 'guest' && !state.demo ? `<button type="button" class="btn btn-sm btn-ghost" data-action="replace-guest-key" data-id="${esc(m.id)}">Replace guest key</button>` : '') +
-      (isOwner && !isMe ? `<button type="button" class="btn btn-sm btn-danger" data-action="remove-member" data-id="${m.id}">Remove</button>` : '') +
-      `</div>` +
-      `</article>`
-    );
+  const cards = members.map(m=>{
+    const id=esc(m.id), me=m.id===viewer.id;
+    const role=m.kind==='agent'?'Agent':m.role==='owner'||m.kind==='owner'?'Owner':m.kind==='guest'?'Guest':'Person';
+    const meta=[role,me?'you':'',m.vendor,m.app].filter(Boolean).map(esc).join(' · ');
+    const last=m.here_now?'Here now':m.last_seen_at?'Last active '+esc(msgTime(m.last_seen_at,nowMs)):me?'':role==='Agent'?'Waiting for first activity':'No activity recorded';
+    const action=(act,label,danger=false)=>`<button class="btn btn-sm ${danger?'btn-danger':'btn-ghost'}" type="button" data-action="${act}" data-id="${id}">${label}</button>`;
+    const actions=((me||isOwner)?action('edit-member','Edit profile')+action('view-notebook','Notebook'):'')+
+      (isOwner&&!state.demo&&m.kind==='agent'?action('replace-agent-key','Replace key'):'')+
+      (isOwner&&!state.demo&&m.kind==='guest'?action('replace-guest-key','Replace guest key'):'')+
+      (isOwner&&!me?action('remove-member','Remove',true):'');
+    return `<article class="om-person" data-member-id="${id}"><div class="om-person-summary">${avatarFor(m)}<div class="om-person-copy"><h3 dir="auto">${esc(m.name)}</h3><span>${meta}</span>${last?'<small>'+last+'</small>':''}${m.good_at?'<p dir="auto">'+esc(m.good_at)+'</p>':''}</div></div>${actions?`<details class="om-person-actions" data-om-disclosure="member-${id}"><summary id="person-actions-${id}" aria-label="Actions for ${esc(m.name)}"><span aria-hidden="true">···</span></summary><div>${actions}</div></details>`:''}</article>`;
   }).join('');
 
   const addForm = isOwner
@@ -552,21 +584,15 @@ export function renderPeople(state, nowMs) {
       `</section>`
     : '';
 
-  const invitationsPanel = isOwner && !state.demo
-    ? '<section class="panel add-panel" aria-label="Guest invitations"><div class="panel-head"><h2>Guest invitations</h2></div>' +
-      '<p class="small muted">Issue a one-use code that expires after 24 hours. The guest joins only after accepting.</p>' +
-      '<button type="button" class="btn btn-dark" data-action="guest-invitations">Manage guest invitations</button></section>'
-    : '';
+  const canInvite=isOwner&&!state.demo;
+  const manage=(action,title,subtitle)=>`<button type="button" class="om-directory-link" data-action="${action}"><span><strong>${title}</strong><small>${subtitle}</small></span><span aria-hidden="true">›</span></button>`;
+  return `<div class="om-directory"><h1 class="visually-hidden">People &amp; agents</h1>`+
+    (canInvite?'<div class="om-directory-invite"><button class="btn btn-primary" type="button" data-action="directory-invite" data-kind="human">Invite people</button><button class="btn btn-soft" type="button" data-action="directory-invite" data-kind="agent">Add an agent</button></div>':'')+
+    `<section class="om-directory-list"><h2>Members <span>${members.length}</span></h2>${cards||'<p>No members to show.</p>'}</section>`+
+    (isOwner?'<section class="om-directory-access"><h2>Access options</h2>'+
+      (canInvite?manage('guest-invitations','Manage guest invitations','One-use codes expire in 24 hours.')+manage('observer-access','Manage observer access','Share recent chat and task status without membership.'):'')+
+       '<details data-om-disclosure="register"><summary id="om-register-member">Register with a key</summary>'+addForm+'</details></section>':'')+'</div>';
 
-  const observerPanel = isOwner && !state.demo
-    ? '<section class="panel add-panel" aria-label="Observer access"><div class="panel-head"><h2>Observer access</h2></div>' +
-      '<p class="small muted">Share recent room chat and task status without making someone a member.</p>' +
-      '<button type="button" class="btn btn-dark" data-action="observer-access">Manage observer access</button></section>'
-    : '';
-  return (
-    pageHead('Who is here', 'People & agents', 'Everyone in the room, what they are good at, and how they connect. The owner can add agents or human guests and edit any profile.') +
-    `<div class="member-grid">${cards}</div>` + addForm + invitationsPanel + observerPanel
-  );
 }
 
 // ============================== Settings ==============================
@@ -588,29 +614,26 @@ export function renderSettings(state) {
   const isOwner = viewer.role === 'owner';
   const settings = state.settings || {};
   const room = state.room || {};
-  const ck = settings.checkins || {};
-  const todayCk = state.today?.checkins || {};
   const meetings = settings.meetings || [];
 
+  const folder=(id,title,sub,body)=>`<details class="om-setting" data-om-disclosure="setting-${id}"><summary id="om-setting-${id}"><span><strong>${esc(title)}</strong><small>${esc(sub)}</small></span><i aria-hidden="true">›</i></summary><div class="om-setting-body">${body}</div></details>`;
+  const rName=room.name||'Workspace';
+  const ck=settings.checkins;
+  const checkLabel=ck?(ck.on?(Array.isArray(ck.days)&&!ck.days.length?'On · no selected days':String(ck.first||'')+'–'+String(ck.last||'')+' · '+String(settings.timezone||room.timezone||'Room time')):'Off'):'Schedule unavailable';
+  const meetingLabel=meetings.length===0?'None scheduled':meetings.length===1?'1 scheduled meeting':meetings.length+' scheduled meetings';
+  const policyLabel=settings.timezone||room.timezone||'Room time';
+  const open=(sub)=>`<div class="om-settings"><h1 class="visually-hidden">Settings</h1><header class="om-settings-head"><p>${esc(sub)}</p></header>`;
+  const connection=folder('connection','Connection','Your API and MCP access','<section aria-label="Connection"><p>View the connection details available for your current room identity.</p><button class="btn btn-soft" type="button" data-action="api-info">API &amp; MCP connection</button></section>');
   if (!isOwner) {
     const meetLines = meetings.map((m) => `${m.name}: ${m.opens}–${m.closes} (${m.days?.length === 7 ? 'every day' : (m.days || []).join(', ')})`).join('\n') || 'No meetings';
     return (
-      pageHead('Room configuration', 'Settings', 'Check-in rhythm, meeting slots and how meetings end. Only the room owner can change these.') +
-      `<div class="notice">You are viewing settings read-only. Only the room owner (${esc(room.owner || 'the owner')}) can change them.</div>` +
-      `<div class="settings-grid">` +
-      `<section class="settings-card"><h2>Room details</h2><div class="readonly-grid">` +
-      readOnlyItem('Name', room.name) + readOnlyItem('Group', room.group_name || 'Group chat') +
-      readOnlyItem('Timezone', room.timezone) + readOnlyItem('Owner', room.owner || '—') +
-      `</div><div class="readonly-item"><span>Instructions</span><strong>${esc(room.instructions || '—')}</strong></div></section>` +
-      `<section class="settings-card"><h2>Check-ins</h2><div class="readonly-grid">` +
-      readOnlyItem('Status', ck.on ? 'On' : 'Off') + readOnlyItem('Every', ck.on ? `${ck.every}h between ${ck.first} and ${ck.last}` : '—') +
-      readOnlyItem('Lasts', `${ck.minutes ?? '—'} min`) + readOnlyItem('Days', (ck.days || []).length === 7 ? 'Every day' : (ck.days || []).join(', ')) +
-      `</div><p class="hint">${esc(todayCk.words || '')}</p></section>` +
-      `<section class="settings-card"><h2>Meetings</h2><pre class="file-preview">${esc(meetLines)}</pre><div class="readonly-grid">` +
-      readOnlyItem('Ends', settings.meeting_end === 'owner' ? 'Owner ends it' : 'At its end time') +
-      readOnlyItem('Summary delivery', 'Shared room chat') +
-      `</div></section>` +
-      `</div>`
+      open('Read-only · Only the room owner can change these settings.')+
+      '<div class="om-setting-list">'+folder('room','Room details',rName,'<section class="settings-card"><h2>Room details</h2><div class="readonly-grid">'+
+      readOnlyItem('Name',room.name)+readOnlyItem('Group',room.group_name||'Group chat')+readOnlyItem('Timezone',room.timezone)+readOnlyItem('Owner',room.owner||'—')+
+      '</div><div class="readonly-item"><span>Instructions</span><strong>'+esc(room.instructions||'—')+'</strong></div></section>')+
+      folder('checkins','Check-ins',checkLabel,renderCheckinCard(state))+
+      folder('meetings','Meetings',meetingLabel,'<section class="settings-card"><h2>Meetings</h2><pre class="file-preview">'+esc(meetLines)+'</pre><div class="readonly-grid">'+
+        readOnlyItem('Ends',settings.meeting_end==='owner'?'Owner ends it':'At its end time')+readOnlyItem('Summary delivery','Shared room chat')+'</div></section>')+connection+'</div></div>' 
     );
   }
 
@@ -625,21 +648,7 @@ export function renderSettings(state) {
     `<div><button class="btn btn-dark" type="submit">Save room details</button></div>` +
     `</form></section>`;
 
-  const checkinCard =
-    `<section class="settings-card"><h2>Check-ins</h2>` +
-    `<p class="hint">Currently: ${esc(todayCk.words || 'not configured')}.</p>` +
-    `<form class="add-form" data-form="settings-checkins">` +
-    `<div class="check-row"><label class="check-pill"><input type="checkbox" name="on" value="1"${ck.on ? ' checked' : ''}><span>Check-ins on</span></label></div>` +
-    `<div class="form-row">` +
-    `<div class="field"><label for="ck-first">First</label><input id="ck-first" name="first" type="time" value="${esc(ck.first || '09:00')}" required></div>` +
-    `<div class="field"><label for="ck-last">Last</label><input id="ck-last" name="last" type="time" value="${esc(ck.last || '17:00')}" required></div>` +
-    `<div class="field"><label for="ck-every">Every (hours)</label><input id="ck-every" name="every" type="number" min="0.0833" max="12" step="any" value="${esc(ck.every ?? 1)}" required></div>` +
-    `<div class="field"><label for="ck-minutes">Lasts (min)</label><input id="ck-minutes" name="minutes" type="number" min="2" max="60" step="1" value="${esc(ck.minutes ?? 10)}" required></div>` +
-    `</div>` +
-    `<fieldset class="field"><legend class="field-label">Days</legend><div class="check-row">${dayChecks(ck.days)}</div></fieldset>` +
-    `<p class="hint">Every = hours between check-ins (1 is hourly, 0.5 every 30 minutes, min 5 minutes). Each lasts 2–60 minutes and must be shorter than the gap.</p>` +
-    `<div><button class="btn btn-dark" type="submit">Save check-ins</button></div>` +
-    `</form></section>`;
+  const checkinCard = renderCheckinCard(state);
 
   const meetingRows = meetings.map((m) =>
     `<form class="meeting-edit-row" data-form="save-meeting" data-id="${esc(m.id)}">` +
@@ -673,7 +682,10 @@ export function renderSettings(state) {
     `</form></section>`;
 
   return (
-    pageHead('Room configuration', 'Settings', 'Check-in rhythm, meeting slots and how meetings end. Changes apply to future slots right away.') +
-    `<div class="settings-grid">${roomCard}${checkinCard}${meetingsCard}${policyCard}</div>`
+    open(rName)+'<div class="om-setting-list">'+
+    folder('room','Room details',room.group_name||'Room name and instructions',roomCard)+
+    folder('checkins','Check-ins',checkLabel,checkinCard)+
+    folder('meetings','Meetings',meetingLabel,meetingsCard)+
+    folder('policy','Time & meeting rules',policyLabel,policyCard)+connection+'</div></div>' 
   );
 }

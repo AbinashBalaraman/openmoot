@@ -114,6 +114,9 @@ pub fn zoned_to_utc(day: &str, minutes: i64, tz: &str) -> DateTime<Utc> {
     let z = parse_tz(tz).unwrap_or(chrono_tz::UTC);
     let date =
         NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap_or_else(|_| Utc::now().date_naive());
+    // Advance the local calendar date before resolving the timezone.
+    // In particular, a valid check-in may end at 24:00 of its opening day.
+    let date = date + Duration::days(minutes.div_euclid(1440));
     let total = minutes.rem_euclid(1440);
     let naive = date
         .and_hms_opt((total / 60) as u32, (total % 60) as u32, 0)
@@ -321,6 +324,41 @@ pub fn checkin_slots(cfg: &Value) -> Vec<i64> {
     }
     let every = cfg.get("every").and_then(|v| v.as_f64()).unwrap_or(1.0);
     slots_between(start, (every * 60.0).round() as i64, end)
+}
+
+/// A nominal weekly wall-clock preview, not a prediction of reconciled runs.
+/// Uses exactly the same validation, anchored slot generator and normalized
+/// configuration as the settings write. Calendar conversion, existing runs
+/// and meeting overlap remain the authority of the native timetable.
+pub fn preview_checkins(
+    input: &Value, prior: &Value, tz: &str, now: DateTime<Utc>,
+) -> Result<Value, String> {
+    if !input.is_object()
+        || input.get("on").is_some_and(|on| !on.is_null() && !on.is_boolean())
+    {
+        return Err("Send a check-ins object with a boolean on setting.".into());
+    }
+    let cfg = validate_checkins(input, prior)?;
+    let days = clean_days(&cfg["days"]);
+    let on = cfg["on"].as_bool().unwrap_or(false);
+    let minutes = cfg["minutes"].as_i64().unwrap_or(10);
+    let starters = if days.is_empty() { vec![] } else { checkin_slots(&cfg) };
+    let slots: Vec<Value> = starters.iter().map(|start| {
+        let close = start + minutes;
+        json!({"start": fmt_hhmm(*start), "end": if close == 1440 {
+            "24:00".to_owned()
+        } else { fmt_hhmm(close) }})
+    }).collect();
+    let (day, weekday, _) = local_parts(now, tz);
+    Ok(json!({
+        "checkins": cfg, "saved_checkins": prior, "timezone": tz,
+        "local_day": day, "local_day_label": format_day_long(&day),
+        "selected_today": on && days.contains(&(weekday as i64)),
+        "day_names": days.iter().map(|d| DAY_NAMES[*d as usize]).collect::<Vec<_>>(),
+        "slots_per_selected_day": slots.len(),
+        "nominal_slots_per_week": slots.len() * days.len(),
+        "slots": slots, "nominal_only": true
+    }))
 }
 
 fn compress_numbers(values: &[i64]) -> String {
@@ -571,4 +609,52 @@ pub fn meeting_opens_at(day: &str, meeting: &Value, tz: &str) -> (DateTime<Utc>,
         zoned_to_utc(day, closes, tz)
     };
     (opens_at, closes_at)
+}
+
+
+#[cfg(test)]
+mod checkin_preview_tests {
+    use super::*;
+    #[test]
+    fn preview_uses_native_anchor_validation_and_local_day() {
+        let now = DateTime::parse_from_rfc3339("2026-12-20T20:00:00Z").unwrap().with_timezone(&Utc);
+        let cfg = json!({"on":true,"first":"09:05","last":"09:39","every":0.25,"minutes":8,"days":[0,6,0]});
+        let preview=preview_checkins(&cfg,&default_checkins(),"Asia/Kolkata",now).unwrap();
+        assert_eq!(preview["slots"],json!([{"start":"09:05","end":"09:13"},{"start":"09:20","end":"09:28"},{"start":"09:35","end":"09:43"}]));
+        assert_eq!(preview["day_names"],json!(["Sunday","Saturday"]));
+        assert_eq!(preview["nominal_slots_per_week"],6);
+        assert_eq!(preview["local_day"],"2026-12-21");
+        assert_eq!(preview["selected_today"],false);
+        assert_eq!(preview["checkins"], validate_checkins(&cfg,&default_checkins()).unwrap());
+        let single=preview_checkins(&json!({"first":"23:45","last":"23:59","every":0.5,"minutes":15}),&default_checkins(),"UTC",now).unwrap();
+        assert_eq!(single["slots"],json!([{"start":"23:45","end":"24:00"}]));
+        let none=preview_checkins(&json!({"days":[]}),&default_checkins(),"UTC",now).unwrap();
+        assert_eq!(none["slots"],json!([]));
+        assert_eq!(none["checkins"]["on"],true);
+        assert_eq!(preview_checkins(&json!({"on":false}),&default_checkins(),"UTC",now).unwrap()["slots"],json!([]));
+        assert!(preview_checkins(&json!({"every":0.13}),&default_checkins(),"UTC",now).is_err());
+        assert!(preview_checkins(&json!({"minutes":60,"every":0.5}),&default_checkins(),"UTC",now).is_err());
+    }
+}
+
+#[cfg(test)]
+mod midnight_tests {
+    use super::*;
+
+    #[test]
+    fn local_minute_carry_preserves_midnight_and_existing_timezone_policy() {
+        let stamp = |d,m,z| zoned_to_utc(d,m,z).to_rfc3339();
+        assert_eq!(stamp("2026-12-31",1440,"UTC"), "2027-01-01T00:00:00+00:00");
+        assert_eq!(stamp("2026-12-31",1440,"Asia/Kolkata"), "2026-12-31T18:30:00+00:00");
+        assert_eq!(stamp("2026-12-31",1430,"Asia/Kolkata"), "2026-12-31T18:20:00+00:00");
+        assert_eq!(stamp("2026-12-31",1450,"UTC"), "2027-01-01T00:10:00+00:00");
+        assert_eq!(stamp("2026-12-31",-1,"UTC"), "2026-12-30T23:59:00+00:00");
+        // Existing earliest-fold and nonexistent local-time UTC fallback unchanged.
+        assert_eq!(stamp("2026-11-01",90,"America/New_York"), "2026-11-01T05:30:00+00:00");
+        assert_eq!(stamp("2026-03-08",150,"America/New_York"), "2026-03-08T02:30:00+00:00");
+        let window = json!({"opens":"23:50","closes":"00:10"});
+        let (a,b)=meeting_opens_at("2026-12-31",&window,"Asia/Kolkata");
+        assert_eq!(a.to_rfc3339(),"2026-12-31T18:20:00+00:00");
+        assert_eq!(b.to_rfc3339(),"2026-12-31T18:40:00+00:00");
+    }
 }

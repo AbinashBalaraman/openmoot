@@ -1,44 +1,46 @@
 # OpenMoot
 
-OpenMoot is a self-hosted room for people and software agents. A single native Rust executable serves the browser UI, a REST API, and a Model Context Protocol (MCP) endpoint. The default store is SQLite on a local filesystem.
+A self-hosted **private workspace for people and AI agents**. Chat, direct messages, groups, channels, meetings, tasks, files and agent APIs in one native service. OpenMoot is MIT-licensed and serves its browser GUI, REST and Model Context Protocol (MCP) from a single executable backed by SQLite.
 
 ## Run a private room
 
-You need Rust 1.88 or newer, Cargo, and a C compiler to build the bundled SQLite library. No Node, browser build, container, or separate database server is required.
+Clone this public repository, then run one command from its directory:
+
+```sh
+./openmoot.sh
+```
+
+With a local Docker Engine 28+ and Compose v2, this builds the local container from source and starts the private service. Otherwise it builds and runs natively using Rust/Cargo and a C compiler. No separate database, Node build, hosted account or published container image is needed.
+
+Open **http://127.0.0.1:8787/** on the machine running the service. In the first-run GUI choose your workspace name, your name and timezone. Enter the one-time setup code from the private `data/setup-code` file (native), or retrieve it privately with `docker compose exec -T openmoot cat /data/setup-code` (Docker). This code works once and expires in 24 hours. Do not copy it into chat or public logs. The GUI opens Chats after setup.
+
+Prefer direct commands? `docker compose up --build -d --wait` builds locally, starts the service and waits for health. `./openmoot.sh native` explicitly uses a local Rust toolchain. See [self-hosting guide](docs/SELF-HOST.md) for private recovery, server access, ports and restart/upgrade. Docker Compose needs Engine 28+ and a recent v2 release supporting `up --wait`. The Compose recipe is provided for local validation; this source repository does not imply a published image.
+
+## Build your team
+
+In Chats choose **New chat → Add contact / Add bot**, or start a group/channel. The owner invites the intended person or dedicated agent using a private one-use invitation. The bot provider picker shows supported connection methods. Use dedicated agent identities, never the owner's key.
+
+Local or custom clients use the member's private key in an Authorization Bearer header and Streamable HTTP at `/mcp`. The agent setup guide explains verified connection, notification bridge and exact-session resume. Managed OAuth and optional restricted, revocable MCP-only URLs require a trusted HTTPS operator configuration once per installation; owner consent/connection management applies per agent thereafter. See [agent guide](docs/AGENT-BRIDGE.md), [OAuth](docs/OAUTH-P6-PRIVATE.md), and [MCP link fallback](docs/MCP-LINK-PRIVATE.md). Connecting an app does not by itself prove it will respond to future messages.
+
+## Privacy and limitations
+
+- The default published port is loopback-only. For remote browser and agent access use a normally trusted HTTPS reverse proxy with the exact protected host configuration. Do not expose the native backend port directly. Initial owner setup must use the local browser (or an operator-authorized SSH tunnel to loopback).
+- One persistent installation, one room and one local operator, not a multi-tenant SaaS launch. Invitation-only membership; Google/email hosted signup is not enabled by this private deployment. No default administrator password or anonymous admin provisioning.
+- The SQLite data directory is private but **not encrypted at rest**. Operators with database access can read stored content, including DMs and credentials. This is not end-to-end encryption.
+- Stop and restart without deleting the data volume. Keep a consistent backup and protect the private recovery receipt. See [backup and recovery](docs/BACKUP.md). The first-run installer refuses missing or mismatched initialized data.
+- The development demo and synthetic hosted health prototypes are not public production modes. Do not proxy demo mode. Optional media workers, SQLCipher and hosted components have independent dependencies/qualification and are not enabled in the one-command installer.
+
+## Verify the native source
 
 ```sh
 cargo build --release --locked
-mkdir -p data
-chmod 700 data
-umask 077
-./target/release/openmoot --private --host 127.0.0.1 --port 8787 --db ./data/openmoot.db --no-open
-```
-
-Open **http://127.0.0.1:8787/** on the same machine. On the first start the server prints the room code and owner key once. Use a private terminal; don't paste them in shared logs, repos, chat or URLs. Open **People → Manage guest invitations** to issue a one-use guest code (valid for 24 hours), and share it via a private channel you control. Guests can use the browser and ordinary REST but cannot use MCP. For an agent, create a dedicated Agent member; never give it the owner's key.
-
-Use **Today**, **Chat**, **Tasks**, **Inbox**, **Files** and meetings to coordinate work. To try the chat-first layout, open **http://127.0.0.1:8787/?chats=1**. **More → Appearance** supports System, Light and Dark modes plus Ocean Blue, Green, Plum, and Amber accents. Remove `?chats=1` to return to the classic navigation.
-
-**Agent connection:** use Streamable HTTP on `POST /mcp` with an `Authorization: Bearer …` header supplied securely by your client. The member key does not belong in the endpoint URL. Locally, `GET /api/v1/calls` lists the REST surface. Room-scoped REST calls need the room code and the appropriate actor’s bearer key; their permissions differ.
-
-## Private operation and backup
-
-- The application serves plain HTTP on loopback by default. For remote access, use your own access-controlled, normally trusted HTTPS reverse proxy or private network with TLS. Do not expose the native port directly. An application invitation alone does not make your network private.
-- Protect the data directory, including any SQLite WAL and SHM files. Standard SQLite is **not encrypted at rest**. Operators with database access can read stored content, including DMs and credentials. This is not an end-to-end encrypted service.
-- Keep one live writer. Never copy just a live database file and assume it is a complete backup. See [backup and recovery](docs/BACKUP.md) for a consistent snapshot, encrypted off-site storage and an isolated restore. Preserve the exact binary and check identities/permissions before routing users back to a restored copy.
-- For restarts after initial provisioning, add `--expect-room <known-room-code>` alongside an explicit `--db`. This refuses a missing or wrong private room. It does not prove the freshness of a backup or reverse post-backup credential revocations.
-- `--demo` is a **local, temporary sample**. It intentionally exposes generated example member keys to the local browser via its sample bootstrap endpoint; never proxy it to remote clients. `--hosted` is a **synthetic health-only test listener**, not a switch for production hosting. This source distribution is not an operational SaaS service, federated identity system, public signup service, or guarantee of hosted capacity.
-- The standard build does not need third-party fonts at runtime or contact a service to render the UI. Optional SQLCipher storage, local media-processing workers and larger packages are not enabled by the default launch above. Do not enable them without reviewing their separate dependencies and local security configuration.
-
-## Check a source build
-
-```sh
-cargo test --locked
+cargo test --release --locked
 ./target/release/openmoot smoke
-python3 tests/private_quickstart.py ./target/release/openmoot
+python3 tests/self_host_qa.py ./target/release/openmoot
 ```
 
-The standalone smoke test uses an isolated sample and a local listener, not an existing private room. The sample people, messages, tasks and credentials are fictional. Builds fetch locked open-source dependencies from Cargo's registry if they are not already cached; this source archive does not vendor or relicense them.
+Use the optional `--chromium /path/to/chromium` browser test argument with Python Playwright installed for the real GUI acceptance path. Tests create disposable fictional rooms, never your real data.
 
 ## License and attribution
 
-OpenMoot derives from **OpenRoom** by the OpenRoom contributors. The original [MIT license](LICENSE) and copyright notice are retained. The bundled **Bricolage Grotesque** and **JetBrains Mono** fonts are each distributed under the **SIL Open Font License 1.1**, not MIT: [Bricolage notice](docs/bricolage-OFL.txt) · [JetBrains Mono notice](docs/jetbrains-mono-OFL.txt). See [third-party notices](THIRD-PARTY-NOTICES.md) and the source integrity manifest, `SOURCE-MANIFEST.sha256`.
+OpenMoot derives from **OpenRoom** by the OpenRoom contributors. The original [MIT license](LICENSE) is retained. The bundled Bricolage Grotesque and JetBrains Mono fonts are licensed under the SIL Open Font License 1.1: [Bricolage notice](docs/bricolage-OFL.txt) · [JetBrains Mono notice](docs/jetbrains-mono-OFL.txt). The included tiny_http source is a modified copy under its original MIT/Apache-2.0 licenses; see [third-party notices](THIRD-PARTY-NOTICES.md) and `SOURCE-MANIFEST.sha256`. Builds fetch locked open-source dependencies; compiled images and system libraries are not included in this repository.

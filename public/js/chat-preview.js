@@ -1,12 +1,11 @@
 import { app, api, ApiError, openModal, closeModal, toast } from './store.js';
-import { esc, dayKey, fmtDateLong, msgTime, leftLabel, avatarFor, renderMessage } from './ui.js';
+import { esc, dayKey, fmtDateLong, msgTime, leftLabel, avatarFor, renderMessage, CHAT_FILE_LIMIT, safeChatFileName, chatAttachment, chatFileSize, chatFileIcon, voiceDuration, notificationReadiness, notificationReadinessMarkup, agentJoinInstructions, agentProviders, agentProvider, agentProviderHint, agentOAuthForProvider, agentOAuthReadiness } from './ui.js';
 
-export const previewEnabled = new URLSearchParams(location.search).get('chats') === '1';
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
-  roster: null, rosterRequest: null, directoryQueued: false, moreQueued: false,
-  drafts: new Map(), filter: 'all', query: '', reads: null, request: null, search: null,
+  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false,
+  drafts: new Map(), work: new Map(), agentConnections:new Map(), filter: 'all', query: '', reads: null, request: null, search: null,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
 const SEND_RETRY_MAX_AGE = 24 * 60 * 60 * 1000;
@@ -15,7 +14,7 @@ let view = blank();
 let hooks = {};
 export function configureChatPreview(options) { hooks = options; }
 export function resetChatPreview() {
-  view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();
+  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();
   cancelInitialHistoryRetry(view.selected);
   if (mobileEntry()) history.replaceState(null,'');
   mobileNav=null;
@@ -30,9 +29,14 @@ const chatId = (viewer, peer) => 'dm:' + [viewer,peer].sort().join('|');
 const members = () => view.roster ? [...view.roster.values()] : app.state?.room?.members || [];
 const member = id => view.roster ? view.roster.get(id) : app.state?.room?.members?.find(m => m.id === id);
 const role = p => ({owner:'Owner',agent:'Agent',guest:'Guest'})[p?.role || p?.kind] || 'Member';
-const threadTitle = t => t.peer ? (member(t.peer)?.name || t.title || 'Unavailable member') : (app.state?.room?.name || 'Room chat');
+const agentStatus=id=>app.state?.agent_notification_statuses?.find(x=>x.member_id===id);
+const canReadAgentStatus=(peer)=>Boolean(peer&&role(peer)==='Agent'&&app.state?.viewer?.role==='owner'&&!app.demo);
+const agentLabel=(peer)=>canReadAgentStatus(peer)?'Agent · '+notificationReadiness(agentStatus(peer.id)).short:role(peer);
+const isGroup = id => typeof id==='string' && /^(group|channel):[a-z0-9-]+$/.test(id);
+const groupFor=(v,id)=>v.groups.find(g=>g.id===id);
+const threadTitle = t => isGroup(t.id) ? groupFor(view,t.id)?.title || t.title : t.peer ? (member(t.peer)?.name || t.title || 'Unavailable member') : (app.state?.room?.name || 'Room chat');
 const draft = (v,t) => {
-  if (!v.drafts.has(t.id)) v.drafts.set(t.id,{text:'',start:0,end:0,revision:0,reply:null,pending:null});
+  if (!v.drafts.has(t.id)) v.drafts.set(t.id,{text:'',start:0,end:0,revision:0,reply:null,pending:null,file:null});
   return v.drafts.get(t.id);
 };
 function handleError(e) {
@@ -45,7 +49,26 @@ function add(root,html) {
   root.append(template.content);
 }
 const button = (act, caption, attrs = '') => `<button type="button" data-chat-action="${act}" ${attrs}>${caption}</button>`;
-const isSmall = () => matchMedia('(max-width:759px)').matches;
+const roomIcon='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 5a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3 4v1"/></svg>';
+const inboxIcon='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="m5 7 7 6 7-6"/></svg>';
+const searchIcon='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>';
+const plusIcon='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+const icon = paths=>`<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const paperclipIcon=icon('<path d="m8 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7L13 2"/><path d="m6 15 8-8"/>');
+const smileIcon=icon('<circle cx="12" cy="12" r="9"/><path d="M8 14c2 3 6 3 8 0M9 9h.01M15 9h.01"/>');
+const micIcon=icon('<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/>');
+const stopIcon=icon('<rect x="6" y="6" width="12" height="12" rx="2"/>');
+const sendIcon=icon('<path d="m4 4 16 8-16 8 4-8-4-8Zm4 8h12"/>');
+const composeIcon=icon('<path d="M13 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M12 12l1-4 7-7 3 3-7 7-4 1Z"/>');
+const peopleAvatar = p=>avatarFor(p);
+const conversationAvatar=kind=>kind==='channel'?'<span class="moot-channel-avatar" aria-hidden="true">'+icon('<path d="M4 11h4l12-6v14L8 13H4Z M8 13l2 6h3"/>')+'</span>':roomAvatar();
+const roomAvatar = ()=>'<span class="moot-group-avatar"><img src="/brand/room.svg" alt="" decoding="async"></span>';
+const closeIcon=icon('<path d="m6 6 12 12M18 6 6 18"/>');
+const arrowIcon=icon('<path d="m9 6 6 6-6 6"/>');
+const calendarIcon=icon('<rect x="3" y="6" width="18" height="15" rx="3"/><path d="M8 3v6m8-6v6M3 11h18"/>');
+const fileIcon=icon('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z M14 3v5h5 M9 13h6 M9 17h4"/>');
+const draftEmojis=['🙂','👍','✅','🎉','❤️','👀','🙏','💡'];
+const isSmall = () => matchMedia('(max-width:899px)').matches;
 // The browser's network heuristic can be false even with a reachable local server.
 // Keep the exception to explicit history reads on this page's loopback origin.
 const canTryLocalHistory = () => ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
@@ -76,7 +99,7 @@ function mobileBase() {
   return writeMobileEntry(app.tab,app.tab==='chat'?'list':'tab',{replace:true});
 }
 export function recordMobileChatTab(tab,mode) {
-  if(!previewEnabled||!isSmall()||!app.state?.viewer||hooks.historyPreview?.()===false||
+  if(!isSmall()||!app.state?.viewer||hooks.historyPreview?.()===false||
       (tab!=='chat'&&app.tab!=='chat'&&!mobileEntry()))return;
   // Record before render. An initial Work → Chats transition predates mounting.
   if(!still(view)) {
@@ -104,16 +127,25 @@ export function mountChatPreview(root) {
     v.root = root;
     root.innerHTML = `<div class="moot-chat">
       <section class="moot-chat-list" aria-label="Conversations">
-        <header><div><span class="moot-eyebrow">${esc(app.state.room.name)}</span><h1>Chats</h1></div>
-          ${button('new','New chat','class="moot-new"')}</header>
-        <label class="visually-hidden" for="moot-list-query">Filter conversations</label><input id="moot-list-query" type="search" placeholder="Find a conversation" autocomplete="off">
-        <div class="moot-filters" role="group" aria-label="Conversation filters">${['all','unread','people','agents'].map(k=>button('filter',k,'data-filter="'+k+'"')).join('')}</div>
+        <button type="button" class="om-directory-room" data-action="workspace-menu" aria-label="Switch workspace"><img src="/brand/mark.svg" width="24" height="24" alt=""><span>OpenMoot</span><span id="om-directory-room-name" hidden></span></button>
+        <header class="moot-list-header"><div class="moot-list-title"><h1>Chats</h1></div>
+          <div class="moot-list-actions">${button('quick-actions',plusIcon,'class="moot-quick" aria-label="New chat" title="New chat, contact, group or channel" aria-haspopup="dialog"')}${button('workspace-options',icon('<circle cx="12" cy="5" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="19" r="1" fill="currentColor"/>'),'aria-label="Settings and account"')}</div></header>
+        <label class="moot-search-box" for="moot-list-query">${searchIcon}<span class="visually-hidden">Search chats</span><input id="moot-list-query" type="search" placeholder="Search chats" autocomplete="off"></label>
+        <div class="moot-filters" role="group" aria-label="Conversation filters">${['all','unread','groups','channels'].map(k=>button('filter',k,'data-filter="'+k+'"')).join('')}</div>
+        <div class="moot-priority" aria-label="Pinned navigation">
+          <button type="button" class="moot-private-inbox" data-chat-action="goto" data-tab="inbox">
+            <span class="moot-inbox-avatar" aria-hidden="true">${inboxIcon}</span>
+            <span class="moot-row-text"><strong>Inbox</strong><small>Replies and updates for you</small></span>
+            <span class="moot-unread" id="moot-priority-count" hidden></span>
+          </button>
+        </div>
         <p role="status" id="moot-list-status"></p>
-        <ul class="moot-rows"></ul>
+        <ul class="moot-rows" aria-label="Chats"></ul>
+        <div class="om-add-agent-row" id="moot-add-agent" hidden></div>
         ${button('more','More conversations','id="moot-list-more" hidden')}
       </section><section class="moot-chat-thread" aria-label="Conversation">
-        <header class="moot-thread-header">${button('back','‹ Chats','class="moot-back"')}${button('meeting-reply-back','Back to Meetings','id="moot-meeting-reply-back" hidden')}<div class="moot-thread-who"><h2 id="moot-thread-title" tabindex="-1">Choose a chat</h2><p id="moot-thread-scope"></p></div>
-          ${button('return-search','Back to search','id="moot-return-search" hidden')}${button('thread-search','Search','id="moot-thread-search" hidden')}${button('details','Info','id="moot-thread-info" hidden')}</header>
+        <header class="moot-thread-header">${button('back','<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>','class="moot-back" aria-label="Back to Chats"')}${button('meeting-reply-back','Back to Meetings','id="moot-meeting-reply-back" hidden')}<span id="moot-thread-avatar" aria-hidden="true"></span><div class="moot-thread-who"><h2 id="moot-thread-title" tabindex="-1">Choose a chat</h2><p id="moot-thread-scope"></p></div><div id="moot-thread-members" class="om-thread-members" hidden></div>
+          ${button('return-search','Back to search','id="moot-return-search" hidden')}${button('thread-search',searchIcon,'id="moot-thread-search" aria-label="Search" title="Search messages" hidden')}${button('details','<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>','id="moot-thread-info" aria-label="Open conversation details" title="Conversation details" aria-expanded="false" hidden')}</header>
         <div id="moot-thread-tools"></div>
         <div class="moot-log" aria-label="Messages" tabindex="0">
           <div class="moot-history-controls">${button('older','Load earlier messages','id="moot-history-older" hidden')}</div>
@@ -124,16 +156,26 @@ export function mountChatPreview(root) {
           ${button('latest','Jump to latest','id="moot-jump" hidden')}
           ${button('resume-unread','Read from first unread','id="moot-resume-unread" hidden')}
           <div id="moot-reply" hidden></div>
+          <div id="moot-voice-recording" class="moot-voice-recording" hidden><span class="moot-voice-dot" aria-hidden="true"></span><span id="moot-voice-timer" role="status" aria-live="off"></span><span id="moot-voice-state" role="status"></span>${button('cancel-voice',closeIcon,'aria-label="Discard recording"')}${button('stop-voice',stopIcon,'id="moot-stop-voice" aria-label="Stop and keep recording"')}</div><div id="moot-file-draft" class="moot-file-draft" hidden></div>
           <div id="moot-recovery-actions">
             ${button('retry-history','Retry history','id="moot-retry-history" hidden')}
             ${button('check-send-history','Check history','id="moot-check-send-history" hidden')}
             ${button('discard-pending-send','Discard pending attempt','id="moot-discard-pending-send" hidden')}
           </div>
           ${button('copy-draft','Copy draft','id="moot-copy-draft" hidden')}
+          <div id="moot-composer-work" class="moot-composer-work" aria-label="Room work actions" hidden>
+            ${button('room-work','Room request','data-mode="request" aria-haspopup="dialog"')}
+            ${button('room-work','Private help','data-mode="help" aria-haspopup="dialog"')}
+            <span id="moot-work-pending" role="status" hidden></span>
+          </div>
           <form id="moot-compose" hidden>
             <label class="visually-hidden" for="moot-compose-text">Message</label>
-            <textarea id="moot-compose-text" name="text" rows="1" dir="auto" placeholder="Write a message…" enterkeyhint="enter"></textarea>
-            <button type="submit" id="moot-send">Send</button>
+            ${button('choose-chat-file',paperclipIcon,'id="moot-compose-attachment" class="moot-compose-icon" aria-label="Attach file" title="Attach one file to this conversation (max 512 KiB / 524,288 bytes)" hidden')}
+            <input id="moot-compose-file-input" type="file" tabindex="-1" hidden aria-label="Choose attachment file">
+            <div class="om-compose-field"><textarea id="moot-compose-text" name="text" rows="1" dir="auto" placeholder="Message…" enterkeyhint="enter"></textarea>
+            ${button('mention','@','id="moot-compose-mention" class="moot-compose-icon" aria-label="Mention someone" aria-haspopup="dialog" hidden')}
+            ${button('draft-emoji',smileIcon,'id="moot-compose-emoji" class="moot-compose-icon" aria-label="Insert emoji" aria-haspopup="dialog"')}</div>
+            <button type="submit" id="moot-send" aria-label="Send">${sendIcon}</button>${button('record-voice',micIcon,'id="moot-record-voice" aria-label="Record voice message" title="Record a voice message" hidden')}
           </form>
         </footer>
       </section><aside id="moot-thread-detail" class="moot-thread-detail" aria-label="Thread details" hidden></aside></div>`;
@@ -150,7 +192,19 @@ export function mountChatPreview(root) {
   } else {
     paintList(v);
     paintHeading(v);
+    // An explicit task save/refresh may update app state while this room
+    // chat stays mounted. Treat that stamp only as a refresh hint, never as
+    // evidence of a link. The normal 10s history reconciliation separately
+    // carries server-authoritative booleans for the visible bounded page.
+    const t=v.selected;
+    if(t?.ready&&!t.peer&&active(v,t)&&v.taskLinkStamp!==linkedTaskStamp()) {
+      v.taskLinkStamp=linkedTaskStamp();
+      void reload(v,t,null,false,true);
+    }
   }
+}
+function linkedTaskStamp(){
+  return [...new Set((app.state?.tasks||[]).map(t=>t.source_chat_message_id).filter(id=>Number.isSafeInteger(id)&&id>0))].sort((a,b)=>a-b).join(',');
 }
 function directoryScrollAnchor(list) {
   if(!(list.scrollTop>0) || !list.clientHeight)return null;
@@ -181,17 +235,38 @@ function restoreDirectoryScroll(list,anchor) {
     break;
   }
 }
+// Count only the current viewer’s own open items. An unavailable Inbox is
+// not an empty Inbox; legacy partial lists can report only a positive lower bound.
+export function paintChatInbox() {
+  if (!visible(view)) return;
+  const state=app.state;
+  const badge=view.root.querySelector('#moot-priority-count');
+  if (!badge) return;
+  const inbox=state.inbox;
+  const known=Number.isSafeInteger(inbox?.open_received_total)&&inbox.open_received_total>=0;
+  const lower=(Array.isArray(inbox?.items)?inbox.items:[]).filter(i=>i?.status==='open'&&i.recipient_id===state.viewer.id).length;
+  const count=known?inbox.open_received_total:lower;
+  badge.closest('.moot-priority').hidden=count===0;
+  badge.hidden=count===0;
+  badge.textContent=count?String(count)+(known?'':'+'):'';
+  // Hidden text gives assistive technology the same scope as the label.
+  badge.title=count?(known?count:'At least '+count)+' open received items':'';
+  badge.setAttribute?.('aria-label',badge.title);
+}
 function paintList(v, { preserveScroll = false } = {}) {
   if (!visible(v)) return;
+  paintChatInbox();
+  const roomName=v.root.querySelector('#om-directory-room-name');if(roomName){roomName.textContent=app.state.room.name;roomName.parentElement.title=app.state.room.name;}
   const matches = value => value.toLocaleLowerCase().includes(v.query.toLocaleLowerCase().trim());
+  const lastRoom=(app.state.messages||[]).filter(m=>m.conversation==='room'&&!m.deleted_at).at(-1);
   const room = v.room || { id:'room', kind:'room', title:app.state.room.name, unread:app.state.viewer.unread || 0,
-    last_message: app.state.messages?.at(-1) ? { preview:app.state.messages.at(-1).text, created_at:app.state.messages.at(-1).created_at } : null };
-  const rows = [room,...v.directory].filter(row => {
+    last_message: lastRoom ? { author_id:lastRoom.author_id, preview:lastRoom.text, created_at:lastRoom.created_at } : null };
+  const rows = [room,...v.groups,...v.directory].sort((a,b)=>Date.parse(b.last_message?.created_at||0)-Date.parse(a.last_message?.created_at||0)).filter(row => {
     const peer = row.peer && member(row.peer.id);
     if (row.peer && !peer) return false;
     return matches(peer?.name || row.title || '') &&
       (v.filter==='all' || (v.filter==='unread' && row.unread) ||
-       (v.filter==='people' && peer && role(peer)!=='Agent') || (v.filter==='agents' && peer && role(peer)==='Agent'));
+       (v.filter==='groups' && ['group','room'].includes(row.kind)) || (v.filter==='channels' && row.kind==='channel'));
   });
   const focused = document.activeElement?.dataset?.conversation;
   const list = v.root.querySelector('.moot-rows');
@@ -199,17 +274,24 @@ function paintList(v, { preserveScroll = false } = {}) {
     const peerId = row.peer?.id || '';
     const peer = peerId ? member(peerId) : null;
     const name = peer?.name || row.title || app.state.room.name;
-    const text = v.drafts.get(row.id)?.text ? 'Draft' : Array.from(String(row.last_message?.preview || '')).slice(0,120).join('') || (peerId ? 'No messages yet' : 'Room conversation');
-    return `<li><button type="button" data-chat-action="select" data-conversation="${esc(row.id)}" data-peer="${esc(peerId)}" ${v.selected?.id===row.id?'aria-current="true"':''}>
-      ${avatarFor(name,{kind:peer?.kind||peer?.role})}<span class="moot-row-text"><strong>${esc(name)}</strong>
-      <small>${peerId ? esc(role(peer)) + ' · ' : 'Shared room · '}${esc(text)}</small></span>
+    const isDraft=Boolean(v.drafts.get(row.id)?.text||v.drafts.get(row.id)?.file);
+    const text=Array.from(String(row.last_message?.preview||row.last_message?.text||'')).slice(0,120).join('')||(peerId?'No messages yet':row.kind==='channel'?'No posts yet':'No messages yet');
+    const authorId=row.last_message?.author_id;
+    const author=authorId===v.identity.viewer?'You':authorId?member(authorId)?.name:'';
+    const prefix=author && (!peerId||authorId===v.identity.viewer)?esc(author)+': ':'';
+    const snippet=isDraft?'<span class="moot-draft-label">Draft</span>':prefix+esc(text);
+    const agent = peerId && role(peer)==='Agent';
+    const unread=Number.isSafeInteger(row.unread)&&row.unread>0;
+    return `<li><button type="button" data-chat-action="select" data-kind="${peerId?'direct':row.kind}" data-conversation="${esc(row.id)}" data-peer="${esc(peerId)}" ${v.selected?.id===row.id?'aria-current="true"':''}>
+      ${peerId?peopleAvatar(peer):conversationAvatar(row.kind)}<span class="moot-row-text"><span class="moot-row-title"><strong>${esc(name)}</strong>${agent?'<span class="moot-agent-label">Agent</span>':''}</span>
+      <small>${snippet}</small></span>
       <span class="moot-row-meta">${row.last_message?.created_at ? '<time datetime="'+esc(row.last_message.created_at)+'">'+esc(msgTime(row.last_message.created_at))+'</time>':''}
-      ${row.unread ? '<span class="moot-unread">'+esc(row.unread)+'<span class="visually-hidden"> unread</span></span>':''}</span>
+      ${unread?'<span class="moot-unread">'+esc(row.unread)+'<span class="visually-hidden"> unread</span></span>':''}</span>
     </button></li>`;
   }).join('');
   if (list._mootMarkup !== markup) {
     const anchor=preserveScroll?directoryScrollAnchor(list):null;
-    list.innerHTML = markup || '<li class="moot-empty">No conversations match.</li>';
+    list.innerHTML = markup || `<li class="moot-empty"><p>${v.query?'No conversations match.':'No conversations in this filter.'}</p>${button(v.query?'clear-search':'new',v.query?'Clear search':'Start a chat')}</li>`;
     // Keep DOM metadata free of message previews and draft text.
     list._mootMarkup = markup;
     restoreDirectoryScroll(list,anchor);
@@ -218,11 +300,16 @@ function paintList(v, { preserveScroll = false } = {}) {
   for (const el of v.root.querySelectorAll('.moot-filters button')) el.setAttribute('aria-pressed',String(el.dataset.filter===v.filter));
   v.root.querySelector('#moot-list-status').textContent = v.error;
   v.root.querySelector('#moot-list-more').hidden = !v.next;
+  const agentAction=v.root.querySelector('#moot-add-agent');
+  const canAdd=app.state?.viewer?.role==='owner'&&!app.demo&&!app.state?.demo;
+  if (canAdd && !agentAction.firstElementChild) agentAction.innerHTML=button('quick-manage',plusIcon+'<span>Add an agent</span>','data-kind="create-agent"');
+  else if (!canAdd && agentAction.firstElementChild) agentAction.replaceChildren();
+  agentAction.hidden=true;
 }
 // The authenticated roster is independent of the message-ordered directory.
 function reconcileRoster(v, roster) {
   const allowed = new Set([...roster.keys()].filter(id => id !== v.identity.viewer)
-    .map(id => chatId(v.identity.viewer,id)));
+    .map(id => chatId(v.identity.viewer,id)).concat(v.groups.map(g=>g.id)));
   v.roster = roster;
   v.directory = v.directory.filter(row => allowed.has(row.id));
   for (const cache of [v.drafts,v.positions]) {
@@ -236,6 +323,7 @@ function reconcileRoster(v, roster) {
     cancelInitialHistoryRetry(t);
     v.reads?.abort(); v.request?.abort(); v.search?.abort();
     clearTimeout(v.announceTimer); v.announceCount = 0;
+    cancelVoice(v); clearFileRead(v);
     v.selected = null;
     v.mobileOpen = false;
     if (app.modal && document.querySelector('#modal-root .moot-modal')) closeModal();
@@ -248,6 +336,7 @@ function reconcileRoster(v, roster) {
     v.root.querySelector('#moot-thread-status').textContent = '';
     const reply = v.root.querySelector('#moot-reply');
     reply.replaceChildren(); reply.hidden = true;
+    const fileDraft=v.root.querySelector('#moot-file-draft'); fileDraft.replaceChildren(); fileDraft._mootMarkup=''; fileDraft.hidden=true;
     v.root.querySelector('#moot-jump').hidden = true;
     v.root.querySelector('#moot-copy-draft').hidden = true;
     const detail = v.root.querySelector('#moot-thread-detail');
@@ -259,7 +348,7 @@ function reconcileRoster(v, roster) {
     toast('Conversation closed because that member is no longer in this room.');
   } else if (t) {
     paintHeading(v);
-    if (active(v,t)) paintComposer(v,t);
+    if (active(v,t)) {paintComposer(v,t);if(t.ready){rememberScroll(v,t);paintLog(v,t);}}
   }
   paintList(v,{preserveScroll:true});
   paintMemberPicker(v);
@@ -322,6 +411,12 @@ async function refreshDirectory(v, more = false) {
     if (!visible(v) || controller.signal.aborted) return;
     if (head.room?.id === 'room') v.room = head.room;
     v.directory = [...ordered.values()].filter(item => member(item.peer.id));
+    const g=await api('/chat-groups',{signal:controller.signal,rejectRedirect:true});
+    if(!visible(v)||controller.signal.aborted)return;
+    if(!Array.isArray(g.groups)||g.groups.some(x=>!isGroup(x?.id)||!['group','channel'].includes(x.kind)||typeof x.title!=='string'||!Array.isArray(x.member_ids)||!x.member_ids.includes(v.identity.viewer)))throw new Error('Unverified group directory.');
+    v.groups=g.groups;
+    if(v.selected&&isGroup(v.selected.id)&&!groupFor(v,v.selected.id)) closeRevokedGroup(v,v.selected);
+    for(const map of [v.drafts,v.positions])if(map)for(const key of map.keys())if(isGroup(key)&&!groupFor(v,key))map.delete(key);
     v.directoryDepth = depth;
     v.next = cursor;
     v.error = '';
@@ -352,17 +447,26 @@ function paintHeading(v) {
   v.root.querySelector('.moot-back').hidden=meetingBack;
   const name=threadTitle(t);
   v.root.querySelector('#moot-thread-title').textContent = name;
+  const av=v.root.querySelector('#moot-thread-avatar');
+  const peer=t.peer?member(t.peer):null;
+  const group=groupFor(v,t.id);
+  const avatarMarkup=t.peer?(peer?peopleAvatar(peer):avatarFor(name)):conversationAvatar(group?.kind);
+  if(av._mootAvatar!==avatarMarkup){av.innerHTML=avatarMarkup;av._mootAvatar=avatarMarkup;}
   v.root.querySelector('#moot-thread-scope').textContent = t.peer ?
-    'Direct message · '+name+' · '+role(member(t.peer)) : 'Everyone in '+name;
+    agentLabel(peer) : group ? group.kind==='channel'?'Channel · '+group.member_ids.length+' members':group.member_ids.length+' members' : members().length+' members';
+  const stack=v.root.querySelector('#moot-thread-members');
+  stack.hidden=true;
+  const stackHtml=t.peer?'':button('goto',`<span class="om-member-stack" aria-hidden="true">${members().slice(0,4).map(peopleAvatar).join('')}</span>`,'data-tab="people" aria-label="View room members"');
+  if(stack._mootMarkup!==stackHtml){stack.innerHTML=stackHtml;stack._mootMarkup=stackHtml;}
   const tools = v.root.querySelector('#moot-thread-tools');
-  if(t.peer) { tools.replaceChildren(); if(t.details&&canDock())paintDetails(v,t); return; }
+  if(t.id!=='room') { tools.replaceChildren(); tools._mootMarkup=''; if(t.details&&canDock())paintDetails(v,t); return; }
   const pin = app.state.pins?.[0];
   const today = app.state.today;
   const meeting = today?.open;
   const when=meeting?.closes_at ? leftLabel(meeting.closes_at,Date.now()+app.clockOffset) : '';
   const sessionLabel=meeting?.kind==='checkin' ? 'Check-in open' : meeting?.kind==='meeting' ? 'Meeting · '+meeting.name : '';
   const template = (pin ? `<button class="moot-strip" type="button" data-chat-action="jump-message" data-id="${Number(pin.id)}"><strong>Pinned</strong> ${esc(pin.text)}</button>` : '') +
-    (sessionLabel ? button('meeting',esc(sessionLabel+(when?' · '+when:'')),'class="moot-strip"') : '');
+    (sessionLabel ? button('meeting',icon('<rect x="4" y="6" width="16" height="12" rx="3"/><path d="M8 3v5m8-5v5M4 11h16"/>')+'<span>'+esc(sessionLabel+(when?' · '+when:''))+'</span>','class="moot-strip moot-active-meeting" aria-label="Open Meetings"') : '');
   if (tools._mootMarkup !== template) { tools.innerHTML = template; tools._mootMarkup=template; }
   if (t.details && canDock()) paintDetails(v,t);
 }
@@ -371,10 +475,11 @@ function paintSelection(v) {
   const t=v.selected;
   v.root.querySelector('.moot-chat').dataset.thread = String(Boolean(v.mobileOpen && t));
   for (const id of ['moot-thread-search','moot-thread-info','moot-compose']) v.root.querySelector('#'+id).hidden = !t;
+  paintWorkActions(v,t);
   v.root.querySelector('.moot-log').hidden = !t;
   v.root.querySelector('#moot-history-older').hidden = !t?.older;
   paintHistoryControls(v,t);
-  if (!t) return;
+  if (!t) {const f=v.root.querySelector('#moot-file-draft');if(f){f.replaceChildren();f._mootMarkup='';f.hidden=true;}return;}
   v.root.querySelector('#moot-return-search').hidden=!t.returnSearch;
   paintHeading(v);
   const composer = v.root.querySelector('#moot-compose');
@@ -411,8 +516,13 @@ function applyDraftConfirmation(v,t,d) {
   const sent=d.confirmed;
   if(!sent||v.composition?.draft===d)return;
   d.confirmed=null;
-  if(sent.conversation!==t.id||d.revision!==sent.revision||d.text!==sent.body.text||
-      (d.reply||null)!==(sent.body.reply_to||null))return;
+  if(sent.conversation!==t.id)return;
+  const exact=d.revision===sent.revision&&d.text===sent.body.text&&
+    (d.reply||null)===(sent.body.reply_to||null)&&(!sent.file||d.file===sent.file);
+  // If the user typed a new caption during an upload, keep that text but
+  // never leave the already-sent file queued for a second accidental upload.
+  if(sent.file&&d.file===sent.file)d.file=null;
+  if(!exact)return;
   d.text='';d.reply=null;d.start=d.end=0;
   d.syncRevision=++d.revision;
 }
@@ -444,19 +554,56 @@ function pendingExpired(ticket) {
 }
 function paintComposer(v,t) {
   if (!active(v,t)) return;
+  if(v.voicePreview&&(!canAttach(v,t)||v.voicePreview.thread!==t||v.voicePreview.file!==draft(v,t).file))clearVoicePreview(v);
+  if(v.voice&&(!canAttach(v,t)||app.state?.voice_notes_available!==true))cancelVoice(v);
   const d=draft(v,t);
   const composer=v.root.querySelector('#moot-compose');
   const input=composer.elements.text;
   const send=v.root.querySelector('#moot-send');
+  paintWorkActions(v,t);
   applyDraftConfirmation(v,t,d);
   syncDraftControl(v,t,d,composer);
   input.setAttribute('aria-label',t.peer ? 'Direct message to '+threadTitle(t):'Message for everyone in '+threadTitle(t));
   const offline = navigator.onLine===false;
   const expired=pendingExpired(d.pending);
-  const locked=offline || !t.ready || t.revoked || Boolean(t.peer&&!member(t.peer)) || Boolean(d.pending?.saving) ||
+  const allowedToPost=!isGroup(t.id)||groupFor(v,t.id)?.can_post===true;
+  const fileCapability=app.state?.chat_attachments_available===true;
+  input.disabled=!allowedToPost;
+  input.placeholder=allowedToPost?(d.file?'Caption…':'Message…'):groupFor(v,t.id)?.archived?'This conversation is read-only':'Only the channel creator can post';
+  const locked=!allowedToPost||offline || !t.ready || t.revoked || Boolean(t.peer&&!member(t.peer)) || Boolean(d.pending?.saving) ||
     v.composition?.draft===d || expired;
-  send.disabled=locked;
-  send.textContent=d.pending?.uncertain&&!expired?'Retry same send':'Send';
+  const recording=Boolean(v.voice);
+  const voiceFeature=fileCapability&&app.state?.voice_notes_available===true;
+  const canRecord=voiceFeature&&voiceRecorderSupported();
+  const mic=v.root.querySelector('#moot-record-voice');
+  const wantsMic=voiceFeature&&allowedToPost&&!d.text.trim()&&!d.file&&!d.pending&&!recording;
+  mic.hidden=!wantsMic;mic.disabled=locked;mic.setAttribute('aria-label',canRecord?'Record voice message':'Voice recording unavailable');mic.title=canRecord?'Record a voice message':'Voice recording unavailable in this browser';
+  send.hidden=wantsMic;send.disabled=locked||recording||Boolean((d.pending?.file||d.file)&&!fileCapability);
+  input.disabled=!allowedToPost||recording;
+  const recorder=v.root.querySelector('#moot-voice-recording');
+  recorder.hidden=!recording;
+  if(recording){
+    const op=v.voice;
+    recorder.querySelector('#moot-voice-state').textContent=op.phase==='requesting'?'Waiting for microphone…':op.phase==='stopping'?'Preparing voice note…':'Recording';
+    recorder.querySelector('#moot-stop-voice').disabled=op.phase!=='recording';
+    paintVoiceTimer(v,op);
+  }
+  const retrying=Boolean(d.pending?.uncertain&&!expired);
+  send.setAttribute('aria-label',retrying?'Retry same send':'Send');
+  send.title=retrying?'Retry same send':'Send';
+  const sendMarkup=retrying?'Retry same send':sendIcon;
+  if(send._mootIcon!==sendMarkup){send.innerHTML=sendMarkup;send._mootIcon=sendMarkup;}
+  send.classList.toggle('moot-retry-send',retrying);
+  const attachment=v.root.querySelector('#moot-compose-attachment');
+  if(attachment){attachment.hidden=!allowedToPost||!fileCapability;attachment.disabled=locked||recording||Boolean(d.pending)||Boolean(d.file?.voice_note);}
+  const fileDraft=v.root.querySelector('#moot-file-draft');
+  const fileMarkup=d.file?`<span class="moot-file-icon">${d.file.voice_note?micIcon:chatFileIcon}</span><span class="moot-file-info"><strong dir="auto">${d.file.voice_note?'Voice message':esc(d.file.name)}</strong><small>${d.file.voice_note?voiceDuration(d.file.voice_note.duration_ms)+' · ':''}${chatFileSize(d.file.size)} · Send to this chat</small></span>${d.file.voice_note?button('listen-voice-draft','▶','aria-label="Listen to unsent voice message"'+(d.pending?' disabled':'')):''}${button('remove-chat-file',closeIcon,'aria-label="Remove attachment"'+(d.pending?' disabled':''))}`:'';
+  if(fileDraft._mootMarkup!==fileMarkup){fileDraft.innerHTML=fileMarkup;fileDraft._mootMarkup=fileMarkup;}
+  fileDraft.hidden=!d.file;
+  const mention=v.root.querySelector('#moot-compose-mention');
+  mention.hidden=Boolean(t.peer)||!allowedToPost;mention.disabled=recording||offline||t.revoked||!t.ready;
+  const emoji=v.root.querySelector('#moot-compose-emoji');
+  if(emoji)emoji.disabled=recording||Boolean(t.revoked||v.composition?.draft===d);
   const retry=v.root.querySelector('#moot-retry-history');
   retry.hidden=t.ready||!t.historyError;
   retry.disabled=(offline&&!canTryLocalHistory())||Boolean(v.request);
@@ -465,7 +612,8 @@ function paintComposer(v,t) {
   check.disabled=offline;
   v.root.querySelector('#moot-discard-pending-send').hidden=!expired;
   const reply=v.root.querySelector('#moot-reply');
-  const html = d.reply ? `<span>Replying to message #${Number(d.reply)}</span>${button('cancel-reply','Cancel reply')}` : '';
+  const parent=t.messages.find(m=>m.id===d.reply&&!m.deleted_at);
+  const html = d.reply ? `<span class="moot-reply-quote"><strong>${esc(parent?.author||'Original message')}</strong><small>${esc(parent?Array.from(parent.text||'').slice(0,110).join(''):'Reply to this message')}</small></span>${button('cancel-reply',closeIcon,'aria-label="Cancel reply"')}` : '';
   if (reply._mootMarkup!==html) { reply.innerHTML=html; reply._mootMarkup=html; }
   reply.hidden=!d.reply;
   v.root.querySelector('#moot-copy-draft').hidden=!(offline && d.text);
@@ -473,10 +621,11 @@ function paintComposer(v,t) {
     expired?(d.pending.checked?'Recent history opened. Discard the pending attempt before sending a new draft.':
       'The pending attempt is too old to retry. Check history or discard the attempt; your draft will stay.'):
     t.historyError||d.status||t.status||'';
-  v.root.querySelector('#moot-thread-status').textContent=text;
+  const status=v.root.querySelector('#moot-thread-status');
+  status.textContent=text;status.dataset.confirmed=String(text==='Sent');
 }
 const PAGE_SIZE=50, WINDOW_LIMIT=150;
-const summaryFor=(v,t)=>t.peer?v.directory.find(x=>x.id===t.id):v.room;
+const summaryFor=(v,t)=>isGroup(t.id)?groupFor(v,t.id):t.peer?v.directory.find(x=>x.id===t.id):v.room;
 function firstUnread(v,t){
   const fromServer=summaryFor(v,t)?.first_unread_id;
   const afterAck=t.readNext;
@@ -510,6 +659,10 @@ function rememberScroll(v,t) {
 }
 function paintLog(v,t,{jump='preserve',id}={}) {
   if (!active(v,t)) return;
+  if(!t.peer)v.taskLinkStamp=linkedTaskStamp();
+  // Use the same exact authenticated contact roster for header and message
+  // identity. A stale room snapshot must not label a valid new contact unknown.
+  const displayState=v.roster?{...app.state,room:{...app.state.room,members:[...v.roster.values()]}}:app.state;
   const log=v.root.querySelector('.moot-log');
   const body=log.querySelector('.moot-log-records');
   const old = t.scroll;
@@ -538,16 +691,17 @@ function paintLog(v,t,{jump='preserve',id}={}) {
       cutoffShown=true;
     }
     const key=dayKey(m.created_at);
-    if (key!==day) { day=key; previousMessage=null; push('day:'+key,`<p class="moot-day">${esc(fmtDateLong(m.created_at))}</p>`); }
+    if (key!==day) { day=key; previousMessage=null; push('day:'+key,`<p class="moot-day" title="${esc(fmtDateLong(m.created_at))}">${key===dayKey(new Date(Date.now()+app.clockOffset))?'Today':esc(fmtDateLong(m.created_at))}</p>`); }
     if (m.id===t.firstUnread) { previousMessage=null; push('unread:'+m.id,'<p class="moot-day moot-divider">New messages</p>'); }
     const previousGap=previousMessage ? Date.parse(m.created_at)-Date.parse(previousMessage.created_at) : Infinity;
     const grouped=m.author_id && previousMessage?.author_id===m.author_id && previousGap>=0 && previousGap<=300000 &&
       ['chat','message','dm','reply',''].includes(m.kind||'') && ['chat','message','dm','reply',''].includes(previousMessage.kind||'');
-    const html=renderMessage(app.state,m,{nowMs:Date.now(),thread:t.peer?'dm':'room',allowTaskSource:!t.peer,bubble:true,parents:t.messages,readOnly:navigator.onLine===false});
+    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false});
     push('message:'+m.id,grouped ? html.replace('class="msg','class="msg moot-grouped') : html);
     previousMessage=m;
   }
   if (!t.messages.length) push('empty','<p class="moot-empty">'+esc(t.ready ? (t.peer?'No direct messages yet.':'No room messages yet.') : 'Loading messages…')+'</p>');
+  if(v.fileRead?.thread===t&&!exactFileInThread(v,t,v.fileRead.id,v.fileRead.meta))clearFileRead(v);
   const wantedSet=new Set(wanted);
   for (const node of [...body.children]) if(!wantedSet.has(node)) node.remove();
   for(let i=0;i<wanted.length;i++) if(body.children[i]!==wanted[i]) body.insertBefore(wanted[i],body.children[i]||null);
@@ -590,19 +744,20 @@ function merge(t,msgs) {
   t.messages=[...rows.values()].sort((a,b)=>a.id-b.id);
 }
 async function select(v,id,peer,moveFocus=true,fromHistory=false,userInitiated=false) {
-  if(!visible(v) || (peer ? !member(peer)||peer===v.identity.viewer||id!==chatId(v.identity.viewer,peer) : id!=='room')) return;
+  if(!visible(v) || (peer ? !member(peer)||peer===v.identity.viewer||id!==chatId(v.identity.viewer,peer) : id!=='room'&&!groupFor(v,id))) return;
   if(userInitiated&&navigator.onLine===false&&v.selected?.id===id&&(v.request||v.selected.ready)){
     showSelectedThread(v,v.selected,moveFocus,fromHistory);
     return;
   }
   if(v.selected) rememberScroll(v,v.selected);
+  cancelVoice(v); clearFileRead(v);
   v.reads?.abort(); v.request?.abort(); v.search?.abort();
   // A new selection owns its initial load. The aborted request's finally
   // may run later and must neither block nor clear that new controller.
   v.request=null;
   const old=v.selected;
   cancelInitialHistoryRetry(old);
-  const t={id,peer, title:peer?member(peer).name:'', ready:false,messages:[],firstUnread:(peer?v.directory.find(x=>x.id===id):v.room)?.first_unread_id,
+  const t={id,peer, details:false, title:peer?member(peer).name:groupFor(v,id)?.title||'', ready:false,messages:[],firstUnread:(isGroup(id)?groupFor(v,id):peer?v.directory.find(x=>x.id===id):v.room)?.first_unread_id,
     older:false,newer:false,newCount:0,status:'',seen:new Set(),coveredThrough:null,
     scroll:old?.id===id?old.scroll:v.positions?.get(id)||null};
   if(old?.scroll) { v.positions ||= new Map(); v.positions.set(old.id,old.scroll); }
@@ -610,6 +765,7 @@ async function select(v,id,peer,moveFocus=true,fromHistory=false,userInitiated=f
   if(id!=='room') v.meetingReplyReturn=null;
   const panel=v.root.querySelector('#moot-thread-detail');
   panel.hidden=true; panel.replaceChildren();
+  v.root.querySelector('#moot-thread-info').setAttribute('aria-expanded','false');
   delete v.root.querySelector('.moot-chat').dataset.details;
   showSelectedThread(v,t,moveFocus,fromHistory);
   await retryInitialHistory(v,t,{userInitiated});
@@ -775,6 +931,7 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
         void retryInitialHistory(v,t,{manual:true});return;
       }
     }
+    if(isGroup(t.id)&&[403,404].includes(e.status)){closeRevokedGroup(v,t);return;}
     if(!t.ready){
       t.historyError='Messages could not load. Retry history when ready.';
       t.historyFailures=(t.historyFailures||0)+1;
@@ -789,7 +946,7 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
 function scheduleRead(v,t){
   if(v.readFrame)cancelAnimationFrame(v.readFrame);
   v.readFrame=requestAnimationFrame(async()=>{
-    if(navigator.onLine===false||!active(v,t)||!t.ready||t.reviewingJump||app.modal||!document.hasFocus())return;
+    if(navigator.onLine===false||!active(v,t)||!t.ready||t.reviewingJump||app.modal||!document.hasFocus()||t.details&&matchMedia('(min-width:900px) and (max-width:1199px)').matches)return;
     const first=firstUnread(v,t);
     if(!first||!Number.isSafeInteger(t.coveredThrough))return;
     const log=v.root.querySelector('.moot-log');
@@ -836,27 +993,255 @@ function scheduleRead(v,t){
   });
 }
 
-async function send(v,t,form){
-  if(navigator.onLine===false || !active(v,t)||t.revoked||!t.ready||form.dataset.conversation!==t.id||t.peer&&!member(t.peer))return;
+const VOICE_TYPE='audio/webm;codecs=opus';
+const VOICE_MAX_MS=60000;
+function voiceRecorderSupported(){return Boolean(globalThis.isSecureContext&&navigator.mediaDevices?.getUserMedia&&globalThis.MediaRecorder?.isTypeSupported?.(VOICE_TYPE));}
+function voiceCurrent(v,op){return v.voice===op&&active(v,op.thread)&&canAttach(v,op.thread)&&app.state?.voice_notes_available===true&&v.drafts.get(op.thread.id)===op.draft&&!op.draft.file&&!op.draft.pending&&!op.session.aborted;}
+function stopTracks(stream){for(const track of stream?.getTracks()||[])track.stop();}
+function releaseVoice(op){clearInterval(op.timer);clearTimeout(op.stopTimer);op.session.removeEventListener('abort',op.abort);if(op.recorder){op.recorder.ondataavailable=null;op.recorder.onstop=null;op.recorder.onerror=null;if(op.recorder.state!=='inactive')try{op.recorder.stop();}catch{};}stopTracks(op.stream);op.chunks=[];}
+function cancelVoice(v,message='Recording discarded because the chat changed.'){
+  const op=v.voice;if(!op)return;
+  v.voice=null;releaseVoice(op);op.draft.status=message;
+}
+function paintVoiceTimer(v,op){const el=v.root?.querySelector('#moot-voice-timer');if(el)el.textContent=voiceDuration(op.started?Math.min(VOICE_MAX_MS,performance.now()-op.started):0)+' / 1:00';}
+function failVoice(v,op,message){if(v.voice!==op)return;cancelVoice(v,message);if(active(v,op.thread))paintComposer(v,op.thread);}
+function stopVoice(v,op){
+  if(!voiceCurrent(v,op)||op.phase!=='recording'){failVoice(v,op,'Recording discarded.');return;}
+  op.phase='stopping';op.duration=Math.max(1,Math.min(VOICE_MAX_MS,Math.round(performance.now()-op.started)));clearInterval(op.timer);
+  try{op.recorder.stop();stopTracks(op.stream);}catch{failVoice(v,op,'Recording could not be saved. Try again.');return;}
+  op.stopTimer=setTimeout(()=>failVoice(v,op,'Recording could not be saved. Try again.'),3000);
+  paintComposer(v,op.thread);
+}
+async function startVoice(v,t){
+  if(!canAttach(v,t)||app.state?.voice_notes_available!==true||v.voice)return;
   const d=draft(v,t);
-  if(d.pending?.saving||v.composition?.draft===d)return;
+  if(!voiceRecorderSupported()){d.status='Voice recording needs HTTPS and WebM/Opus support. You can attach an existing audio file instead.';paintComposer(v,t);return;}
+  if(d.file||d.pending||v.composition?.draft===d)return;
+  const op={thread:t,draft:d,phase:'requesting',session:app.sessionAbort.signal,chunks:[],bytes:0};
+  op.abort=()=>cancelVoice(v,'Recording discarded because the session ended.');
+  op.session.addEventListener('abort',op.abort,{once:true});v.voice=op;d.status='';paintComposer(v,t);v.root.querySelector('[data-chat-action=cancel-voice]')?.focus({preventScroll:true});
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:{ideal:1}},video:false});
+    if(!voiceCurrent(v,op)){stopTracks(stream);return;}
+    op.stream=stream;
+    const rec=new MediaRecorder(stream,{mimeType:VOICE_TYPE,audioBitsPerSecond:32000});op.recorder=rec;
+    rec.ondataavailable=e=>{
+      if(!voiceCurrent(v,op)){failVoice(v,op,'Recording discarded because access changed.');return;}
+      if(!e.data.size)return;
+      op.bytes+=e.data.size;
+      if(op.bytes>CHAT_FILE_LIMIT){failVoice(v,op,'Voice message exceeded 512 KiB. Try a shorter recording.');return;}
+      op.chunks.push(e.data);
+    };
+    rec.onerror=()=>failVoice(v,op,'Microphone recording failed. Try again.');
+    for(const track of stream.getAudioTracks())track.addEventListener('ended',()=>{if(op.phase==='recording')failVoice(v,op,'Microphone disconnected. Recording discarded.');},{once:true});
+    rec.onstop=()=>{
+      if(!voiceCurrent(v,op)||op.phase!=='stopping'||!op.bytes||op.duration<100){failVoice(v,op,'Recording was too short or unavailable. Try again.');return;}
+      const blob=new Blob(op.chunks,{type:VOICE_TYPE});v.voice=null;releaseVoice(op);
+      d.file={file:blob,name:'voice-note.webm',size:blob.size,voice_note:{mime_type:VOICE_TYPE,duration_ms:op.duration}};d.revision++;d.syncRevision=null;d.status='Voice message ready. Send or remove it.';paintList(v);paintComposer(v,t);
+    };
+    rec.start(500);op.started=performance.now();op.phase='recording';
+    op.timer=setInterval(()=>{if(!voiceCurrent(v,op)){failVoice(v,op,'Recording discarded because access changed.');return;}paintVoiceTimer(v,op);if(performance.now()-op.started>=59500)stopVoice(v,op);},150);
+    paintComposer(v,t);v.root.querySelector('#moot-stop-voice')?.focus({preventScroll:true});
+  }catch(e){failVoice(v,op,e.name==='NotAllowedError'?'Microphone permission denied. You can still send messages.':e.name==='NotFoundError'?'No microphone available.':'Voice recording unavailable in this browser.');}
+}
+function clearVoicePreview(v){const op=v.voicePreview;if(!op)return;v.voicePreview=null;if(app.modal===op.modal)closeModal();else op.dispose();}
+async function listenVoiceDraft(v,t){
+  if(!canAttach(v,t)||v.voice)return;
+  const d=draft(v,t);if(!d.file?.voice_note||d.pending)return;
+  clearFileRead(v);
+  const op={thread:t,file:d.file,session:app.sessionAbort.signal};
+  showDialog('Unsent voice message','<p id="moot-draft-play-status" role="status">Only on this device. Nothing sent.</p><audio id="moot-voice-player" controls preload="none" aria-label="Unsent voice message playback"></audio>');
+  op.modal=app.modal;const player=document.getElementById('moot-voice-player'),status=document.getElementById('moot-draft-play-status');
+  if(!op.modal||!player||op.session.aborted){if(op.modal)closeModal();return;}
+  op.url=URL.createObjectURL(op.file.file);v.voicePreview=op;
+  op.abort=()=>clearVoicePreview(v);
+  op.dispose=()=>{if(v.voicePreview===op)v.voicePreview=null;op.session.removeEventListener('abort',op.abort);player.pause();player.removeAttribute('src');player.load();if(op.url)URL.revokeObjectURL(op.url);op.url=null;};
+  op.modal.dispose=op.dispose;op.session.addEventListener('abort',op.abort,{once:true});player.src=op.url;
+  try{await player.play();}catch{if(v.voicePreview===op)status.textContent='Only on this device. Press Play to listen. Nothing sent.';}
+}
+function playVoice(v,t,id){return downloadChatFile(v,t,id,true);}
+function canAttach(v,t){
+  return app.state?.chat_attachments_available===true&&active(v,t)&&t.ready&&!t.revoked&&navigator.onLine!==false&&
+    (!t.peer||Boolean(member(t.peer)))&&(!isGroup(t.id)||groupFor(v,t.id)?.can_post===true);
+}
+function sameFileMeta(a,b) {
+  return a?.message_id===b?.message_id&&a?.name===b?.name&&a?.size===b?.size&&a?.preview_kind===b?.preview_kind&&a?.voice_note?.mime_type===b?.voice_note?.mime_type&&a?.voice_note?.duration_ms===b?.voice_note?.duration_ms;
+}
+function exactFileInThread(v,t,id,expected=null) {
+  if(app.state?.chat_attachments_available!==true||!active(v,t)||t.revoked||!t.ready||t.peer&&!member(t.peer)||isGroup(t.id)&&!groupFor(v,t.id))return null;
+  const message=t.messages.find(m=>m.id===id&&m.conversation===t.id&&!m.deleted_at),meta=chatAttachment(message);
+  return meta&&(!expected||sameFileMeta(meta,expected))?meta:null;
+}
+function clearFileRead(v){
+  clearVoicePreview(v);
+  const op=v.fileRead;
+  if(!op)return;
+  v.fileRead=null;
+  op.controller.abort();
+  op.session.removeEventListener('abort',op.onSessionAbort);
+  if(op.modal&&app.modal===op.modal)closeModal();
+}
+function beginFileRead(v,t,id) {
+  if(navigator.onLine===false)return null;
+  const meta=exactFileInThread(v,t,id);
+  if(!meta)return null;
+  clearFileRead(v);
+  const controller=new AbortController(),session=app.sessionAbort.signal;
+  if(session.aborted)return null;
+  const op={thread:t,id,meta:{...meta},controller,session,key:app.viewerKey,room:v.identity.room};
+  op.onSessionAbort=()=>{if(v.fileRead===op)clearFileRead(v);else controller.abort();};
+  session.addEventListener('abort',op.onSessionAbort,{once:true});
+  v.fileRead=op;
+  return op;
+}
+function currentFileRead(v,op) {
+  return v.fileRead===op&&!op.controller.signal.aborted&&app.viewerKey===op.key&&
+    exactFileInThread(v,op.thread,op.id,op.meta)!==null;
+}
+function responseFileMatches(data,op) {
+  return sameFileMeta(data?.attachment,op.meta)&&
+    (data.conversation===undefined||data.conversation===op.thread.id)&&
+    (data.attachment.conversation===undefined||data.attachment.conversation===op.thread.id);
+}
+function chatFilePath(op,action) {
+  return '/chat-attachments/'+op.id+'/'+action+'?conversation='+encodeURIComponent(op.thread.id);
+}
+function validPngPreview(data,size) {
+  if(typeof data!=='string'||data.length!==4*Math.ceil(size/3)||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(data))return false;
+  try {
+    const bytes=atob(data);
+    if(bytes.length!==size||bytes.length<33||!bytes.startsWith('\x89PNG\r\n\x1a\n')||
+      bytes.slice(12,16)!=='IHDR'||bytes.charCodeAt(8)!==0||bytes.charCodeAt(9)!==0||
+      bytes.charCodeAt(10)!==0||bytes.charCodeAt(11)!==13)return false;
+    const u32=i=>bytes.charCodeAt(i)*16777216+bytes.charCodeAt(i+1)*65536+bytes.charCodeAt(i+2)*256+bytes.charCodeAt(i+3);
+    return u32(16)>0&&u32(16)<=2048&&u32(20)>0&&u32(20)<=2048;
+  }catch{return false;}
+}
+async function showFilePreview(v,t,id){
+  const meta=exactFileInThread(v,t,id);
+  if(!meta||meta.preview_kind==='none')return;
+  const op=beginFileRead(v,t,id);if(!op)return;
+  showDialog('Attachment preview', '<div class="moot-file-preview-heading"><strong dir="auto">'+esc(op.meta.name)+'</strong><small>'+chatFileSize(op.meta.size)+'</small></div><p id="moot-file-preview-status" role="status">Loading preview…</p><div id="moot-file-preview-content" class="moot-file-preview-content"></div>');
+  op.modal=app.modal;
+  if(!op.modal){clearFileRead(v);return;}
+  op.modal.dispose=()=>{
+    if(v.fileRead===op)v.fileRead=null;
+    op.controller.abort();op.session.removeEventListener('abort',op.onSessionAbort);
+  };
+  const host=document.getElementById('moot-file-preview-content'),status=document.getElementById('moot-file-preview-status');
+  const current=()=>currentFileRead(v,op)&&app.modal===op.modal&&host?.isConnected;
+  const fail=()=>{if(current()){host.replaceChildren();status.textContent='Preview unavailable. Close this dialog and download the original file instead.';}};
+  try {
+    const data=await api(chatFilePath(op,'preview'),{room:op.room,key:op.key,rejectRedirect:true,signal:op.controller.signal});
+    if(!current())return;
+    if(!responseFileMatches(data,op)){fail();return;}
+    if(op.meta.preview_kind==='text'&&typeof data.text==='string'&&
+      op.meta.size<=65536&&new TextEncoder().encode(data.text).length===op.meta.size){
+      const pre=document.createElement('pre');pre.textContent=data.text;host.append(pre);status.textContent='Original plain text';
+    }else if(op.meta.preview_kind==='png'&&data.media_type==='image/png'&&validPngPreview(data.data_base64,op.meta.size)){
+      const img=document.createElement('img');img.alt='Preview of '+op.meta.name;
+      img.addEventListener('load',()=>{if(current())status.textContent='PNG image preview';},{once:true});
+      img.addEventListener('error',fail,{once:true});
+      host.append(img);
+      // This is the explicitly chosen, bounded and scoped PNG response, not
+      // an arbitrary content type or a remotely loaded URL.
+      img.src='data:image/png;base64,'+data.data_base64;
+    }else fail();
+  }catch(e){if(current()){handleError(e);fail();}}
+}
+async function downloadChatFile(v,t,id,play=false){
+  const op=beginFileRead(v,t,id);if(!op)return;
+  let url=null;
+  if(play){
+    if(!op.meta.voice_note){clearFileRead(v);return;}
+    showDialog('Voice message','<p id="moot-voice-play-status" role="status">Loading voice message…</p><audio id="moot-voice-player" controls preload="none" hidden aria-label="Voice message playback"></audio>');
+    op.modal=app.modal;
+    const audio=document.getElementById('moot-voice-player');
+    op.modal.dispose=()=>{audio.pause();audio.removeAttribute('src');audio.load();if(url)URL.revokeObjectURL(url);url=null;op.controller.abort();op.session.removeEventListener('abort',op.onSessionAbort);if(v.fileRead===op)v.fileRead=null;};
+  }
+  try {
+    const res=await fetch('/api/v1'+chatFilePath(op,'download')+'&room='+encodeURIComponent(op.room),{
+      headers:{Authorization:'Bearer '+op.key},signal:op.controller.signal,
+      cache:'no-store',redirect:'error',credentials:'same-origin',
+    });
+    if(!currentFileRead(v,op))return;
+    if(res.status!==200||!/^application\/octet-stream$/i.test(res.headers.get('content-type')||''))throw Error('Download unavailable');
+    const stated=res.headers.get('content-length');
+    if(stated!==null&&Number(stated)!==op.meta.size)throw Error('Unconfirmed attachment size');
+    if(!res.body)throw Error('Incomplete file');
+    const reader=res.body.getReader(),bytes=new Uint8Array(op.meta.size);
+    let at=0;
+    try {
+      while(true){
+        const {done,value}=await reader.read();
+        if(!currentFileRead(v,op))return;
+        if(done)break;
+        if(value.length>bytes.length-at)throw Error('Unconfirmed attachment size');
+        bytes.set(value,at);at+=value.length;
+      }
+    }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+    if(!currentFileRead(v,op))return;
+    if(at!==op.meta.size)throw Error('Incomplete file');
+    if(play){
+      const audio=document.getElementById('moot-voice-player'),status=document.getElementById('moot-voice-play-status');
+      if(!audio||app.modal!==op.modal)return;
+      url=URL.createObjectURL(new Blob([bytes],{type:op.meta.voice_note.mime_type}));
+      audio.src=url;audio.hidden=false;status.textContent='Voice message';
+      audio.addEventListener('error',()=>{if(currentFileRead(v,op))status.textContent='Playback unavailable. Download the original voice message instead.';},{once:true});
+      try{await audio.play();}catch{if(currentFileRead(v,op)&&!audio.error)status.textContent='Ready. Press Play to listen.';}
+      return;
+    }
+    url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}));
+    const a=document.createElement('a');a.href=url;a.download=op.meta.name;a.rel='noopener';
+    document.body.append(a);a.click();a.remove();
+    const temporaryUrl=url;url=null;setTimeout(()=>URL.revokeObjectURL(temporaryUrl),1000);
+  }catch(e){if(currentFileRead(v,op)){if(play)document.getElementById('moot-voice-play-status').textContent='Voice message unavailable. Access may have changed.';else toast('Could not download the file. It may be unavailable or access may have changed.','error');}}
+  finally{if(!play){if(url)URL.revokeObjectURL(url);if(v.fileRead===op)clearFileRead(v);}}
+}
+
+async function send(v,t,form){
+  if(navigator.onLine===false || !active(v,t)||t.revoked||!t.ready||form.dataset.conversation!==t.id||t.peer&&!member(t.peer)||(isGroup(t.id)&&!groupFor(v,t.id)?.can_post))return;
+  const d=draft(v,t);
+  if(v.voice)return;
+  if(d.pending?.saving||v.composition?.draft===d||((d.pending?.file||d.file)&&app.state?.chat_attachments_available!==true))return;
   applyDraftConfirmation(v,t,d);
   syncDraftControl(v,t,d,form);
   let sent=d.pending?.uncertain?d.pending:null;
   if(!sent){
     const text=d.text;
-    if(!text.trim()||Array.from(text).length>8000){d.status='Write a message of 1–8,000 characters.';paintComposer(v,t);return;}
+    if((!d.file&&!text.trim())||Array.from(text).length>8000){d.status=d.file?'Caption is too long (max 8,000 characters).':'Write a message of 1–8,000 characters.';paintComposer(v,t);return;}
     const nonce=globalThis.crypto?.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
-    const body={text,client_message_id:nonce,...(t.peer?{peer_id:t.peer}:{conversation:'room'}),...(d.reply?{reply_to:d.reply}:{})};
-    sent={body,conversation:t.id,revision:d.revision,created:Date.now(),saving:false,uncertain:false};
+    const body={text,client_message_id:nonce,...(d.file||!t.peer?{conversation:t.id}:{peer_id:t.peer}),...(d.reply?{reply_to:d.reply}:{})};
+    if(d.file){body.name=d.file.name;if(d.file.voice_note)body.voice_note=d.file.voice_note;}
+    sent={body,file:d.file,conversation:t.id,revision:d.revision,created:Date.now(),saving:false,uncertain:false};
   }
   // The server currently retains receipts. Do not revive a doubtful request after a long delay.
   if(sent.conversation!==t.id||pendingExpired(sent)){paintComposer(v,t);return;}
-  sent.saving=true; d.pending=sent; d.status='Sending…'; paintComposer(v,t);
+  sent.saving=true; d.pending=sent; d.status=sent.file?'Preparing attachment…':'Sending…'; paintComposer(v,t);
+  let requestStarted=Boolean(sent.uncertain);
   try{
-    const r=await api(t.peer?'/dm':'/messages',{method:'POST',body:sent.body});
+    if(sent.file&&sent.body.data_base64===undefined){
+      const bytes=new Uint8Array(await sent.file.file.arrayBuffer());
+      if(bytes.length!==sent.file.size||bytes.length>CHAT_FILE_LIMIT)throw new ApiError('Could not read the selected file. Draft kept.',400);
+      // Selecting a file makes only a local draft; encode it at explicit send.
+      // Do not start a network operation if the active chat changed meanwhile.
+      if(!canAttach(v,t)||d.pending!==sent||v.drafts.get(t.id)!==d){
+        d.pending=null;d.status='Attachment kept as a draft.';if(active(v,t))paintComposer(v,t);return;
+      }
+      let binary='';
+      for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
+      sent.body.data_base64=btoa(binary);
+    }
+    requestStarted=true;
+    d.status='Sending…';if(active(v,t))paintComposer(v,t);
+    const r=await api(sent.file?'/chat-attachments':t.peer?'/dm':'/messages',{method:'POST',body:sent.body,rejectRedirect:true});
     if(!still(v))return;
-    if(r.client_message_id!==sent.body.client_message_id||r.message?.conversation!==t.id||!Number.isSafeInteger(r.message?.id)) throw new ApiError('Send not confirmed.',0);
+    if(r?.client_message_id!==sent.body.client_message_id||r.message?.conversation!==t.id||!Number.isSafeInteger(r.message?.id)||r.message.id<1)throw new ApiError('Send not confirmed.',0);
+    if(sent.file){
+      const a=chatAttachment(r.message);
+      if(!a||r.message.author_id!==v.identity.viewer||a.name!==sent.file.name||a.size!==sent.file.size||a.voice_note?.mime_type!==sent.file.voice_note?.mime_type||a.voice_note?.duration_ms!==sent.file.voice_note?.duration_ms)throw new ApiError('Attachment send not confirmed.',0);
+    }
     d.pending=null;
     d.status='Sent';
     d.confirmed=sent;
@@ -869,10 +1254,12 @@ async function send(v,t,form){
     handleError(e);
     if(!still(v))return;
     sent.saving=false;
-    if(e.status===404)t.revoked=true;
-    sent.uncertain=!(e instanceof ApiError) || e.status===0 || e.status>=500;
+    if(e.status===404&&!sent.file)t.revoked=true;
+    if(isGroup(t.id)&&[403,404].includes(e.status))void refreshDirectory(v);
+    sent.uncertain=requestStarted&&(!(e instanceof ApiError) || e.status===0 || e.status>=500);
     d.pending=sent.uncertain?sent:null;
-    d.status=sent.uncertain?'Send not confirmed. Retry submits only the original text to the same chat.':e.message||'Could not send. Draft kept.';
+    d.status=sent.uncertain?(sent.file?'Attachment send not confirmed. Retry submits only the same file and caption to this chat.':'Send not confirmed. Retry submits only the original text to the same chat.'):
+      (requestStarted?e.message||'Could not send. Draft kept.':'Could not read the selected file. Draft kept.');
     if(visible(v)&&v.selected?.id===t.id)paintComposer(v,v.selected);
   }
 }
@@ -907,8 +1294,123 @@ function bindRoot(v){
   root.querySelector('#moot-compose').addEventListener('submit',e=>{
     e.preventDefault();const t=v.selected;if(t)void send(v,t,e.currentTarget);
   });
+  const picker=root.querySelector('#moot-compose-file-input');
+  picker.addEventListener('change',()=>{
+    const chosen=picker.files?.[0],opening=v.filePicker;v.filePicker=null;
+    picker.value='';
+    const t=opening?.thread;
+    if(!chosen||v.voice||!active(v,t)||t.revoked||opening.draft!==draft(v,t)||opening.draft.pending||opening.draft.file?.voice_note||!canAttach(v,t))return;
+    const d=opening.draft,name=chosen.name.trim();
+    if(!safeChatFileName(name)){d.status='Choose a file with a plain safe name (1–120 characters).';paintComposer(v,t);return;}
+    if(!Number.isSafeInteger(chosen.size)||chosen.size<1||chosen.size>CHAT_FILE_LIMIT){d.status='Choose a nonempty file up to 512 KiB (524,288 bytes).';paintComposer(v,t);return;}
+    d.file={file:chosen,name,size:chosen.size};d.revision++;d.syncRevision=null;d.status='';
+    paintList(v);paintComposer(v,t);
+  });
+  picker.addEventListener('cancel',()=>{v.filePicker=null;picker.value='';});
   listFilter.addEventListener('input',()=>{v.query=listFilter.value;paintList(v);});
-  root.querySelector('.moot-log').addEventListener('scroll',()=>{
+  const log=root.querySelector('.moot-log');
+  // Native details remain tabbable (and are visible while focused). We
+  // reveal contextual actions on touch tap/hold, mouse hover or right-click,
+  // never at rest; selecting text, scrolling or zooming must not perform work.
+  let gesture=null,suppressTap=null;
+  const interactive='button,a,input,textarea,summary,details,select,label';
+  const selectedText=()=>Boolean(getSelection()?.toString());
+  function closeMenus(except=null){
+    for(const menu of log.querySelectorAll('.moot-message-menu[open]'))if(menu!==except)menu.open=false;
+  }
+  function showMenu(row,{focus=false,toggle=false,scroll=true}={}){
+    const menu=row?.querySelector('.moot-message-menu');
+    if(!menu||!active(v,v.selected)||app.modal||selectedText())return false;
+    const opening=!toggle||!menu.open;
+    closeMenus(menu);
+    menu.open=opening;
+    if(focus)menu.querySelector('summary')?.focus({preventScroll:true});
+    if(opening&&scroll)revealMenu(menu);
+    return true;
+  }
+  function revealMenu(menu){requestAnimationFrame(()=>{
+    if(menu?.open&&menu.isConnected)menu.querySelector('.msg-actions')?.scrollIntoView({block:'nearest',inline:'nearest'});
+  });}
+  // Platform-generated click after a hold must never activate a newly
+  // revealed button, even if the expanded message shifted beneath the finger.
+  root.addEventListener('click',e=>{
+    if(suppressTap&&performance.now()<suppressTap.until&&e.detail!==0&&
+        (e.pointerType==='touch'||matchMedia('(hover: none)').matches)){
+      suppressTap=null;e.preventDefault();e.stopImmediatePropagation();
+    }
+  },true);
+  log.addEventListener('toggle',e=>{
+    if(e.target.matches?.('.moot-message-menu[open]'))closeMenus(e.target);
+  },true);
+  function clearGesture(){if(gesture?.timer)clearTimeout(gesture.timer);if(gesture?.row)gesture.row.classList.remove('moot-swiping');gesture=null;}
+  const canAct=g=>g&&active(v,g.thread)&&g.row.isConnected&&!app.modal&&g.row.querySelector('.moot-message-menu');
+  const canReply=g=>canAct(g)&&navigator.onLine!==false&&g.row.querySelector('button[data-action="reply"]:not([disabled])');
+  log.addEventListener('pointerdown',e=>{
+    clearGesture();suppressTap=null;
+    if(e.pointerType!=='touch'||!e.isPrimary||e.target.closest(interactive))return;
+    const row=e.target.closest('.msg[data-msg-id]'), thread=v.selected;
+    if(!row||!thread)return;
+    const g={row,thread,x:e.clientX,y:e.clientY,id:e.pointerId,held:false,timer:null};
+    if(!canAct(g))return;
+    gesture=g;
+    g.timer=setTimeout(()=>{
+      if(gesture!==g||!canAct(g)||selectedText())return;
+      g.held=showMenu(row,{focus:true,scroll:false});
+      if(g.held)suppressTap={row,until:performance.now()+1500};
+    },600);
+  },{passive:true});
+  // Once a single rightward text drag clearly belongs to reply, prevent the
+  // browser from starting a competing pan/fling. Otherwise its *next* real
+  // tap may have no ordinary click, on Cancel or even Send. No button or
+  // message action is dispatched here; keep vertical scroll and pinch native.
+  log.addEventListener('touchmove',e=>{
+    const g=gesture;if(!g)return;
+    if(e.touches.length!==1){clearGesture();return;}
+    if(g.held||!canReply(g)||selectedText())return;
+    const finger=e.touches[0], dx=finger.clientX-g.x, dy=Math.abs(finger.clientY-g.y);
+    if(dx<16||dy>24||dx<=dy*2)return;
+    if(e.cancelable)e.preventDefault();
+    else clearGesture(); // the browser already owns this movement
+  },{passive:false});
+  log.addEventListener('pointermove',e=>{
+    const g=gesture;if(!g||g.id!==e.pointerId)return;
+    if(Math.abs(e.clientY-g.y)>12||Math.abs(e.clientX-g.x)>12){clearTimeout(g.timer);g.timer=null;}
+    if(Math.abs(e.clientY-g.y)>27)clearGesture();
+    else if(canReply(g))g.row.classList.toggle('moot-swiping',e.clientX-g.x>20&&Math.abs(e.clientY-g.y)<24);
+  },{passive:true});
+  log.addEventListener('pointerup',e=>{
+    const g=gesture;clearGesture();
+    if(!g||g.id!==e.pointerId||!canAct(g)||selectedText())return;
+    const dx=e.clientX-g.x,dy=Math.abs(e.clientY-g.y);
+    // Browsers may generate a click after a recognized gesture. It must not
+    // immediately reopen/close the action menu or dismiss a reply preview.
+    if(g.held||Math.abs(dx)>12||dy>12)suppressTap={row:g.row,until:performance.now()+700};
+    if(g.held)revealMenu(g.row.querySelector('.moot-message-menu'));
+    if(!g.held&&canReply(g)&&dx>=64&&dy<=24&&dx>dy*2)previewReply(Number(g.row.dataset.msgId));
+  },{passive:true});
+  for(const event of ['pointercancel','lostpointercapture'])log.addEventListener(event,clearGesture,{passive:true});
+  log.addEventListener('contextmenu',e=>{
+    const row=e.target.closest('.msg[data-msg-id]');
+    if(!row||e.target.closest(interactive)||selectedText())return;
+    const onTouch=gesture?.row===row||e.pointerType==='touch';
+    if(showMenu(row,{focus:true,scroll:!onTouch})){
+      e.preventDefault();
+      if(onTouch)suppressTap={row,until:performance.now()+1500};
+      if(gesture?.row===row){clearTimeout(gesture.timer);gesture.timer=null;gesture.held=true;}
+    }
+  });
+  log.addEventListener('click',e=>{
+    const row=e.target.closest('.msg[data-msg-id]');
+    if(!row){if(!e.target.closest(interactive))closeMenus();return;}
+    if(e.target.closest(interactive)||selectedText())return;
+    if(e.pointerType==='touch'||matchMedia('(hover: none)').matches)showMenu(row,{toggle:true});
+    else closeMenus(row.querySelector('.moot-message-menu'));
+  });
+  root.addEventListener('pointerdown',e=>{
+    suppressTap=null;
+    if(!e.target.closest('.msg[data-msg-id]'))closeMenus();
+  },{passive:true});
+  log.addEventListener('scroll',()=>{
     const t=v.selected;if(!active(v,t))return;
     rememberScroll(v,t);scheduleRead(v,t);
   },{passive:true});
@@ -916,7 +1418,7 @@ function bindRoot(v){
     if(e.key!=='Escape'||app.modal)return;
     // Leave Escape to the composing textarea instead of popping the mobile thread.
     if(e.target===input&&(e.isComposing||e.keyCode===229||v.composition?.input===input))return;
-    const menu=e.target.closest('details[open]');
+    const menu=e.target.closest('details[open]')||log.querySelector('.moot-message-menu[open]');
     if(menu){menu.open=false;menu.querySelector('summary')?.focus();e.preventDefault();}
     else if(v.selected?.details){closeDetails(v,v.selected);e.preventDefault();}
     else if(v.mobileOpen&&isSmall()){back(v);e.preventDefault();}
@@ -926,7 +1428,7 @@ function back(v,fromHistory=false){
   cancelInitialHistoryRetry(v.selected);
   if(!visible(v))return;
   if(app.modal){closeModal();return;}
-  if(!fromHistory&&isSmall()&&['thread','meeting'].includes(mobileEntry()?.kind)){history.back();return;}
+  if(!fromHistory&&isSmall()&&['thread','meeting'].includes(mobileEntry()?.kind)){for(const menu of v.root.querySelectorAll('.moot-message-menu[open]'))menu.open=false;history.back();return;}
   if(v.selected?.id==='room'&&v.meetingReplyReturn) {
     const returnToMeetings=v.meetingReplyReturn;
     v.meetingReplyReturn=null;
@@ -935,29 +1437,290 @@ function back(v,fromHistory=false){
     return;
   }
   const t=v.selected;if(t)rememberScroll(v,t);
-  v.mobileOpen=false;
+  cancelVoice(v);clearFileRead(v);v.mobileOpen=false;
   v.reads?.abort(); v.request?.abort();v.search?.abort();
   paintSelection(v);
   const selected = [...v.root.querySelectorAll('[data-conversation]')].find(b=>b.dataset.conversation===t?.id);
   (selected || v.root.querySelector('#moot-list-query'))?.focus({preventScroll:true});
 }
-function showDialog(label,html){openModal(`<div class="modal-head"><h2>${esc(label)}</h2><button type="button" class="btn btn-soft" data-action="close-modal">Close</button></div><div class="modal-body moot-modal">${html}</div>`,{label});}
+function showDialog(label,html){
+  const contextual=['Account','Add contact','Add bot','Invitation ready'].includes(label);
+  const close=contextual?`<button type="button" class="om-dialog-close" data-action="close-modal" aria-label="Close">${closeIcon}</button>`:'<button type="button" class="btn btn-soft" data-action="close-modal">Close</button>';
+  openModal(`<div class="modal-head"><h2>${esc(label)}</h2>${close}</div><div class="modal-body moot-modal${contextual?' om-contextual-dialog':''}">${html}</div>`,{label});}
+// These are separate native operations, not tagged chat messages. Do not
+// copy the ordinary composer into them or use an arbitrary display name as
+// a confidential recipient. The existing endpoints do not offer idempotent
+// receipts; after dispatch, a doubtful result deliberately cannot be retried
+// from this same document. The user can inspect native Requests / Sent Inbox.
+const workPhases = new Set(['saving','unconfirmed']);
+function roomWorkActive(v,t) { return active(v,t)&&t.id==='room'&&!t.peer&&!t.revoked; }
+function workDraft(v,mode) {
+  if (!v.work.has(mode)) v.work.set(mode,{text:'',recipient:'',phase:'draft',status:''});
+  return v.work.get(mode);
+}
+function paintWorkActions(v,t) {
+  const section=v.root?.querySelector('#moot-composer-work');
+  if(!section)return;
+  section.hidden=!roomWorkActive(v,t)||(![...v.work.values()].some(d=>['unconfirmed','saving'].includes(d.phase)));
+  if(section.hidden)return;
+  const pending=v.root.querySelector('#moot-work-pending');
+  const doubtful=[...v.work.values()].some(d=>d.phase==='unconfirmed');
+  const saving=[...v.work.values()].some(d=>d.phase==='saving');
+  pending.hidden=!(saving||doubtful);
+  pending.textContent=doubtful?'An earlier work action is unconfirmed. Open it to check delivery.':saving?'A work action is being posted.':'';
+}
+const workLabel = mode=>mode==='request'?'Room request':'Private help';
+const workNav = mode=>mode==='request'?'requests':'inbox';
+function workModalCurrent(v,t,d,mode,form) {
+  return roomWorkActive(v,t)&&v.work.get(mode)===d&&app.modal?.groupWork===d&&form.isConnected;
+}
+function renderWorkDialog(v,t,mode) {
+  if(!roomWorkActive(v,t)||!['request','help'].includes(mode))return;
+  const d=workDraft(v,mode);
+  if(d.phase==='confirmed')Object.assign(d,{phase:'draft',text:'',recipient:'',status:''});
+  const scoped=mode==='help';
+  const locked=workPhases.has(d.phase);
+  const options=members().filter(m=>m.id!==v.identity.viewer)
+    .map(m=>'<option value="'+esc(m.id)+'"'+(d.recipient===m.id?' selected':'')+'>'+esc(m.name+' · '+role(m))+'</option>').join('');
+  // Retain the original locked selection even if that member has left; never
+  // silently default it to a current member, and never resend an uncertain item.
+  const lost=d.recipient&&!member(d.recipient)?'<option value="" selected>Original member no longer available</option>':'';
+  const prompt=scoped?'Only you and the chosen recipient can open this Inbox item in the app. Server operators can access stored text. This is not end-to-end encrypted.':
+    'Everyone in '+threadTitle(t)+' can see this request in room chat and Requests. A room member can take and complete it.';
+  showDialog(workLabel(mode),'<section class="moot-work-dialog"><p class="moot-work-scope">'+esc(prompt)+'</p>'+
+    '<p class="moot-work-note">Your ordinary unsent chat draft stays separate.</p>'+
+    '<form id="moot-work-form" class="moot-work-form" novalidate>'+
+      (scoped?'<label for="moot-work-recipient">Choose a recipient</label><select id="moot-work-recipient" name="recipient" required'+(locked?' disabled':'')+'><option value="">Select a room member</option>'+lost+options+'</select>':'')+
+      '<label for="moot-work-text">'+(scoped?'Private help question':'Request for the room')+'</label><textarea rows="4" id="moot-work-text" name="text" maxlength="'+(scoped?4000:2000)+'" required data-autofocus'+(locked?' readonly':'')+'>'+esc(d.text)+'</textarea>'+
+      '<p id="moot-work-status" role="status">'+esc(d.status)+'</p>'+
+      '<button type="submit" class="btn btn-primary" data-work-submit '+(locked?'disabled':'')+'>'+(scoped?'Send private help':'Post public request')+'</button>'+
+      '<button type="button" class="btn btn-soft" data-work-readback'+(locked?'':' hidden')+'>'+(scoped?'Open Private Inbox':'Open Requests')+'</button>'+
+    '</form></section>');
+  if(!app.modal)return;
+  app.modal.groupWork=d;
+  const form=document.getElementById('moot-work-form');
+  const input=form.elements.text;
+  const recipient=form.elements.recipient;
+  const submit=form.querySelector('[data-work-submit]');
+  const status=form.querySelector('#moot-work-status');
+  const readback=form.querySelector('[data-work-readback]');
+  const update = () => {
+    if(!workModalCurrent(v,t,d,mode,form))return;
+    const disabled=d.phase!=='draft';
+    input.readOnly=disabled;
+    if(d.phase==='confirmed')input.value='';
+    if(recipient)recipient.disabled=disabled;
+    submit.disabled=disabled||navigator.onLine===false;
+    status.textContent=d.status||(navigator.onLine===false?'Offline. Your work draft has not been sent.':'');
+    readback.hidden=!['unconfirmed','confirmed'].includes(d.phase);
+  };
+  d.update=update;
+  app.modal.dispose=()=>{if(d.update===update)d.update=null;};
+  form.addEventListener('input',()=>{
+    if(!workModalCurrent(v,t,d,mode,form)||d.phase!=='draft')return;
+    d.text=input.value;
+    if(recipient)d.recipient=recipient.value;
+    d.status='';
+    update();
+  });
+  readback.addEventListener('click',()=>{
+    if(!workModalCurrent(v,t,d,mode,form)||!['unconfirmed','confirmed'].includes(d.phase))return;
+    closeModal();hooks.navigate?.(workNav(mode));
+  });
+  form.addEventListener('submit',async e=>{
+    e.preventDefault();
+    if(!workModalCurrent(v,t,d,mode,form)||d.phase!=='draft')return;
+    if(navigator.onLine===false){d.status='Offline. No work action was sent.';update();return;}
+    d.text=input.value;
+    if(recipient)d.recipient=recipient.value;
+    const text=d.text.trim(), limit=scoped?4000:2000;
+    if(!text||Array.from(text).length>limit){d.status='Enter 1–'+limit.toLocaleString()+' characters.';update();return;}
+    const recipientId=d.recipient;
+    if(scoped&&(!recipientId||recipientId===v.identity.viewer||!member(recipientId))){
+      d.status='Choose a current room member. No private item was sent.';update();return;
+    }
+    // Capture exact current identity; close/reopen while saving still sees
+    // the original draft/recipient and cannot submit again.
+    const identity={...v.identity},key=app.viewerKey;
+    d.phase='saving';d.status=scoped?'Sending private help…':'Posting public request…';
+    update();paintWorkActions(v,t);
+    if(scoped) {
+      const verified=await refreshRoster(v);
+      if(!still(v)||v.work.get(mode)!==d)return;
+      if(!verified||!member(recipientId)||member(recipientId).id!==recipientId||
+          !workModalCurrent(v,t,d,mode,form)||navigator.onLine===false) {
+        d.phase='draft';d.status='No private item was sent. Reopen and choose a current member.';
+        d.update?.();if(visible(v))paintWorkActions(v,v.selected);return;
+      }
+    }
+    try {
+      const response=await api(scoped?'/inbox':'/requests',{
+        method:'POST',body:scoped?{type:'help',recipient_id:recipientId,text}:{text},
+        room:identity.room,key,rejectRedirect:true
+      });
+      if(!still(v)||v.work.get(mode)!==d)return;
+      const item=response?.item, req=response?.request, msg=response?.message;
+      const valid=scoped?Number.isSafeInteger(item?.id)&&item.id>0&&item.type==='help'&&
+        item.sender_id===identity.viewer&&item.recipient_id===recipientId&&item.text===text:
+        Number.isSafeInteger(msg?.id)&&msg.id>0&&msg.conversation==='room'&&msg.kind==='request'&&
+        msg.author_id===identity.viewer&&msg.text===text&&req?.message_id===msg.id&&req.author_id===identity.viewer&&req.text===text;
+      if(!valid)throw new ApiError('Work action not confirmed.',0);
+      d.phase='confirmed';
+      d.status=scoped?'Private help sent. Check the Sent Inbox for the original item.':'Request posted. Open Requests to track the original room message.';
+      d.text='';d.recipient='';
+      if(workModalCurrent(v,t,d,mode,form))input.value='';
+      toast(scoped?'Private help sent.':'Request posted to the room.');
+      if(scoped)void hooks.refreshInbox?.();
+      else if(visible(v)&&v.selected?.id==='room'){void reload(v,v.selected,null,false,true);void refreshDirectory(v);}
+    }catch(e){
+      if(!still(v)||v.work.get(mode)!==d)return;
+      handleError(e);
+      if(!still(v))return;
+      // Even a response from a reverse proxy can be ambiguous. No repeat
+      // POST is offered after dispatch. Review the existing native view.
+      d.phase='unconfirmed';
+      d.status=scoped?'Delivery unconfirmed. Keep this draft; check Private Inbox → Sent before any resubmission. No retry is offered here.':
+        'Delivery unconfirmed. Keep this draft; check Requests and room chat before any resubmission. No retry is offered here.';
+      toast('Delivery unconfirmed. Check the original work surface before resubmitting.','error');
+    } finally {
+      d.update?.();
+      if(visible(v))paintWorkActions(v,v.selected);
+    }
+  });
+  update();
+}
 function paintMemberPicker(v) {
   const input = document.getElementById('moot-picker-query');
   const list = document.getElementById('moot-picker-results');
   if (!visible(v) || !input || !list) return;
   const term = input.value.toLocaleLowerCase().trim();
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.peer : null;
-  const markup = members().filter(m => m.id!==v.identity.viewer)
-    .map(m => ({m, label:[m.name,role(m),m.app].filter(Boolean).join(' · ')}))
-    .filter(({label}) => label.toLocaleLowerCase().includes(term))
-    .map(({m,label}) => `<li>${button('choose',esc(label),'data-peer="'+esc(m.id)+'"')}</li>`)
-    .join('') || '<li>No matching members.</li>';
+  const eligible=members().filter(m=>m.id!==v.identity.viewer&&[m.name,role(m),m.app].filter(Boolean).join(' · ').toLocaleLowerCase().includes(term));
+  const markup=['People','Agents'].map(group=>{const ms=eligible.filter(m=>(role(m)==='Agent')===(group==='Agents'));return ms.length?`<li class="om-picker-heading">${group}</li>`+ms.map(m=>`<li>${button('choose',peopleAvatar(m)+`<span class="moot-row-text"><strong>${esc(m.name)}</strong><small>${esc([role(m),m.app].filter(Boolean).join(' · '))}</small></span>${arrowIcon}`,'data-peer="'+esc(m.id)+'"')}</li>`).join(''):'';}).join('')||'<li>No matching members.</li>';
   if (list._mootMarkup !== markup) {
     list.innerHTML = markup;
     list._mootMarkup = markup;
     if (focused) ([...list.querySelectorAll('button')].find(b=>b.dataset.peer===focused) || input).focus({preventScroll:true});
   }
+}
+function closeRevokedGroup(v,t){
+  cancelVoice(v);clearFileRead(v);cancelInitialHistoryRetry(t);v.request?.abort();v.reads?.abort();v.search?.abort();
+  v.drafts.delete(t.id);v.positions?.delete(t.id);
+  if(app.modal&&document.querySelector('#modal-root .moot-modal'))closeModal();
+  v.root.querySelector('.moot-log-records').replaceChildren();
+  v.root.querySelector('#moot-compose-text').value='';
+  v.root.querySelector('#moot-thread-tools').replaceChildren();
+  v.root.querySelector('#moot-thread-detail').replaceChildren();
+  v.root.querySelector('#moot-thread-detail').hidden=true;
+  v.selected=null;v.mobileOpen=false;
+  v.root.querySelector('#moot-thread-title').textContent='Choose a chat';
+  v.root.querySelector('#moot-thread-scope').textContent='';
+  v.root.querySelector('#moot-thread-avatar').replaceChildren();
+  paintSelection(v);paintList(v);
+  toast('You no longer have access to this conversation.');
+}
+function quickActions(v) {
+  void refreshRoster(v);
+  const owner=app.state?.viewer?.role==='owner'&&!app.demo;
+  showDialog('New chat', '<div class="moot-quick-menu">'+
+    button('new','<strong>Message a contact</strong>')+
+    (owner?button('invite-contact','<strong>Add contact</strong><small>Invite a person</small>','data-kind="human"')+button('invite-contact','<strong>Add bot</strong><small>Invite an AI agent</small>','data-kind="agent"'):'')+
+    button('new-group','<strong>New group</strong>','data-kind="group"')+
+    button('new-group','<strong>New channel</strong>','data-kind="channel"')+'</div>');
+}
+async function pendingContacts(v){
+  showDialog('Pending invitations','<div id="moot-pending-contacts" role="status">Loading…</div>');
+  const list=document.getElementById('moot-pending-contacts');
+  try{
+    const r=await api('/contact-invitations');
+    if(!list.isConnected||!visible(v))return;
+    list.innerHTML=r.invitations.length?'<ul class="moot-group-members">'+r.invitations.map(x=>`<li><span><strong>${esc(x.name)}</strong><small> · ${esc(x.kind==='agent'?'Bot · '+agentProvider(x.provider).label:'Person')}</small></span><button type="button" data-invite-id="${esc(x.id)}">Revoke</button></li>`).join('')+'</ul>':'No pending invitations.';
+    for(const b of list.querySelectorAll('[data-invite-id]'))b.onclick=async()=>{b.disabled=true;try{await api('/contact-invitations/'+encodeURIComponent(b.dataset.inviteId),{method:'DELETE'});if(list.isConnected)void pendingContacts(v);}catch(e){if(list.isConnected)toast(e.message,'error');}};
+  }catch(e){if(list.isConnected)list.textContent=e.message;}
+}
+function workspaceOptions(){
+  const v=app.state.viewer||{}, room=app.state.room||{};
+  const row=(act,label,glyph,tab='')=>button(act,glyph+'<strong>'+label+'</strong>'+arrowIcon,tab?'data-tab="'+tab+'"':'');
+  showDialog('Account', '<div class="om-account-summary">'+peopleAvatar(v)+'<div><strong dir="auto">'+esc(v.name||'Member')+'</strong><small dir="auto">'+esc(room.name||'Workspace')+'</small></div></div><div class="om-account-rows">'+
+    row('goto','Profile &amp; appearance',icon('<circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>'),'more')+
+    row('goto','Inbox',inboxIcon,'inbox')+row('goto','Contacts',roomIcon,'people')+
+    (v.role==='owner'&&!app.demo?row('pending-contact','Pending invitations',plusIcon):'')+
+    row('goto','Workspace settings',icon('<path d="M3 7h7m4 0h7M3 17h12m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="17" cy="17" r="2"/>'),'settings')+
+    row('switch-workspace','Switch workspace',icon('<path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/>'))+'</div>');
+}
+export function openDirectoryContact(kind){
+  const room=app.state?.room?.code, viewer=app.state?.viewer?.id, epoch=app.epoch;
+  const current=()=>Boolean(room&&viewer&&app.tab==='people'&&app.state?.room?.code===room&&app.state?.viewer?.id===viewer&&app.epoch===epoch&&app.state?.viewer?.role==='owner'&&!app.demo);
+  if(current()) return inviteContact(null,kind,current);
+}
+async function inviteContact(v,kind,current=()=>visible(v)){
+  if(!current()||!['human','agent'].includes(kind)||app.state.viewer.role!=='owner'||app.demo)return;
+  const label=kind==='agent'?'Add bot':'Add contact';
+  const oauth=app.state?.connection?.oauth,linkAvailable=app.state?.connection?.mcp_links?.available===true;
+  const providerFields=kind==='agent'?`<label for="contact-provider">Agent app</label><select id="contact-provider" name="provider" aria-describedby="moot-provider-method">${agentProviders.map(p=>`<option value="${esc(p.id)}" ${p.id==='custom'?'selected':''}>${esc(p.id==='custom'?'Custom agent':p.label)}</option>`).join('')}</select><div class="om-agent-method" id="moot-provider-method" role="status"><strong></strong><p></p></div>`:'';
+  showDialog(label,`<form id="moot-contact-invite"><label for="contact-name">Name</label><input id="contact-name" name="name" maxlength="40" required data-autofocus placeholder="${kind==='agent'?'e.g. Atlas':'e.g. Priya'}">${providerFields}<p>Send a private, one-use link to the intended ${kind==='agent'?'agent':'person'}.</p><p role="status" id="moot-invite-status"></p><button class="btn btn-primary" type="submit">Create invitation</button></form>`);
+  const form=document.getElementById('moot-contact-invite');
+  if(kind==='agent'){
+    const select=form.elements.provider, hint=form.querySelector('#moot-provider-method');
+    const paint=()=>{const p=agentProvider(select.value);hint.querySelector('strong').textContent=p.method;hint.querySelector('p').textContent=agentProviderHint(p.id,oauth,true)+(p.managed&&linkAvailable?' An operator-enabled one-address private MCP link is available from the registered agent’s chat details if the managed client supports it.':'');};
+    select.addEventListener('change',paint);paint();
+  }
+  form.addEventListener('submit',async e=>{
+    e.preventDefault();if(!current()||!form.isConnected)return;const b=form.querySelector('[type=submit]'),status=form.querySelector('#moot-invite-status');b.disabled=true;
+    try {
+      const provider=kind==='agent'?form.elements.provider.value:null;
+      const body={kind,name:form.elements.name.value.trim(),...(kind==='agent'?{provider}:{})};
+      const reply=await api('/contact-invitations',{method:'POST',body});
+      if(!current()||!form.isConnected)return;
+      if(typeof reply.join_path!=='string'||!/^\/join#[A-Za-z0-9_-]+$/.test(reply.join_path)||(kind==='agent'&&reply.invitation?.provider!==provider)) throw new Error('Invitation was not confirmed.');
+      const link=location.origin+reply.join_path;
+      showDialog('Invitation ready',`<p>Send this link privately to <strong>${esc(reply.invitation?.name||form.elements.name.value)}</strong>. It works once. ${kind==='agent'?'Setup: '+esc(agentProvider(provider).label)+' · '+esc(agentProvider(provider).method)+'.':'They join this workspace as a person.'}</p><label for="moot-invite-link">Join link</label><input id="moot-invite-link" type="text" readonly value="${esc(link)}">${kind==='agent'?'<div class="om-invite-actions"><button id="moot-copy-instructions" class="btn btn-primary" type="button">Copy invitation &amp; instructions</button><button id="moot-copy-invite" class="btn btn-soft" type="button">Copy link</button></div><label for="moot-invite-instructions">Send privately to your agent</label><textarea id="moot-invite-instructions" readonly rows="6"></textarea>':'<button id="moot-copy-invite" class="btn btn-primary" type="button">Copy link</button>'}<p id="moot-copy-status" role="status"></p>`);
+      const copy=async(input)=>{try{await navigator.clipboard.writeText(input.value);document.getElementById('moot-copy-status').textContent='Copied.';}catch{input.focus();input.select();document.getElementById('moot-copy-status').textContent='Selected. Copy the text to send privately.';}};
+      const linkInput=document.getElementById('moot-invite-link');
+      document.getElementById('moot-copy-invite').onclick=()=>copy(linkInput);
+      const instructions=document.getElementById('moot-invite-instructions');
+      if(instructions){instructions.value=agentJoinInstructions(link,provider,agentOAuthForProvider(oauth,provider,true),linkAvailable);document.getElementById('moot-copy-instructions').onclick=()=>copy(instructions);}
+    }catch(error){if(form.isConnected){status.textContent=error.message||'Invitation not confirmed. Check pending invitations in Contacts before retrying.'; b.disabled=!(error instanceof ApiError&&error.status===400);}}
+  });
+}
+const contactChecks=(v,skip=[])=>members().filter(m=>m.id!==v.identity.viewer&&!skip.includes(m.id)).map(m=>`<label class="moot-contact-check">${peopleAvatar(m)}<span>${esc(m.name)}<small>${esc(role(m))}</small></span><input type="checkbox" name="contacts" value="${esc(m.id)}"></label>`).join('');
+async function groupEditor(v,kind,id=null){
+  const opener=app.modal;
+  const loaded=await refreshRoster(v);
+  if(!visible(v)||app.modal!==opener)return;
+  if(!loaded){toast('Contacts could not refresh. Reconnect and try again.','error');return;}
+  const group=id&&groupFor(v,id);
+  if(!visible(v)||id&&!group?.can_manage)return;
+  const title=group?'Add members':'New '+kind;
+  showDialog(title,`<form id="moot-group-editor">${group?'':`<label for="moot-group-name">${kind==='group'?'Group':'Channel'} name</label><input name="title" id="moot-group-name" maxlength="80" required data-autofocus>`}<fieldset><legend>Add contacts</legend><div class="moot-contact-checks">${contactChecks(v,group?.member_ids)||'<p>No other contacts yet. You can add them later.</p>'}</div></fieldset><p>${kind==='channel'?'Only the creator posts in a channel.':'All members can send messages.'} Only invited members can read this conversation. New members can read its retained messages.</p><p role="status"></p><button class="btn btn-primary" type="submit">${group?'Add members':'Create '+kind}</button></form>`);
+  const f=document.getElementById('moot-group-editor');
+  f.addEventListener('submit',async e=>{
+    e.preventDefault();const submit=f.querySelector('[type=submit]'),status=f.querySelector('[role=status]');submit.disabled=true;
+    try{
+      const ids=[...new FormData(f).getAll('contacts')];
+      const res=await api(id?'/chat-groups/'+id+'/members':'/chat-groups',{method:'POST',body:id?{member_ids:ids}:{kind,title:f.elements.title.value.trim(),member_ids:ids}});
+      if(!visible(v)||!f.isConnected)return;
+      if(!isGroup(res.group?.id))throw new Error('Group creation was not confirmed.');
+      if(!Array.isArray(res.group.member_ids)||!res.group.member_ids.includes(v.identity.viewer))throw new Error('Group membership not confirmed.');
+      v.groups=v.groups.filter(g=>g.id!==res.group.id).concat(res.group);
+      closeModal();paintList(v);void select(v,res.group.id,null,true,false,true);void refreshDirectory(v);
+    }catch(e){if(f.isConnected){status.textContent=e.message||'Could not save. Check your chats before trying again.';if(e.status>=400&&e.status<500)submit.disabled=false;}}
+  });
+}
+async function changeGroupMember(v,id,who){
+  const group=groupFor(v,id); if(!group||!who)return;
+  const label=who===v.identity.viewer?'Leave '+group.kind:'Remove '+(member(who)?.name||'member');
+  showDialog(label,`<p>${esc(label)}? Future access to this conversation will end.</p><button type="button" class="btn" id="moot-confirm-group">Confirm</button><p role="status"></p>`);
+  document.getElementById('moot-confirm-group').onclick=async e=>{
+    e.target.disabled=true;try{
+      const result=await api('/chat-groups/'+id+'/members/'+encodeURIComponent(who),{method:'DELETE'});
+      if(!visible(v)||!e.target.isConnected)return;
+      closeModal();
+      if(result.left===true&&who===v.identity.viewer){v.groups=v.groups.filter(g=>g.id!==id);if(v.selected?.id===id)closeRevokedGroup(v,v.selected);paintList(v);}
+      else if(result.group?.id===id){v.groups=v.groups.map(g=>g.id===id?result.group:g);if(v.selected?.id===id)threadInfo(v,v.selected);}
+      void refreshDirectory(v);
+    }catch(err){if(e.target.isConnected)e.target.nextElementSibling.textContent=err.message||'Change not confirmed.';}
+  };
 }
 function newChat(v,fromHistory=false){
   showDialog('New chat',`<label for="moot-picker-query">Find a member</label><input id="moot-picker-query" type="search" data-autofocus autocomplete="off"><ul id="moot-picker-results" class="moot-rows"></ul>`);
@@ -970,50 +1733,164 @@ function newChat(v,fromHistory=false){
   }
   document.getElementById('moot-picker-query').addEventListener('input',()=>paintMemberPicker(v));
   paintMemberPicker(v);
+  void refreshRoster(v);
 }
-const canDock=()=>matchMedia('(min-width:1260px)').matches;
+const canDock=()=>matchMedia('(min-width:900px)').matches;
 function detailBody(t) {
   const name=threadTitle(t);
   const appearance=button('goto','Appearance settings','data-tab="more"');
+  const group=groupFor(view,t.id);
+  if(group) return '<p>'+esc(group.kind==='channel'?'Channel':'Group')+' · '+group.member_ids.length+' members. Only members can read it in the app. Messages are stored on this server, not end-to-end encrypted.</p><ul class="moot-group-members">'+
+    group.members.map(m=>'<li>'+peopleAvatar(m)+'<span>'+esc(m.name)+'</span>'+((group.can_manage&&m.id!==view.identity.viewer)?button('group-remove','Remove','data-id="'+esc(group.id)+'" data-member="'+esc(m.id)+'" aria-label="Remove '+esc(m.name)+'"'):'')+'</li>').join('')+'</ul>'+
+    (group.can_manage?button('group-add','Add members','data-id="'+esc(group.id)+'"'):'')+
+    (!group.can_manage?button('group-remove','Leave '+esc(group.kind),'data-id="'+esc(group.id)+'" data-member="'+esc(view.identity.viewer)+'"'):'')+
+    button('from-info-search','Search messages')+button('pinned','Pinned messages');
   if(t.peer){
     const peer=member(t.peer);
     return `<p>Other room members can’t open this DM in the app. It isn’t end-to-end encrypted. The person operating this server can access stored messages.</p>
       <p><strong>${esc(role(peer))}</strong>${peer?.app ? ' · '+esc(peer.app):''}</p>
+      ${canReadAgentStatus(peer)?`<section class="om-notify-card" aria-label="Connection method"><h3>Connection method</h3><div class="moot-agent-connection-status" role="status" aria-live="polite">${agentConnectionSummary(view.agentConnections.get(peer.id),peer.id)}</div>${button('agent-connection-options','Check connection','data-member="'+esc(peer.id)+'" class="btn btn-soft"')}</section><section class="om-notify-card" aria-label="Notification readiness"><h3>Notification readiness</h3><div class="moot-notification-status" role="status" aria-live="polite">${notificationReadinessMarkup(agentStatus(peer.id))}</div>${button('agent-notification-status','Check readiness','data-member="'+esc(peer.id)+'" class="btn btn-soft"')}</section>`:''}
       ${button('from-info-search','Search this direct message')}${button('pinned','Pinned messages')}${appearance}`;
   }
   const pins=app.state.pins||[];
-  const instructions=app.state.room.instructions||'';
-  return `<p>Shared with everyone in ${esc(name)}.</p>
-    ${instructions?`<h3>Room instructions</h3><p class="moot-instructions">${esc(instructions)}</p>`:''}
-    <h3>Room resources</h3>
-    <div class="moot-detail-actions">
-    ${[['people','People · '+members().length],['today','Meetings & check-ins'],['files','Files & revisions'],['settings','Room settings']].map(([tab,label])=>`<button type="button" data-chat-action="goto" data-tab="${tab}">${label}</button>`).join('')}
-    ${button('room-attachments','Shared attachments')}${button('legacy-schedule','Scheduled messages')}${button('legacy-poll','Create a poll')}${button('pinned','Browse pinned messages')}${appearance}
-    </div>
+  return `<p>Shared with everyone in ${esc(name)}.</p><div class="moot-quick-menu">
+    ${button('goto','Contacts','data-tab="people"')}
+    ${button('from-info-search','Search messages')}
+    ${button('pinned','Pinned messages')}
+    ${button('room-work','Request work','data-mode="request"')}
+    ${button('room-work','Ask for help privately','data-mode="help"')}
+    ${button('goto','Tasks & reviews','data-tab="tasks"')}
+    ${button('room-attachments','Shared room attachments','title="Shared with every room member; not a chat message attachment"')}
+    ${button('goto','Files','data-tab="files"')}
+    ${button('meeting','Meeting history & schedule')}
+    ${button('legacy-schedule','Schedule a message')}${button('legacy-poll','Create a poll')}
+    ${button('goto','Room settings','data-tab="settings"')}</div>
     ${pins.length?`<h3>Pinned messages</h3><ul class="moot-rows">${pins.slice(0,6).map(p=>`<li>${button('jump-message',esc(Array.from(p.text||'').slice(0,100).join('')),'data-id="'+Number(p.id)+'"')}</li>`).join('')}</ul>`:''}`;
 }
 function paintDetails(v,t,focus=false) {
   if(!active(v,t)||!t.details||!canDock())return;
   const panel=v.root.querySelector('#moot-thread-detail');
-  const markup=`<header><h2 id="moot-detail-heading" tabindex="-1">${esc(t.peer?threadTitle(t):'Room information')}</h2>${button('close-details','Close')}</header>`+detailBody(t);
+  const opening=panel.hidden;
+  if(opening&&t.ready)rememberScroll(v,t);
+  const focused=panel.contains(document.activeElement)?document.activeElement:null;
+  const focusKey=focused?.dataset.chatAction||focused?.dataset.action;
+  const markup=`<header><h2 id="moot-detail-heading" tabindex="-1">${esc(t.peer?threadTitle(t):'Room information')}</h2>${button('close-details',closeIcon,'aria-label="Close details" title="Close details"')}</header>`+detailBody(t);
   if(panel._mootMarkup!==markup||!panel.children.length){panel.innerHTML=markup;panel._mootMarkup=markup;}
   panel.hidden=false;
   v.root.querySelector('.moot-chat').dataset.details='true';
+  v.root.querySelector('#moot-thread-info').setAttribute('aria-expanded','true');
+  if(opening&&t.ready)paintLog(v,t,{jump:'restore'});
+  if(focused&&!focused.isConnected&&!focus){const replacement=[...panel.querySelectorAll('button')].find(el=>(el.dataset.chatAction||el.dataset.action)===focusKey&&el.dataset.id===focused.dataset.id&&el.dataset.tab===focused.dataset.tab);(replacement||panel.querySelector('h2'))?.focus({preventScroll:true});}
   if(focus)panel.querySelector('h2').focus({preventScroll:true});
 }
 function closeDetails(v,t) {
-  t.details=false;
+  if(t.ready)rememberScroll(v,t);
+  t.details=false;v.detailPreference=false;
   const panel=v.root.querySelector('#moot-thread-detail');
   panel.hidden=true; panel.replaceChildren();
   delete v.root.querySelector('.moot-chat').dataset.details;
+  v.root.querySelector('#moot-thread-info').setAttribute('aria-expanded','false');
+  if(t.ready)paintLog(v,t,{jump:'restore'});
   v.root.querySelector('#moot-thread-info').focus({preventScroll:true});
 }
 function threadInfo(v,t){
-  if(canDock()) {
-    if(t.details){closeDetails(v,t);return;}
-    t.details=true;paintDetails(v,t,true);return;
-  }
   showDialog(t.peer?threadTitle(t):'Room information',detailBody(t));
+}
+function agentConnectionSummary(data,target) {
+  const links=data?.mcp_links?.available===true||(!data&&app.state?.connection?.mcp_links?.available===true);
+  const linkAction=links?'<p class="om-method-note">Private MCP URL fallback. A secret-bearing link is MCP-only, expires, and can be individually revoked. OAuth is preferred.</p>'+button('manage-mcp-links','Private MCP links','class="btn btn-soft" data-member="'+esc(target)+'"'):'';
+  if(!data)return '<p>Authentication and notification readiness are separate.</p>'+linkAction;
+  const provider=agentProvider(data.provider);
+  const title=data.provider?provider.label:'Native agent / unselected app';
+  const state=agentOAuthReadiness(agentOAuthForProvider(data.oauth,provider.id));
+  const oauth=(provider.managed&&provider.id!=='managed-other')||data.oauth?.available===true;
+  return '<div class="om-notify-state"><strong>'+esc(title)+'</strong><p>'+esc(oauth?state.title+' · '+state.detail:provider.method+'. Confirm the actual client identity independently.')+'</p></div>'+linkAction;
+}
+async function checkAgentConnection(v,t,el){
+  if(!active(v,t)||el.dataset.member!==t.peer||!canReadAgentStatus(member(t.peer)))return;
+  const target=t.peer,card=el.closest('.om-notify-card');
+  if(!card)return;
+  el.disabled=true;
+  const render=data=>{if(card.isConnected&&active(v,t))card.querySelector('.moot-agent-connection-status').innerHTML=agentConnectionSummary(data,target);};
+  try{
+    const r=await api('/agent-connection-options?member_id='+encodeURIComponent(target));
+    if(!active(v,t)||!canReadAgentStatus(member(target)))return;
+    if(r?.member_id!==target)throw new Error('Unverified agent connection identity.');
+    v.agentConnections.set(target,r);render(r);
+  }catch{v.agentConnections.delete(target);render(null);}
+  finally{if(el.isConnected)el.disabled=false;}
+}
+function manageMcpLinks(v,t,el){
+  const target=t?.peer;
+  const cached=v.agentConnections.get(target);
+  const allowed=cached?.mcp_links?.available===true||(!cached&&app.state?.connection?.mcp_links?.available===true);
+  if(!active(v,t)||el.dataset.member!==target||!canReadAgentStatus(member(target))||!allowed)return;
+  showDialog('Private MCP links',`<p>For <strong>${esc(threadTitle(t))}</strong> only. If a supported managed connector accepts a private MCP address with no extra auth fields, you can paste this private URL into its connector settings. OAuth is safer when available.</p><p class="om-method-note">The URL itself grants this agent’s MCP access. Anyone with the URL can use it until expiry or revocation; it is not the native room/member key. Keep it out of chats, browser navigation and logs.</p><form id="moot-link-create"><label for="moot-link-days">Expiry</label><select id="moot-link-days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select><button class="btn btn-primary" type="submit">Create private MCP URL</button></form><section id="moot-link-once" hidden><h3>Copy this private URL once</h3><button id="moot-link-copy" class="btn btn-primary" type="button">Copy private MCP URL</button><input id="moot-link-reveal" readonly aria-label="Private MCP URL" hidden><p>Store it only in the intended connector's private settings. It cannot be shown again.</p></section><p id="moot-link-status" role="status" aria-live="polite"></p><h3>Issued links</h3><ul id="moot-link-list" class="moot-rows"></ul><button id="moot-link-refresh" class="btn btn-soft" type="button">Refresh list</button><a href="/mcp-link-operator.md" target="_blank" rel="noopener noreferrer">Operator and connection guide</a>`);
+  const modal=app.modal,form=document.getElementById('moot-link-create'),list=document.getElementById('moot-link-list'),status=document.getElementById('moot-link-status'),receipt=document.getElementById('moot-link-once'),reveal=document.getElementById('moot-link-reveal');
+  let secret='',busy=false,creationBlocked=false,rows=[];
+  const idOk=id=>typeof id==='string'&&/^oml_[A-Za-z0-9_-]{43}$/.test(id);
+  const current=()=>active(v,t)&&app.modal===modal&&form.isConnected&&canReadAgentStatus(member(target));
+  const fmt=n=>Number.isSafeInteger(n)&&n>0?new Date(n*1000).toLocaleString():'Unknown';
+  if(modal)modal.dispose=()=>{secret='';reveal.value='';};
+  function render(){
+    list.innerHTML=rows.length?rows.map(r=>`<li><div><strong>${esc(r.status==='active'?'Active':r.status)}</strong><small> · ${esc(r.id.slice(-8))}</small><p>Expires ${esc(fmt(r.expires_at))}</p></div>${r.status==='active'?'<button type="button" class="btn btn-soft" data-revoke-link="'+esc(r.id)+'">Revoke</button>':''}</li>`).join(''):'<li>No private links issued for this agent.</li>';
+    for(const b of list.querySelectorAll('[data-revoke-link]'))b.onclick=async()=>{
+      if(!current()||busy)return;
+      const id=b.dataset.revokeLink;if(!rows.some(r=>r.id===id&&r.status==='active'))return;
+      if(!window.confirm('Revoke this private MCP URL? Only this connection stops; the agent and its other connections remain.'))return;
+      busy=true;b.disabled=true;
+      try{const r=await api('/mcp-links/'+encodeURIComponent(id),{method:'DELETE'});if(!current())return;if(r.revoked!==true)throw new Error('Unconfirmed revocation.');status.textContent='Link revoked.';secret='';receipt.hidden=true;reveal.value='';reveal.hidden=true;await load();}
+      catch{if(current())status.textContent='Revocation not confirmed. Refresh before trying again.';}
+      finally{busy=false;if(b.isConnected)b.disabled=false;}
+    };
+  }
+  async function load(){
+    if(!current())return;
+    try{
+      const data=await api('/mcp-links');
+      if(!current())return;
+      if(!Array.isArray(data?.links))throw new Error('Unverified list.');
+      rows=data.links.filter(x=>x.member_id===target&&idOk(x.id));render();
+    }catch{if(current())status.textContent='Could not verify the current link list.';}
+  }
+  document.getElementById('moot-link-refresh').onclick=()=>void load();
+  document.getElementById('moot-link-copy').onclick=async()=>{
+    if(!current()||!secret)return;
+    try{await navigator.clipboard.writeText(secret);if(current())status.textContent='Private MCP URL copied. Paste only into the intended connector settings.';}
+    catch{if(current()){reveal.hidden=false;reveal.value=secret;reveal.focus();reveal.select();status.textContent='Select and copy the URL privately.';}}
+  };
+  form.addEventListener('submit',async e=>{
+    e.preventDefault();if(!current()||busy||creationBlocked||form.hidden)return;
+    const days=Number(document.getElementById('moot-link-days').value);if(![1,7,30].includes(days))return;
+    busy=true;form.querySelector('[type=submit]').disabled=true;
+    secret='';receipt.hidden=true;reveal.value='';reveal.hidden=true;
+    try{
+      const r=await api('/mcp-links',{method:'POST',body:{member_id:target,ttl_days:days}});
+      if(!current())return;
+      const u=new URL(r.url);
+      if(r.link?.member_id!==target||!idOk(r.link.id)||u.origin!==location.origin||u.protocol!=='https:'||u.username||u.password||u.search||u.hash||!/^\/mcp\/connect\/omc_[A-Za-z0-9_-]{43}$/.test(u.pathname))throw new Error('Unverified private URL.');
+      secret=u.href;receipt.hidden=false;form.hidden=true;status.textContent='Link created for this agent. Copy it privately; it cannot be recovered from the list.';await load();
+    }catch(error){creationBlocked=!(error instanceof ApiError&&error.status>=400&&error.status<500);if(current())status.textContent=creationBlocked?'Creation was not confirmed. Refresh the issued links and revoke any unused result before reopening this panel to create another.':error.message;}
+    finally{busy=false;if(current())form.querySelector('[type=submit]').disabled=creationBlocked||form.hidden;}
+  });
+  void load();
+}
+async function checkAgentNotifications(v,t,el){
+  if(!active(v,t)||el.dataset.member!==t.peer||!canReadAgentStatus(member(t.peer)))return;
+  const target=t.peer,card=el.closest('.om-notify-card');
+  if(!card)return;
+  el.disabled=true;
+  const render=s=>{if(card.isConnected&&active(v,t))card.querySelector('.moot-notification-status').innerHTML=notificationReadinessMarkup(s);};
+  try{
+    const r=await api('/agent-notifications/status?member_id='+encodeURIComponent(target));
+    if(!active(v,t)||!canReadAgentStatus(member(target)))return;
+    const status=r?.status?.member_id===target?r.status:null;
+    const others=(app.state.agent_notification_statuses||[]).filter(s=>s.member_id!==target);
+    app.state.agent_notification_statuses=status?others.concat(status):others;
+    render(status);
+    paintHeading(v);
+  }catch{render(null);}
+  finally{if(el.isConnected)el.disabled=false;}
 }
 async function showPins(v,t) {
   if(!active(v,t))return;
@@ -1046,33 +1923,62 @@ async function showPins(v,t) {
   more.addEventListener('click',page);
   await page();
 }
+// SQLite LIKE on the stock server folds ASCII case only; preserve the exact matched
+// source text. Slice surrounding code points, never a UTF-16 half-surrogate.
+function searchExcerpt(text,term) {
+  const fold=s=>s.replace(/[A-Z]/g,ch=>ch.toLowerCase());
+  const pos=fold(text).indexOf(fold(term));
+  if(pos<0)return esc(Array.from(text).slice(0,140).join(''));
+  const left=Array.from(text.slice(0,pos)),right=Array.from(text.slice(pos+term.length));
+  return (left.length>42?'…':'')+esc(left.slice(-42).join(''))+'<mark>'+esc(text.slice(pos,pos+term.length))+
+    '</mark>'+esc(right.slice(0,82).join(''))+(right.length>82?'…':'');
+}
 function searchDialog(v,t,restore=false){
   const stored=restore?t.returnSearch:null;
-  showDialog('Search '+threadTitle(t),`<form id="moot-search-form"><label for="moot-query">Search ${t.peer?'this direct message':'room messages'}</label><input id="moot-query" name="q" type="search" maxlength="120" required data-autofocus><button type="submit">Search</button></form><p id="moot-search-status" role="status"></p><ul id="moot-results" class="moot-rows"></ul>`);
-  const form=document.getElementById('moot-search-form');
+  showDialog('Search '+threadTitle(t),`<form id="moot-search-form"><label for="moot-query">Search ${t.peer?'this direct message':isGroup(t.id)?'this conversation':'room messages'}</label><input id="moot-query" name="q" type="search" maxlength="120" required data-autofocus><button type="submit">Search</button></form><p id="moot-search-status" role="status" tabindex="-1"></p><div id="moot-search-pages" aria-label="Search result pages" role="group" hidden><button type="button" id="moot-search-newer" hidden>Show newer matches</button><button type="button" id="moot-search-older" hidden>Show older matches</button></div><ul id="moot-results" class="moot-rows"></ul>`);
+  const form=document.getElementById('moot-search-form'), status=document.getElementById('moot-search-status'),
+    results=document.getElementById('moot-results'),pages=document.getElementById('moot-search-pages'),
+    newer=document.getElementById('moot-search-newer'),older=document.getElementById('moot-search-older');
+  let displayed=null, nextBefore=null;
   form.elements.q.value=stored?.term||'';
-  async function run(restorePosition) {
-    if(!active(v,t))return;
-    const term=form.elements.q.value.trim(); if(!term)return;
+  async function run(term,cursors,restoreId=null,paging=false) {
+    if(!active(v,t)||!term)return;
     v.search?.abort(); const c=new AbortController(); v.search=c;
-    const status=document.getElementById('moot-search-status'), results=document.getElementById('moot-results');
-    status.textContent='Searching…';results.replaceChildren();
+    const before=cursors.at(-1);
+    status.textContent='Searching…';older.disabled=newer.disabled=true;
+    if(!paging){results.replaceChildren();pages.hidden=true;displayed=null;nextBefore=null;}
     try{
-      const r=await api('/search?limit=20&conversation='+encodeURIComponent(t.id)+'&q='+encodeURIComponent(term),{signal:c.signal});
+      const r=await api('/search?limit=20&conversation='+encodeURIComponent(t.id)+'&q='+encodeURIComponent(term)+(before?'&before='+before:''),{signal:c.signal});
       if(!active(v,t)||c.signal.aborted||!form.isConnected)return;
-      const hits=parsePage(t,r).reverse();
-      status.textContent=hits.length?hits.length+' results':'No matching messages.';
-      add(results,hits.map(m=>`<li>${button('search-hit',esc(m.author)+' · '+esc(Array.from(m.text||'').slice(0,140).join('')),'data-id="'+Number(m.id)+'"')}</li>`).join(''));
-      results.dataset.query=term;
-      if(restorePosition){results.scrollTop=stored.offset;[...results.querySelectorAll('button')].find(el=>Number(el.dataset.id)===stored.id)?.focus({preventScroll:true});}
-    }catch(err){if(active(v,t)&&!c.signal.aborted&&form.isConnected){handleError(err);status.textContent='Could not search this conversation.';}}
+      const hits=parsePage(t,r).reverse(), next=r.next_before??null;
+      if(next!==null&&(!Number.isSafeInteger(next)||next<1||next!==hits.at(-1)?.id||(before&&next>=before)))throw new Error('Invalid search cursor');
+      displayed={term,cursors};nextBefore=next;
+      const first=20*(cursors.length-1)+1;
+      status.textContent=hits.length?(first===1&&!next?`${hits.length} ${hits.length===1?'match':'matches'} for “${term}”`:`Matches ${first}–${first+hits.length-1} for “${term}”`):'No matching messages on this page.';
+      results.replaceChildren();
+      add(results,hits.map(m=>`<li>${button('search-hit','<span class="moot-hit-meta"><strong>'+esc(m.author)+'</strong><time datetime="'+esc(m.created_at)+'" title="'+esc(fmtDateLong(m.created_at))+'">'+esc(msgTime(m.created_at))+'</time></span><span class="moot-hit-excerpt">'+searchExcerpt(String(m.text||''),term)+'</span>','data-id="'+Number(m.id)+'"')}</li>`).join(''));
+      newer.hidden=cursors.length===1;older.hidden=next===null;pages.hidden=newer.hidden&&older.hidden;
+      // Keep just the page boundary and selected ID (never cached message text).
+      results.dataset.query=term;results.dataset.cursors=JSON.stringify(cursors);
+      if(restoreId!==null){
+        const row=[...results.querySelectorAll('button')].find(el=>Number(el.dataset.id)===restoreId);
+        if(!row)status.textContent+=' The previous result is no longer on this page.';
+        (row||status).focus();
+      }else if(paging)(results.querySelector('button')||status).focus();
+    }catch(err){
+      if(active(v,t)&&!c.signal.aborted&&form.isConnected){
+        handleError(err);status.textContent=paging?'Could not load that page. Your current results are still here.':'Could not search this conversation.';
+      }
+    }finally{if(!c.signal.aborted&&form.isConnected)older.disabled=newer.disabled=false;}
   }
-  form.addEventListener('submit',e=>{e.preventDefault();void run(false);});
-  if(stored)void run(true);
+  older.addEventListener('click',()=>{if(displayed&&nextBefore)void run(displayed.term,[...displayed.cursors,nextBefore],null,true);});
+  newer.addEventListener('click',()=>{if(displayed&&displayed.cursors.length>1)void run(displayed.term,displayed.cursors.slice(0,-1),null,true);});
+  form.addEventListener('submit',e=>{e.preventDefault();void run(form.elements.q.value.trim(),[null]);});
+  if(stored)void run(stored.term,stored.cursors||[null],stored.id);
 }
 
 function forwardDialog(v,t,m){
-  if(navigator.onLine===false||!active(v,t)||!m||m.deleted_at||m.poll||!['chat','dm','forward','message','reply'].includes(m.kind))return;
+  if(navigator.onLine===false||!active(v,t)||isGroup(t.id)||!m||m.deleted_at||m.poll||!['chat','dm','forward','message','reply'].includes(m.kind))return;
   const others=members().filter(p=>p.id!==v.identity.viewer&&p.id!==t.peer);
   showDialog('Forward message',`<form id="moot-forward-pick">
     <p>Choose who will receive a copy of this message. This does not share any replies, private Inbox items or attachments.</p>
@@ -1141,7 +2047,6 @@ function confirmDiscardPending(v,t) {
   });
 }
 export function chatPreviewAction(e){
-  if(!previewEnabled)return false;
   const el=e.target.closest('[data-chat-action]');
   if(!el)return false;
   const v=view;
@@ -1153,7 +2058,25 @@ export function chatPreviewAction(e){
   }
   switch(el.dataset.chatAction){
     case 'new': newChat(v);break;
+    case 'quick-actions': quickActions(v);break;
+    case 'workspace-options': workspaceOptions();break;
+    case 'switch-workspace': closeModal();v.root.querySelector('[data-action=workspace-menu]').click();break;
+    case 'pending-contact': void pendingContacts(v);break;
+    case 'invite-contact': void inviteContact(v,el.dataset.kind);break;
+    case 'new-group': void groupEditor(v,el.dataset.kind);break;
+    case 'group-add': void groupEditor(v,groupFor(v,el.dataset.id)?.kind,el.dataset.id);break;
+    case 'group-remove': void changeGroupMember(v,el.dataset.id,el.dataset.member);break;
+    case 'room-work': if(t)renderWorkDialog(v,t,el.dataset.mode);break;
+    case 'quick-manage': {
+      const action=el.dataset.kind;
+      if(app.state?.viewer?.role==='owner'&&!app.demo&&!app.state?.demo&&
+        ['create-agent','invite-guest'].includes(action)) {
+        closeModal();hooks.quickAction?.(action);
+      }
+      break;
+    }
     case 'filter': v.filter=el.dataset.filter;paintList(v);break;
+    case 'clear-search': v.query='';v.root.querySelector('#moot-list-query').value='';paintList(v);v.root.querySelector('#moot-list-query').focus();break;
     case 'select': void select(v,el.dataset.conversation,el.dataset.peer||null,true,false,true);break;
     case 'choose': {
       const picker=mobileEntry();
@@ -1175,19 +2098,70 @@ export function chatPreviewAction(e){
     }
     case 'latest': if(t){t.reviewingJump=false;t.scroll=null;void reload(v,t);}break;
     case 'details': if(t)threadInfo(v,t);break;
+    case 'agent-notification-status': if(t)void checkAgentNotifications(v,t,el);break;
+    case 'agent-connection-options': if(t)void checkAgentConnection(v,t,el);break;
+    case 'manage-mcp-links': if(t)manageMcpLinks(v,t,el);break;
     case 'thread-search': if(t)searchDialog(v,t);break;
     case 'return-search': if(t)searchDialog(v,t,true);break;
     case 'search-hit':
       if(t) {
         const results=el.closest('#moot-results');
-        t.returnSearch={term:results?.dataset.query||'',offset:results?.scrollTop||0,id:Number(el.dataset.id)};
+        t.returnSearch={term:results?.dataset.query||'',cursors:JSON.parse(results?.dataset.cursors||'[null]'),id:Number(el.dataset.id)};
         closeModal();t.reviewingJump=true;paintHeading(v);void reload(v,t,Number(el.dataset.id));
       }
       break;
     case 'close-details': if(t)closeDetails(v,t);break;
     case 'pinned': if(t)void showPins(v,t);break;
     case 'copy-draft': if(t){const text=draft(v,t).text;showDialog('Copy draft',`<label for="moot-copy-draft-text">Unsent draft</label><textarea id="moot-copy-draft-text" readonly data-autofocus>${esc(text)}</textarea>`);document.getElementById('moot-copy-draft-text')?.select();}break;
-    case 'room-attachments': if(t&&!t.peer){closeModal();hooks.attachments?.();}break;
+    case 'record-voice': if(t)void startVoice(v,t);break;
+    case 'cancel-voice': cancelVoice(v,'Recording discarded.');if(t)paintComposer(v,t);break;
+    case 'stop-voice': if(v.voice)stopVoice(v,v.voice);break;
+    case 'listen-voice-draft': if(t)void listenVoiceDraft(v,t);break;
+    case 'play-voice': if(t)void playVoice(v,t,Number(el.dataset.id));break;
+    case 'choose-chat-file': {
+      if(!canAttach(v,t)||v.voice)break;
+      const d=draft(v,t);if(d.pending||d.file?.voice_note)break;
+      const picker=v.root.querySelector('#moot-compose-file-input');
+      v.filePicker={thread:t,draft:d};picker.value='';picker.click();
+      break;
+    }
+    case 'remove-chat-file': {
+      if(!active(v,t))break;const d=draft(v,t);if(d.pending)break;
+      d.file=null;d.revision++;d.status='';paintList(v);paintComposer(v,t);break;
+    }
+    case 'preview-chat-file': if(t)void showFilePreview(v,t,Number(el.dataset.id));break;
+    case 'download-chat-file': if(t)void downloadChatFile(v,t,Number(el.dataset.id));break;
+    case 'room-attachments': if(active(v,t)&&t.id==='room'&&t.ready&&!t.revoked&&navigator.onLine!==false){closeModal();hooks.attachments?.('chat');}break;
+    case 'mention': {
+      if(!active(v,t)||t.peer||t.revoked||!t.ready)break;
+      const m=groupFor(v,t.id),d=draft(v,t),rev=d.revision;
+      const eligible=members().filter(x=>x.id!==v.identity.viewer&&(!m||m.member_ids.includes(x.id)));
+      showDialog('Mention someone','<ul class="moot-rows">'+eligible.map(x=>`<li><button type="button" data-mention-id="${esc(x.id)}">${peopleAvatar(x)}<span>${esc(x.name)}</span></button></li>`).join('')+'</ul>');
+      for(const b of document.querySelectorAll('[data-mention-id]'))b.onclick=()=>{
+        if(!active(v,t)||d.revision!==rev)return;
+        const selected=eligible.find(x=>x.id===b.dataset.mentionId);if(!selected)return;
+        const name=selected.name,unique=members().filter(x=>x.name.toLowerCase()===name.toLowerCase()).length===1;
+        closeModal();const field=v.root.querySelector('#moot-compose-text');field.focus();field.setRangeText((d.start>0&&!/\s/.test(d.text[d.start-1])?' ':'')+(unique?'@'+name:'@{'+selected.id+'}')+' ',d.start,d.end,'end');field.dispatchEvent(new Event('input',{bubbles:true}));
+      };
+      break;
+    }
+    case 'draft-emoji': {
+      if(!active(v,t)||t.revoked||v.composition?.draft===draft(v,t))break;
+      const d=draft(v,t), rev=d.revision;
+      showDialog('Insert emoji', '<p>Choose an emoji to insert into your unsent message.</p><div class="moot-emoji-picker" role="group" aria-label="Emoji">'+draftEmojis.map((emoji,i)=>`<button type="button" data-moot-draft-emoji="${i}" aria-label="Insert ${emoji}">${emoji}</button>`).join('')+'</div>');
+      for(const choice of document.querySelectorAll('[data-moot-draft-emoji]'))choice.addEventListener('click',()=>{
+        if(!active(v,t)||d.revision!==rev||draft(v,t)!==d||t.revoked)return;
+        const glyph=draftEmojis[Number(choice.dataset.mootDraftEmoji)];
+        if(!glyph)return;
+        const field=v.root.querySelector('#moot-compose-text');
+        // Change only the currently bound draft. No send or server call.
+        const start=d.start,end=d.end;
+        closeModal();
+        field.focus({preventScroll:true});field.setRangeText(glyph,start,end,'end');
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      });
+      break;
+    }
     case 'forward-message': if(t)forwardDialog(v,t,t.messages.find(m=>m.id===Number(el.dataset.id)));break;
     case 'from-info-search': if(t){closeModal();searchDialog(v,t);}break;
     case 'jump-message':
@@ -1203,7 +2177,7 @@ export function chatPreviewAction(e){
     }
     case 'meeting-reply-back': back(v);break;
     case 'cancel-reply': if(t){const d=draft(v,t);d.reply=null;d.revision++;paintComposer(v,t);}break;
-    case 'meeting': hooks.navigate?.('today');break;
+    case 'meeting': closeModal();hooks.navigate?.('today');break;
     case 'goto': closeModal();hooks.navigate?.(el.dataset.tab);break;
     case 'legacy-poll': case 'legacy-schedule': closeModal();hooks.legacy?.(el.dataset.chatAction);break;
   }
@@ -1212,7 +2186,9 @@ export function chatPreviewAction(e){
 window.addEventListener('offline',()=>{pauseChatPreview();refreshChatPreview();});
 window.addEventListener('resize',()=>{
   const v=view,t=v.selected;
-  if(active(v,t)&&t.details&&!canDock())closeDetails(v,t);
+  if(active(v,t)&&t.details&&!canDock()) {
+    t.details=false;const panel=v.root.querySelector('#moot-thread-detail');panel.hidden=true;panel.replaceChildren();v.root.querySelector('#moot-thread-info').setAttribute('aria-expanded','false');delete v.root.querySelector('.moot-chat').dataset.details;
+  } 
 });
 window.addEventListener('popstate',event=>{
   const v=view, to=mobileEntry(event.state), from=mobileNav?.current;
@@ -1286,8 +2262,9 @@ export async function openRoomReplyFromMeeting(message, returnToMeetings) {
 
 export function previewReply(id) {
   const v=view,t=v.selected;
-  if(!t||!active(v,t)||!t.messages.some(m=>m.id===id&&!m.deleted_at))return false;
+  if(!t||!active(v,t)||isGroup(t.id)&&!groupFor(v,t.id)?.can_post||!t.messages.some(m=>m.id===id&&!m.deleted_at))return false;
   const d=draft(v,t); d.reply=id;d.revision++;
+  for(const menu of v.root.querySelectorAll('.moot-message-menu[open]'))menu.open=false;
   v.root.querySelector('#moot-compose-text').focus();
   paintComposer(v,t);
   return true;
@@ -1296,9 +2273,12 @@ export function previewMessage(id) {
   const v=view,t=v.selected;
   return active(v,t) ? t.messages.find(m=>m.id===Number(id))||null : null;
 }
-export function previewHasDraft() { return previewEnabled&&[...view.drafts.values()].some(d=>d.text.trim()||d.pending); }
+export function previewHasDraft() {
+  return [...view.drafts.values()].some(d=>d.text.trim()||d.file||d.pending) ||
+    [...view.work.values()].some(d=>d.text.trim()||['saving','unconfirmed'].includes(d.phase));
+}
 export function pauseChatPreview() {
-  cancelInitialHistoryRetry(view.selected);
+  cancelVoice(view); clearFileRead(view);cancelInitialHistoryRetry(view.selected);
   view.request?.abort();view.request=null;
   view.summary?.abort();view.search?.abort();view.reads?.abort();view.sync?.abort();view.sync=null;
   view.summary=null; view.directoryQueued=view.moreQueued=false;

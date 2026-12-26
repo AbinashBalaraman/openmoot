@@ -1,0 +1,251 @@
+/* OpenMoot shared live shell; app-only, no public homepage overrides. */
+/* Higher specificity deliberately replaces old theme-era dimensions. */
+html[data-om-design] #app[data-state="ready"] {
+  --om-rail:80px;
+  inline-size:100%; min-inline-size:0; min-block-size:0;
+  block-size:100vh; block-size:100dvh;
+  display:grid; grid-template-rows:minmax(0,1fr);
+  background:var(--om-surface); color:var(--om-ink);
+  overflow:hidden; font-family:var(--om-font);
+}
+html[data-om-design] body:has(> #app[data-state="ready"]) {overflow:hidden; min-block-size:0;}
+html[data-om-design] #app[data-state="ready"] > .shell {
+  inline-size:100%; min-inline-size:0; min-block-size:0;
+  max-inline-size:none; margin:0; padding:0;
+  display:grid; grid-template-columns:var(--om-rail) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr); align-items:stretch; align-self:stretch;
+  gap:0; overflow:hidden;
+}
+html[data-om-design] #app[data-state="ready"] > .shell > .main {
+  inline-size:100%; min-inline-size:0; min-block-size:0;
+  max-inline-size:none; overflow:auto; overscroll-behavior:contain;
+  margin:0; padding:clamp(16px,2.4vw,36px);
+  color:var(--om-ink); background:var(--om-surface);
+}
+html[data-om-design] #app[data-state="ready"][data-thread-shell="1"] > .shell > .main {
+  display:grid; grid-template-rows:minmax(0,1fr); overflow:hidden; padding:0; gap:0;
+}
+html[data-om-design] #app[data-state="ready"] > .topbar,
+html[data-om-design] #app[data-state="ready"] > .tabbar,
+html[data-om-design] #app[data-state="ready"] > .timetable {display:none;}
+html[data-om-design] #app[data-state="ready"] > .shell > .context {
+  display:none; min-inline-size:0; color:var(--om-ink);
+}
+html[data-om-design] #app[data-state="ready"][data-tab="today"] > .shell {
+  grid-template-columns:var(--om-rail) minmax(0,1fr) minmax(280px,320px);
+}
+html[data-om-design] #app[data-state="ready"][data-tab="today"] > .shell > .context {
+  display:flex; flex-direction:column; grid-column:3; gap:12px;
+  position:static; overflow:auto; min-block-size:0; padding:16px;
+  border-inline-start:1px solid var(--om-line);
+  background:var(--om-surface);
+}
+html[data-om-design] #app[data-state="ready"] > .shell > .rail {
+  display:flex; flex-direction:column; align-items:stretch; align-self:stretch;
+  position:static; gap:20px; padding:max(12px,env(safe-area-inset-top,0px)) 8px max(16px,env(safe-area-inset-bottom,0px));
+  min-inline-size:0; min-block-size:0; overflow-y:auto; overscroll-behavior:contain;
+  background:var(--om-subtle); color:var(--om-ink); border-inline-end:1px solid var(--om-line);
+}
+html[data-om-design] #app[data-state="ready"] .om-rail-brand,
+html[data-om-design] #app[data-state="ready"] .om-account {
+  display:grid; place-items:center; min-inline-size:44px; min-block-size:44px;
+  inline-size:44px; block-size:44px; padding:0; border:0;
+  background:transparent; color:var(--om-ink); border-radius:12px; cursor:pointer;
+}
+html[data-om-design] #app[data-state="ready"] .om-rail-brand {align-self:center;cursor:default;}
+html[data-om-design] #app[data-state="ready"] .om-rail-brand > img {width:32px;height:32px;object-fit:contain;}
+html[data-om-design] #app[data-state="ready"] .om-rail-items {display:flex;flex-direction:column;gap:8px;min-inline-size:0;}
+html[data-om-design] #app[data-state="ready"] .om-rail-account {margin-block-start:auto; display:grid; justify-items:center;}
+html[data-om-design] #app[data-state="ready"] .om-account:hover {background:var(--om-selected);}
+html[data-om-design] #app[data-state="ready"] :is(.rail,.tabbar) .tab-btn {
+  display:flex; align-items:center; justify-content:center; flex-direction:column;
+  gap:6px; position:relative; min-inline-size:44px; min-block-size:64px;
+  padding:6px 2px; margin:0; border:0; border-radius:12px;
+  background:transparent; color:var(--om-muted); box-shadow:none;
+  font:600 .75rem/1.2 var(--om-font); text-transform:none; letter-spacing:0;
+  white-space:normal; overflow-wrap:anywhere; text-align:center;
+}
+html[data-om-design] #app[data-state="ready"] :is(.rail,.tabbar) .tab-btn .icon {flex:none;inline-size:24px;block-size:24px;stroke-width:1.8;}
+html[data-om-design] #app[data-state="ready"] :is(.rail,.tabbar) .tab-btn:hover:not(:disabled) {background:var(--om-selected);color:var(--om-ink);}
+html[data-om-design] #app[data-state="ready"] :is(.rail,.tabbar) .tab-btn:is(.is-active,[aria-current="page"]) {
+  background:var(--om-selected); color:var(--om-accent-text); box-shadow:none; font-weight:700;
+}
+html[data-om-design] #app[data-state="ready"] :is(.rail,.tabbar) .tab-btn .tab-badge {
+  position:absolute; inset:auto; inset-inline-end:1px; inset-block-start:1px;
+  min-inline-size:17px; max-inline-size:100%; block-size:auto; min-block-size:17px;
+  padding:2px 4px; border-radius:999px; background:var(--om-accent);color:var(--om-on-accent);
+  font:700 .65rem/1.2 var(--om-font); box-shadow:none; pointer-events:none;
+}
+html[data-om-design] #app[data-state="ready"] :is(.rail,.tabbar,.topbar) :focus-visible {
+  outline:3px solid var(--om-focus); outline-offset:2px;
+}
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .avatar.om-avatar {
+  display:inline-flex;align-items:center;justify-content:center;flex:none;
+  inline-size:44px;block-size:44px;flex-basis:44px;overflow:hidden;
+  border:0;box-shadow:none;background:var(--om-subtle);color:var(--om-ink);
+  font:700 .84rem/1 var(--om-font); border-radius:50%;
+}
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .avatar.om-avatar.avatar--sm {inline-size:32px;block-size:32px;flex-basis:32px;}
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .avatar.om-avatar.avatar--lg {inline-size:56px;block-size:56px;flex-basis:56px;}
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .avatar.om-avatar--agent,
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .avatar.om-avatar--room {background:transparent;}
+html[data-om-design] .avatar.om-avatar > img {inline-size:100%;block-size:100%;object-fit:contain;display:block;}
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .avatar.om-avatar--person {color:#182237;}
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .om-person-0 {background:#DCE7FF!important;}
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .om-person-1 {background:#FFDAB7!important;}
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .om-person-2 {background:#C7F4DF!important;}
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .om-person-3 {background:#ECDFFF!important;}
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .om-person-4 {background:#FADEEA!important;}
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .om-person-5 {background:#D6EEF3!important;}
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .om-avatar--unknown {border:1px dashed var(--om-control)!important;}
+/* Immutable ID-derived silhouettes and colors, with subtle printed ink details.
+   The accent is inside the illustration, not a notification/status badge. */
+html[data-om-design] :is(#app[data-state="ready"],#modal-root) .avatar.om-avatar--agent {position:relative;isolation:isolate;overflow:visible;}
+html[data-om-design] .om-avatar--agent > img {border-radius:0;}
+html[data-om-design] .avatar.om-avatar--agent .om-avatar-fingerprint {position:absolute;inset:0;inline-size:100%;block-size:100%;max-inline-size:none;max-block-size:none;min-inline-size:0;min-block-size:0;pointer-events:none;filter:none;color:#182237;opacity:.85;z-index:1;}
+html[data-om-design] .om-avatar-hue-0 > img {filter:hue-rotate(0deg);}
+html[data-om-design] .om-avatar-hue-1 > img {filter:hue-rotate(15deg);}
+html[data-om-design] .om-avatar-hue-2 > img {filter:hue-rotate(30deg);}
+html[data-om-design] .om-avatar-hue-3 > img {filter:hue-rotate(45deg);}
+html[data-om-design] .om-avatar-hue-4 > img {filter:hue-rotate(60deg);}
+html[data-om-design] .om-avatar-hue-5 > img {filter:hue-rotate(75deg);}
+html[data-om-design] .om-avatar-hue-6 > img {filter:hue-rotate(90deg);}
+html[data-om-design] .om-avatar-hue-7 > img {filter:hue-rotate(105deg);}
+html[data-om-design] .om-avatar-hue-8 > img {filter:hue-rotate(120deg);}
+html[data-om-design] .om-avatar-hue-9 > img {filter:hue-rotate(135deg);}
+html[data-om-design] .om-avatar-hue-10 > img {filter:hue-rotate(150deg);}
+html[data-om-design] .om-avatar-hue-11 > img {filter:hue-rotate(165deg);}
+html[data-om-design] .om-avatar-hue-12 > img {filter:hue-rotate(180deg);}
+html[data-om-design] .om-avatar-hue-13 > img {filter:hue-rotate(195deg);}
+html[data-om-design] .om-avatar-hue-14 > img {filter:hue-rotate(210deg);}
+html[data-om-design] .om-avatar-hue-15 > img {filter:hue-rotate(225deg);}
+html[data-om-design] .om-avatar-hue-16 > img {filter:hue-rotate(240deg);}
+html[data-om-design] .om-avatar-hue-17 > img {filter:hue-rotate(255deg);}
+html[data-om-design] .om-avatar-hue-18 > img {filter:hue-rotate(270deg);}
+html[data-om-design] .om-avatar-hue-19 > img {filter:hue-rotate(285deg);}
+html[data-om-design] .om-avatar-hue-20 > img {filter:hue-rotate(300deg);}
+html[data-om-design] .om-avatar-hue-21 > img {filter:hue-rotate(315deg);}
+html[data-om-design] .om-avatar-hue-22 > img {filter:hue-rotate(330deg);}
+html[data-om-design] .om-avatar-hue-23 > img {filter:hue-rotate(345deg);}
+html[data-om-design] #app .om-account .avatar {inline-size:36px;block-size:36px;flex-basis:36px;}
+html[data-om-design] #app[data-state="ready"]:has(#viewer-select) {grid-template-rows:auto minmax(0,1fr);}
+html[data-om-design] #app[data-state="ready"]:has(#viewer-select) > .topbar {
+  display:grid;background:var(--om-surface);color:var(--om-ink);border-block-end:1px solid var(--om-line);
+  min-block-size:56px;position:static;inset:auto;
+}
+html[data-om-design] #app[data-state="ready"]:has(#viewer-select) .brand-mark {
+  display:block;position:relative;inline-size:24px;block-size:24px;flex:0 0 24px;
+  background:url('/brand/mark.svg') center/contain no-repeat; border:0;box-shadow:none;
+}
+html[data-om-design] #app[data-state="ready"]:has(#viewer-select) .brand-mark > i {display:none;}
+html[data-om-design] #app[data-state="ready"]:has(#viewer-select) .brand-name {color:var(--om-ink);}
+html[data-om-design] #app[data-state="ready"]:has(#viewer-select) #viewer-select {background:var(--om-subtle);color:var(--om-ink);border-color:var(--om-control);min-block-size:44px;}
+
+@media (max-width:1199px) {
+  html[data-om-design] #app[data-state="ready"] {--om-rail:76px;}
+  html[data-om-design] #app[data-state="ready"][data-tab="today"] > .shell {grid-template-columns:var(--om-rail) minmax(0,1fr);grid-template-rows:auto auto;overflow-y:auto;}
+  html[data-om-design] #app[data-state="ready"][data-tab="today"] > .shell > .rail {grid-row:1 / 3;position:sticky;inset-block-start:0;align-self:start;block-size:calc(100dvh - env(safe-area-inset-top,0px));}
+  html[data-om-design] #app[data-state="ready"][data-tab="today"] > .shell > .main {grid-column:2;grid-row:1;overflow:visible;}
+  html[data-om-design] #app[data-state="ready"][data-tab="today"] > .shell > .context {grid-column:2;grid-row:2;position:static;overflow:visible;border-inline-start:0;}
+}
+@media (max-width:899px) {html[data-om-design] #app[data-state="ready"] {--om-rail:72px;}}
+@media (max-width:599px) {
+  html[data-om-design] #app[data-state="ready"],html[data-om-design] #app[data-state="ready"]:has(#viewer-select) {
+    grid-template-rows:auto minmax(0,1fr) auto;
+  }
+  html[data-om-design] #app[data-state="ready"] > .topbar,
+  html[data-om-design] #app[data-state="ready"]:has(#viewer-select) > .topbar {
+    display:grid;grid-template-areas:"brand room viewer";grid-template-columns:auto minmax(0,1fr) auto;
+    align-items:center; gap:4px;
+    position:static; inset:auto; min-block-size:56px;
+    padding:4px 12px; padding-block-start:max(4px,env(safe-area-inset-top,0px));
+    background:var(--om-surface);color:var(--om-ink);border:0;
+  }
+  html[data-om-design] #app[data-state="ready"] > .topbar .brand {
+    display:flex;align-items:center;gap:7px;min-inline-size:0;
+  }
+  html[data-om-design] #app[data-state="ready"] .brand-mark {
+    display:block;position:relative;inline-size:24px;block-size:24px;flex:0 0 24px;
+    background:url('/brand/mark.svg') center/contain no-repeat; border:0; box-shadow:none;
+  }
+  html[data-om-design] #app[data-state="ready"] .brand-mark > i {display:none;}
+  html[data-om-design] #app[data-state="ready"] .brand-name {color:var(--om-ink);font:800 1.375rem/1.2 var(--om-display);letter-spacing:-.04em;}
+  html[data-om-design] #app[data-state="ready"] :is(.brand-tag,.topbar-meta,.topbar-room) {display:none;}
+  html[data-om-design] #app[data-state="ready"] .topbar-viewer {justify-content:end;grid-area:viewer;gap:2px;}
+  html[data-om-design] #app[data-state="ready"] #viewer-select {max-inline-size:min(24vw,95px);color:var(--om-ink);background:var(--om-subtle);}
+  html[data-om-design] #app[data-state="ready"] > .shell {grid-template-columns:minmax(0,1fr);}
+  html[data-om-design] #app[data-state="ready"] > .shell > .main {padding:12px 16px 24px;}
+  html[data-om-design] #app[data-state="ready"][data-tab="today"] > .shell {grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;}
+  html[data-om-design] #app[data-state="ready"][data-tab="today"] > .shell > :is(.main,.context) {grid-column:1;}
+  html[data-om-design] #app[data-state="ready"] > .shell > .rail {display:none;}
+  html[data-om-design] #app[data-state="ready"] > .tabbar {
+    display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:static;inset:auto;gap:0;
+    min-inline-size:0; min-block-size:64px; inline-size:100%; padding:0 2px;
+    padding-block-end:env(safe-area-inset-bottom,0px);
+    background:var(--om-surface);color:var(--om-ink); border:0;border-block-start:1px solid var(--om-line);box-shadow:none;
+  }
+  html[data-om-design] #app[data-state="ready"] .tabbar .tab-btn {min-block-size:64px;gap:5px;border-radius:0;font-size:.75rem;min-inline-size:0;}
+  html[data-om-design] #app[data-state="ready"] .tabbar .tab-btn:is(.is-active,[aria-current="page"]) {background:transparent;}
+  html[data-om-design] #app[data-state="ready"][data-thread-shell="1"]:has(.moot-chat[data-thread="true"]) {grid-template-rows:minmax(0,1fr);}
+  html[data-om-design] #app[data-state="ready"][data-thread-shell="1"]:has(.moot-chat[data-thread="true"]) > :is(.topbar,.tabbar) {display:none;}
+  html[data-om-design] #app[data-state="ready"][data-thread-shell="1"] > .shell > .main {padding:0;}
+}
+
+
+/* Focused mobile guide rows: one choice per row, labels wrap at larger text. */
+@media (max-width:599px) {
+  html[data-om-design] #modal-root .bot-sheet .bot-provider-choices {grid-template-columns:minmax(0,1fr);gap:0;}
+  html[data-om-design] #modal-root .bot-sheet .bot-provider-card {grid-template-columns:42px minmax(0,1fr) 18px;min-block-size:58px;gap:10px;padding-block:8px;}
+  html[data-om-design] #modal-root .bot-sheet .bot-provider-copy {min-inline-size:0;overflow-wrap:anywhere;}
+  html[data-om-design] #modal-root .bot-sheet .bot-provider-copy strong {color:var(--om-ink);font-size:.9375rem;line-height:1.35;}
+  html[data-om-design] #modal-root .bot-sheet .bot-provider-copy small {color:var(--om-muted);font-size:.8125rem;line-height:1.35;}
+}
+
+/* The tablet keeps the 72 px rail; allow its labels to use the space inside it. */
+@media (min-width:600px) and (max-width:899px){
+  html[data-om-design] #app[data-state="ready"] > .shell > .rail{padding-inline:3px}
+  html[data-om-design] #app[data-state="ready"] .rail .tab-btn{overflow-wrap:normal}
+}
+
+/* Chat is the product shell. Work screens stay reachable from conversation
+   context, not as a permanent admin dashboard. */
+html[data-om-design] #app[data-state="ready"] > .shell {
+  grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+}
+html[data-om-design] #app[data-state="ready"] > .shell > :is(.rail,.context),
+html[data-om-design] #app[data-state="ready"] > .tabbar {display:none!important;}
+html[data-om-design] #app[data-state="ready"]:not([data-thread-shell="1"]) {grid-template-rows:auto minmax(0,1fr);}
+html[data-om-design] #app[data-state="ready"]:not([data-thread-shell="1"]) > .topbar {
+  display:flex!important;align-items:center;gap:12px;min-height:60px;padding:8px 18px;
+  background:var(--om-surface);color:var(--om-ink);border-bottom:1px solid var(--om-line);
+}
+html[data-om-design] #app[data-state="ready"] .om-work-back {
+  border:0;color:var(--om-accent-text);background:transparent;font:650 .95rem/1.3 var(--om-font);padding:12px 10px;min-height:44px;white-space:nowrap;
+}
+html[data-om-design] #app[data-state="ready"]:not([data-thread-shell="1"]) .topbar :is(.brand,.topbar-meta,.workspace-switch) {display:none;}
+html[data-om-design] #app[data-state="ready"]:not([data-thread-shell="1"]) .topbar-room {display:flex;min-width:0;}
+/* Constrain the actual contextual work scrollport to the available grid row.
+   Vertical auto margins otherwise let intrinsic task height escape the clipped shell. */
+html[data-om-design] #app[data-state="ready"]:not([data-thread-shell="1"]) > .shell > .main {max-width:1060px;margin:0 auto;align-self:stretch;justify-self:center;max-block-size:100%;min-block-size:0;grid-column:1;grid-row:1;overflow:auto;}
+@media(max-width:899px) {
+  html[data-om-design] #app[data-state="ready"][data-thread-shell="1"] {grid-template-rows:minmax(0,1fr);}
+  html[data-om-design] #app[data-state="ready"][data-thread-shell="1"] > .topbar {display:none!important;}
+}
+html[data-om-design] #app[data-state="ready"]:not([data-thread-shell="1"]) > .shell {
+ grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)!important;overflow:hidden;
+}
+/* Visually hidden labels in the relocated meeting forms are absolutely
+   positioned. Contain them within their scrollport, not the document root;
+   otherwise their static positions extend HTML beyond the viewport. */
+html[data-om-design] #app[data-state="ready"][data-tab="today"] > .shell > .main {position:relative;}
+/* Only the app content scrolls while authenticated; keep Back in view. */
+html[data-om-design]:has(> body > #app[data-state="ready"]) {overflow:hidden;}
+/* Use the same light/dark design tokens before sign-in; no legacy top bar. */
+html[data-om-design] #app[data-state="connect"] {
+  min-height:100dvh;color:var(--om-ink);background:var(--om-surface);
+  font-family:var(--om-font);display:block;
+}
+html[data-om-design] #app[data-state="connect"] > :is(.topbar,.timetable,.tabbar),
+html[data-om-design] #app[data-state="connect"] > .shell > :is(.rail,.context) {display:none!important;}
+html[data-om-design] #app[data-state="connect"] > .shell {display:block;background:var(--om-surface);padding:0;margin:0;max-width:none;}
+html[data-om-design] #app[data-state="connect"] > .shell > .main {box-sizing:border-box;min-height:100dvh;background:var(--om-surface);padding:clamp(24px,9vh,85px) 16px 24px;max-width:none;}

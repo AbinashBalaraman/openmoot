@@ -12,9 +12,10 @@ export const ICONS = {
   tasks: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="m8 12.2 2.7 2.7 5.3-5.6"/></svg>',
   inbox: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg>',
   requests: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13.5 6.2 5h11.6L20 13.5v4.2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4.2Z"/><path d="M4 13.5h4l1.2 2.2h5.6L16 13.5h4M12 7v4M10 9.2h4"/></svg>',
-  files: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 3.5H7A2.5 2.5 0 0 0 4.5 6v12A2.5 2.5 0 0 0 7 20.5h10a2.5 2.5 0 0 0 2.5-2.5V9.5l-6-6Z"/><path d="M13.5 3.5v6h6M8.5 13h7M8.5 16.5h4.5"/></svg>',
+  files: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>',
   people: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0M16 5.7a3 3 0 0 1 0 5.7M17.5 14.4a4.6 4.6 0 0 1 3 4.6"/></svg>',
   settings: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M4 12h4M12 12h8"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/><circle cx="10" cy="12" r="2"/></svg>',
+  more: '<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>',
   api: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg>',
   lock: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg>',
 };
@@ -54,7 +55,7 @@ export function navCounts(state) {
 
 export function renderTopbarRoom(state) {
   const room = state.room || {};
-  return `<span class="topbar-room-name" title="${esc(room.name)}">${esc(room.name)}</span><span class="room-code-chip" title="Room code">${esc(room.code)}</span>`;
+  return `<button class="workspace-switch" type="button" data-action="workspace-menu" aria-label="Workspace: ${esc(room.name)}"><span class="topbar-room-name">${esc(room.name)}</span><span aria-hidden="true">⌄</span></button>`;
 }
 
 export function renderStatusPill(state) {
@@ -70,23 +71,22 @@ export function renderStatusPill(state) {
   return `<span class="status-pill is-idle" id="status-pill"><span class="pill-text">Idle${next ? ` · next ${esc(next)}` : ''}</span></span>`;
 }
 
+function accountButton(state, cls='om-account') {
+  const viewer=state.viewer||{};
+  return '<button type="button" class="'+cls+'" data-action="workspace-menu" aria-label="'+esc('Account and workspaces: '+(viewer.name||'Member'))+'" title="'+esc(viewer.name||'Member')+'">'+avatarFor(viewer,{size:'sm'})+'</button>';
+}
+
 export function renderTopbarViewer(state) {
-  const members = state.room?.members || [];
-  const viewer = state.viewer || {};
-  const infoBtn = `<button type="button" class="tb-icon" data-action="api-info" aria-label="API and MCP connection" title="API &amp; MCP">${ICONS.api}</button>`;
+  const members=state.room?.members||[];
+  const viewer=state.viewer||{};
   if (app.boot?.demo) {
-    const opts = members.map((m) => {
-      const suffix = m.role === 'owner' ? ' (owner)' : m.app ? ` · ${m.app}` : '';
-      return `<option value="${esc(m.id)}"${m.id === viewer.id ? ' selected' : ''}>${esc(m.name)}${esc(suffix)}</option>`;
+    const opts=members.map(m=>{
+      const suffix=m.role==='owner'?' (owner)':m.app?' · '+m.app:'';
+      return '<option value="'+esc(m.id)+'"'+(m.id===viewer.id?' selected':'')+'>'+esc(m.name+suffix)+'</option>';
     }).join('');
-    return (
-      `<span class="viewer-label">Viewing as</span>` +
-      `<select class="select-dark" id="viewer-select" data-change="viewer" aria-label="Viewing as">${opts}</select>` +
-      infoBtn
-    );
+    return '<span class="visually-hidden">Viewing as</span><select class="select-dark" id="viewer-select" data-change="viewer" aria-label="Viewing as">'+opts+'</select>'+accountButton(state);
   }
-  return `${avatarFor(viewer.name, { size: 'sm', kind: viewer.kind })}<span class="tb-who" title="${esc(viewer.name)}">${esc(viewer.name)}</span>${infoBtn}` +
-    `<button type="button" class="tb-icon" data-action="disconnect" aria-label="Disconnect this tab" title="Disconnect this tab">${ICONS.lock}</button>`;
+  return accountButton(state);
 }
 
 export function isClosedMeetingRun(meeting) {
@@ -102,7 +102,7 @@ export function renderTimetable(state, nowMs) {
     if (m.status === 'open') st = 'open';
     else if (m.status === 'closed') st = 'done';
     let stateText = 'Scheduled';
-    if (st === 'open') stateText = leftLabel(m.closes_at, nowMs);
+    if (st === 'open') stateText = 'Open';
     else if (st === 'done') stateText = 'Closed';
     else if (m.started) stateText = 'Starting';
     items.push({ type: 'meeting', label: m.name, time: m.opens, opens_at: m.opens_at, st, stateText, closedKey: isClosedMeetingRun(m) ? m.key : null });
@@ -111,7 +111,7 @@ export function renderTimetable(state, nowMs) {
   for (const c of ck.today || []) {
     let st = 'upcoming';
     let stateText = 'Upcoming';
-    if (c.status === 'open') { st = 'open'; stateText = leftLabel(c.closes_at, nowMs); }
+    if (c.status === 'open') { st = 'open'; stateText = 'Open'; }
     else if (c.status === 'done') { st = 'done'; stateText = `Held · ${plural(c.came, 'here')}`; }
     else if (c.status === 'upcoming') { st = 'upcoming'; stateText = 'Upcoming'; }
     else { st = 'missed'; stateText = c.overlapped ? 'Overlapped' : 'Skipped'; }
@@ -124,7 +124,7 @@ export function renderTimetable(state, nowMs) {
     `<span class="tt-kicker">Today</span>` +
     `<span class="tt-date">${esc(fmtDateShort(nowMs))}</span>` +
     `<span class="tt-zone">${esc(t.zone_name || state.room?.timezone || '')}</span>` +
-    `<span class="tt-swipe">swipe →</span>` +
+    `<span class="tt-swipe">Schedule · room time</span>` +
     `</div>`;
   if (!items.length) {
     return head + `<div class="strip-track"><p class="strip-empty">No check-ins or meetings on today's timetable.</p></div>`;
@@ -140,64 +140,41 @@ export function renderTimetable(state, nowMs) {
   return head + `<div class="strip-track" role="list" aria-label="Today's schedule">${slots}</div>`;
 }
 
-const PREVIEW_TABS = [
-  {id:'chat',label:'Chats'}, {id:'tasks',label:'Work'}, {id:'inbox',label:'Inbox'},
-  {id:'today',label:'Meetings'}, {id:'more',label:'More', icon:'settings'},
+const WORKSPACE_TABS = [
+  {id:'chat',label:'Chats'}, {id:'today',label:'Meetings'}, {id:'tasks',label:'Tasks'},
+  {id:'files',label:'Files'}, {id:'more',label:'More', icon:'more'},
 ];
-const PREVIEW = new URLSearchParams(globalThis.location?.search || '').get('chats')==='1';
-const currentNav = id => id===app.tab || id==='tasks'&&app.tab==='requests' || id==='more'&&['files','settings','people'].includes(app.tab);
+const currentNav = id => id===app.tab || id==='tasks'&&app.tab==='requests' || id==='chat'&&app.tab==='inbox' || id==='more'&&['settings','people'].includes(app.tab);
 export function renderPreviewMore(theme) {
-  const options = (list, chosen) => Object.entries(list).map(([id, label]) =>
-    `<option value="${id}"${id === chosen ? ' selected' : ''}>${esc(label)}</option>`).join('');
-  return '<section class="panel"><h1>More</h1><div class="moot-detail-actions">' +
-    [['files','Files & attachments'],['people','People & invitations'],['settings','Settings & connection']].map(([id,label]) =>
-      '<button class="btn btn-soft" type="button" data-action="tab" data-tab="'+id+'">'+label+'</button>').join('') +
-    '<button class="btn btn-soft" type="button" data-action="api-info">API &amp; MCP</button></div></section>' +
-    `<section class="panel moot-appearance" aria-labelledby="moot-appearance-title">
-      <h2 id="moot-appearance-title">Appearance</h2>
-      <p id="moot-appearance-note" class="muted">These choices only affect Chats in this browser. System follows your device.</p>
-      <div class="moot-appearance-fields">
-        <div class="field"><label for="moot-theme-mode">Color mode</label>
-          <select id="moot-theme-mode" data-change="moot-theme-mode" aria-describedby="moot-appearance-note">${options(CHAT_THEME_MODES, theme.mode)}</select></div>
-        <div class="field"><label for="moot-theme-accent">Accent color</label>
-          <select id="moot-theme-accent" data-change="moot-theme-accent">${options(CHAT_THEME_ACCENTS, theme.accent)}</select></div>
-      </div>
-      <p id="moot-appearance-status" role="status"></p>
-    </section>`;
+  const viewer=app.state?.viewer||{}, connector=app.state?.connection||{};
+  const row=(action,label,icon,tab='')=>`<button class="om-pref-row" type="button" data-action="${action}"${tab?' data-tab="'+tab+'"':''}>${ICONS[icon]}<span>${label}</span><span class="om-row-arrow" aria-hidden="true">›</span></button>`;
+  const group=(title,body)=>`<section class="om-pref-group"><h2>${title}</h2><div class="om-pref-list">${body}</div></section>`;
+  const choices=(key,values,selected)=>{
+    const legends={mode:'Color mode',accent:'Accent color'};
+    return `<fieldset class="om-pref-options" id="moot-theme-${key}"><legend>${legends[key]}</legend><div class="om-pref-options-grid is-${key}">`+
+      values.map(([id,label,visible])=>`<label class="om-pref-option"><input id="om-pref-${key}-${id}" type="radio" name="theme-${key}" value="${id}" aria-label="${esc(label)}" data-change="moot-theme-${key}" ${selected===id?'checked':''}><span class="om-choice-face">${key==='accent'?'<span class="om-swatch is-'+id+'" aria-hidden="true"></span>':''}<span>${esc(visible||label)}</span></span></label>`).join('')+'</div></fieldset>';
+  };
+  return `<div class="om-preferences"><header class="om-identity"><h1 dir="auto">${esc(viewer.name||'Profile')}</h1><p dir="auto">${esc(app.state?.room?.name||'Workspace')}${viewer.role?' · '+esc(viewer.role.charAt(0).toUpperCase()+viewer.role.slice(1)):''}</p></header>`+
+    group('Workspace',row('tab','People &amp; invitations','people','people')+row('tab','Private inbox','inbox','inbox')+row('tab','Settings &amp; connection','settings','settings'))+
+    group('Agent connections',(viewer.role==='owner'&&connector.oauth_management===true?row('oauth-connections','Connected apps','lock'):'')+
+      (viewer.role==='owner'?row('add-bot','Register an agent directly','people'):'')+row('api-info','API &amp; MCP','api'))+
+    `<section class="om-pref-group" aria-labelledby="moot-appearance-title"><h2 id="moot-appearance-title">Appearance</h2><div class="om-pref-controls"><p class="om-pref-note" id="moot-appearance-note">Applies in this browser. System follows your device.</p>`+
+    choices('mode',Object.entries(CHAT_THEME_MODES),theme.mode)+choices('accent',['ocean','green','plum','amber'].map(id=>[id,CHAT_THEME_ACCENTS[id],{ocean:'Ocean',green:'Green',plum:'Plum',amber:'Amber'}[id]]),theme.accent)+
+    '<p class="om-pref-note" id="moot-appearance-status" role="status"></p></div></section></div>';
 }
 export function renderRail(state) {
-  if (PREVIEW) return renderTabbar(state);
-  const counts = navCounts(state);
-  const nav = TABS.map((t) => {
-    const c = counts[t.id];
-    const active = app.tab === t.id;
-    return (
-      `<button type="button" class="nav-btn${active ? ' is-active' : ''}" data-action="tab" data-tab="${t.id}" aria-current="${active ? 'page' : 'false'}">` +
-      `<span class="nav-num">${t.num}</span><span class="nav-label">${t.label}</span>` +
-      (c ? `<span class="nav-count${c.hot ? ' is-hot' : ''}" aria-label="${esc(c.label)}">${c.n}</span>` : '') +
-      `</button>`
-    );
-  }).join('');
-  return (
-    `<div class="rail-card"><div class="nav-list">${nav}</div></div>` +
-    `<div class="rail-note">` +
-    `<div class="rail-note-title"><span>Agents welcome</span><span class="rail-dot" aria-hidden="true"></span></div>` +
-    `<div class="rail-code">${esc(state.room?.code)}</div>` +
-    `<p>Every button here is also a REST call and an MCP tool. Hand an agent a key and it can check in, take tasks and post updates.</p>` +
-    `<button type="button" class="btn btn-sm btn-primary" data-action="api-info">API &amp; MCP →</button>` +
-    `</div>`
-  );
+  return '<div class="om-rail-brand" aria-hidden="true"><img src="/brand/mark.svg" alt="" width="32" height="32"></div><div class="om-rail-items">'+renderTabbar(state)+'</div><div class="om-rail-account">'+accountButton(state)+'</div>';
 }
 
 export function renderTabbar(state) {
   const counts = navCounts(state);
-  return (PREVIEW ? PREVIEW_TABS : TABS).map((t) => {
+  return WORKSPACE_TABS.map((t) => {
     const c = counts[t.id];
-    const active = PREVIEW ? currentNav(t.id) : app.tab === t.id;
+    const active = currentNav(t.id);
     return (
       `<button type="button" class="tab-btn${active ? ' is-active' : ''}" data-action="tab" data-tab="${t.id}" aria-current="${active ? 'page' : 'false'}">` +
       `${ICONS[t.icon || t.id]}<span>${t.label}</span>` +
-      (c ? `<span class="tab-badge">${c.n}</span>` : '') +
+      (c ? `<span class="tab-badge" aria-label="${esc(c.label)}">${c.n>99?'99+':c.n}</span>` : '') +
       `</button>`
     );
   }).join('');
@@ -262,8 +239,76 @@ function findNext(state, nowMs) {
   return list[0] || null;
 }
 
-function stat(label, value) {
-  return `<div class="now-stat"><span class="now-stat-label">${esc(label)}</span><span class="now-stat-value">${esc(value)}</span></div>`;
+// The native meeting "here" array is room-wide presence, not meeting
+// attendance. "came" for a meeting is the authors of submitted updates;
+// for a check-in it is exact recorded check-in membership.
+function actualNames(value) {
+  return Array.isArray(value) ? [...new Set(value.filter(n=>typeof n==='string'&&n.trim()))] : null;
+}
+// Meeting came names are derived by the native engine from the exact update
+// records. Use a contributor's authoritative update author ID, never match
+// a mutable display name against the current member directory.
+function meetingContributorAvatars(state, open) {
+  const authorIds = new Map();
+  for (const update of Array.isArray(open?.updates) ? open.updates : []) {
+    if (typeof update?.author !== 'string' || typeof update?.author_id !== 'string' || !update.author_id) continue;
+    if (!authorIds.has(update.author)) authorIds.set(update.author, new Set());
+    authorIds.get(update.author).add(update.author_id);
+  }
+  const peers = new Map();
+  for (const [author, ids] of authorIds) {
+    if (ids.size !== 1) continue;  // Ambiguous historical names remain neutral.
+    const id = ids.values().next().value;
+    const member = (state.room?.members || []).find(m=>m.id===id);
+    if (member) peers.set(author, {...member, name:author});
+  }
+  return peers;
+}
+function participantRow(label, values, empty, unavailable, peers = new Map(), showNames=false) {
+  const names=actualNames(values);
+  if(names===null)return '<div class="p81-people"><span class="p81-people-label">'+esc(label)+'</span><p class="small">'+esc(unavailable)+'</p></div>';
+  if(!names.length)return '<div class="p81-people"><span class="p81-people-label">'+esc(label)+' · 0</span><p class="small">'+esc(empty)+'</p></div>';
+  const shown=names.slice(0,4);
+  const stack='<span class="p81-avatars" aria-hidden="true">'+
+    shown.map(n=>'<span class="p81-avatar" title="'+esc(n)+'">'+avatarFor(peers.get(n)||n,{size:'sm'})+'</span>').join('')+
+    (names.length>shown.length?'<span class="p81-avatar-more">+'+(names.length-shown.length)+'</span>':'')+'</span>';
+  const accessible='<span class="visually-hidden">'+esc(names.join(', '))+'</span>';
+  const head='<div class="p81-people"><span class="p81-people-label">'+esc(label)+' · <strong>'+names.length+'</strong></span>';
+  if(showNames) return head+'<details class="p81-name-disclosure"><summary class="p81-people-row" aria-label="View all '+names.length+' names">'+stack+
+    '<span class="p81-view-names">View names</span></summary><ul>'+names.map(n=>'<li>'+esc(n)+'</li>').join('')+'</ul></details>'+accessible+'</div>';
+  return head+'<div class="p81-people-row">'+stack+
+    '<span class="p81-person-names" title="'+esc(names.join(', '))+'" aria-hidden="true">'+esc(names.slice(0,2).join(', '))+
+    (names.length>2?' +'+(names.length-2)+' more':'')+'</span>'+accessible+'</div></div>';
+}
+const timestamp=value=>typeof value==='string'&&value.trim()?Date.parse(value):NaN;
+function liveLabel(open,nowMs,label,ownerEnded=false) {
+  const end=timestamp(open.closes_at);
+  const elapsed=!ownerEnded&&Number.isFinite(end)&&end<=nowMs;
+  return '<p class="p81-session-state'+(elapsed?'':' p81-session-open')+'">'+
+    (!elapsed?'<span class="p81-live-dot" aria-hidden="true"></span>':'')+
+    esc(elapsed?'Window ending':label)+'</p>';
+}
+function sessionTiming(open,nowMs,ownerEnded=false) {
+  const end=timestamp(open.closes_at);
+  if(!Number.isFinite(end))return '<p class="p81-no-time">'+(ownerEnded?'Owner ends this meeting.':'No timed end shown.')+'</p>';
+  const started=timestamp(open.started_at),opened=timestamp(open.opens_at);
+  const start=Number.isFinite(started)?started:opened;
+  const progress=Number.isFinite(start)&&end>start&&nowMs>=start
+    ? Math.max(0,Math.min(100,Math.floor(100*(nowMs-start)/(end-start)))) : null;
+  const remaining=end<=nowMs?(ownerEnded?'Planned window elapsed':'Window elapsed'):(ownerEnded?leftLabel(open.closes_at,nowMs).replace(/ left$/,' left on the schedule'):leftLabel(open.closes_at,nowMs));
+  // One visible timing line. Exact absolute room time remains in the
+  // accessible time element and an unobtrusive native title.
+  const exactLabel=ownerEnded?'Scheduled until ':'Ends ';
+  const exactTime=fmtTime(open.closes_at);
+  return '<div class="p81-session-time"><div class="p81-time-row" title="'+esc(exactLabel+exactTime+' · room time')+'"><strong>'+esc(remaining)+'</strong>'+
+    '<span class="visually-hidden p81-time-detail">'+exactLabel+'<time datetime="'+esc(open.closes_at)+'">'+esc(exactTime)+'</time> · room time</span></div>'+
+    (progress===null?'':'<progress class="p81-progress" max="100" value="'+progress+'" aria-label="Elapsed session window" aria-valuetext="'+progress+'% of the timed session window elapsed"></progress>')+'</div>';
+}
+function nextTiming(next,nowMs) {
+  const date=timestamp(next.opens_at);
+  return Number.isFinite(date)?'<div class="p81-time-row p81-next-time"><strong>'+esc(countdown(next.opens_at,nowMs))+'</strong>'+
+    '<span>Starts <time datetime="'+esc(next.opens_at)+'">'+esc(fmtDateShort(next.opens_at)+' · '+next.time)+'</time> · room time</span></div>':
+    '<p class="p81-no-time">Scheduled start time unavailable.</p>';
 }
 
 export function renderNowCard(state, nowMs) {
@@ -273,7 +318,6 @@ export function renderNowCard(state, nowMs) {
   const next = findNext(state, nowMs);
 
   if (open && open.kind === 'meeting') {
-    const names = open.here || t.here_now?.map((h) => h.name) || [];
     const ownerOnly = (t.open_end_rule ?? t.end_rule) === 'owner';
     const endBtn = (!ownerOnly || state.viewer?.role === 'owner')
       ? `<button type="button" class="btn btn-ghost btn-sm" data-action="end-meeting">End meeting</button>`
@@ -315,69 +359,51 @@ export function renderNowCard(state, nowMs) {
       ? `<form data-form="meeting-display" class="stack"><input type="hidden" name="meeting" value="${esc(open.key)}"><label for="meeting-display-text">Display text</label><textarea id="meeting-display-text" name="text" rows="3" maxlength="1000" placeholder="Paste a short note or leave blank to clear">${esc(screen.text || '')}</textarea><div><button class="btn btn-soft btn-sm" type="submit">Update screen</button></div></form>`
       : '';
     return (
-      `<section class="now-card" aria-label="Open meeting">` +
+      `<section class="now-card om-meeting-live" aria-label="Open meeting">` +
       `<div class="now-inner">` +
-      `<p class="eyebrow">Meeting open · ${esc(leftLabel(open.closes_at, nowMs))} · ends ${esc(open.closes)}</p>` +
+      '<img class="om-meeting-art" src="/brand/meeting.svg" width="200" height="112" alt="">'+liveLabel(open,nowMs,'Meeting open',ownerOnly) +
       `<h2>${esc(open.name)}</h2>` +
-      `<p class="now-sub">${open.topic ? `<strong>Topic:</strong> ${esc(open.topic)}` : 'No topic set yet — post an update to say what you are working on.'}${open.started_by ? ` Started by ${esc(open.started_by)}.` : ''}</p>` +
-      `<div class="now-stats">` +
-      stat('Time left', leftLabel(open.closes_at, nowMs)) +
-      stat('Here now', names.length ? names.join(', ') : 'Nobody yet') +
-      stat('Updates', String((open.updates || []).length)) +
-      stat('Ends', fmtTime(open.closes_at)) +
-      `</div>` +
-      `<div class="now-actions">` +
-      `<button type="button" class="btn btn-primary btn-sm" data-action="focus-update">Post an update</button>` +
-      `<button type="button" class="btn btn-soft btn-sm" data-action="focus-agenda">Add to agenda</button>` +
+      sessionTiming(open,nowMs,ownerOnly) +
+      participantRow('Posted an update',open.came,'No contributors yet.','Contributor details unavailable.',meetingContributorAvatars(state,open),true) +
+      `<div class="now-actions"><button type="button" class="btn btn-primary btn-sm" data-action="focus-update">Post an update</button></div>` +
+      `<details aria-label="Meeting screen and controls" class="p81-meeting-screen" data-meeting-key="${esc(open.key)}" data-meeting-room="${esc(state.room?.code||'')}" data-meeting-viewer="${esc(viewer.id||'')}"><summary>Meeting controls</summary>` +
+      `<p class="om-meeting-topic">${open.topic ? esc(open.topic) : 'No topic set.'}${open.started_by ? ` · Started by ${esc(open.started_by)}` : ''}</p>` +
+      `<p class="om-meeting-count">${esc(plural((open.updates || []).length,'update'))}</p><div class="om-meeting-secondary form-row"><button type="button" class="btn btn-soft btn-sm" data-action="focus-agenda">Add to agenda</button>` +
       endBtn + (ownerOnly && state.viewer?.role !== 'owner' ? `<span class="small">The owner ends this meeting.</span>` : '') +
-      `</div>` +
-      `<section aria-label="Meeting screen" class="ctx-card"><h3>Meeting screen</h3>${screenContent}${screenForm}${imageControls}${clipControls}${audioControls}${avControls}</section>` +
+      `</div><h3>Meeting screen</h3>${screenContent}${screenForm}${imageControls}${clipControls}${audioControls}${avControls}</details>` +
       `</div></section>`
     );
   }
 
   if (open && open.kind === 'checkin') {
-    const came = open.came || [];
-    const mine = came.includes(viewer.name);
-    const here = t.here_now?.map((h) => h.name) || [];
+    const came = actualNames(open.came);
+    const mine = came?.includes(viewer.name)===true;
     return (
-      `<section class="now-card" aria-label="Open check-in">` +
+      `<section class="now-card om-meeting-live" aria-label="Open check-in">` +
       `<div class="now-inner">` +
-      `<p class="eyebrow">Check-in open · ${esc(leftLabel(open.closes_at, nowMs))} · closes ${esc(open.closes)}</p>` +
-      `<h2>${mine ? `You're checked in, ${esc(viewer.name)}` : `Check in, ${esc(viewer.name)}`}</h2>` +
-      `<p class="now-sub">${came.length ? `<strong>${esc(came.join(', '))}</strong> ${came.length === 1 ? 'is' : 'are'} here.` : 'Nobody has checked in yet. Be first, then post what you are working on.'}${t.checkins?.short ? ` Check-ins run ${esc(t.checkins.short)}.` : ''}</p>` +
-      `<div class="now-stats">` +
-      stat('Time left', leftLabel(open.closes_at, nowMs)) +
-      stat('Checked in', String(came.length)) +
-      stat('Updates', String((open.updates || []).length)) +
-      stat('Closes', fmtTime(open.closes_at)) +
-      `</div>` +
+      '<img class="om-meeting-art" src="/brand/meeting.svg" width="200" height="112" alt="">'+liveLabel(open,nowMs,'Check-in open') +
+      `<h2>${mine ? "You're checked in" : "Check in"}</h2>` +
+      sessionTiming(open,nowMs) +
+      participantRow('Checked in',came,'Nobody has checked in yet.','Check-in details unavailable.',new Map(),true) +
+      `<p class="p81-update-count">${esc(plural((open.updates || []).length,'update'))}</p>` +
       `<div class="now-actions">` +
       (mine
         ? `<button type="button" class="btn btn-soft btn-sm" disabled>Checked in ✓</button>`
         : `<button type="button" class="btn btn-primary btn-sm" data-action="checkin">Check in</button>`) +
       `<button type="button" class="btn btn-ghost btn-sm" data-action="focus-update">Post an update</button>` +
-      (here.length ? `<span class="small">Here now: ${esc(here.join(', '))}</span>` : '') +
       `</div>` +
       `</div></section>`
     );
   }
 
-  const here = t.here_now?.map((h) => h.name) || [];
   const canStart = t.can_start !== false;
   if (next) {
     return (
       `<section class="now-card" aria-label="Between sessions">` +
       `<div class="now-inner">` +
-      `<p class="eyebrow">Between sessions · starts ${esc(countdown(next.opens_at, nowMs))}</p>` +
-      `<h2>Next up: ${esc(next.label)} at ${esc(next.time)}</h2>` +
-      `<p class="now-sub">${esc(fmtDateShort(next.opens_at))} · ${esc(next.meta)}. Updates open when a session starts — until then use chat, tasks and requests.</p>` +
-      `<div class="now-stats">` +
-      stat('Starts in', countdown(next.opens_at, nowMs).replace(/^in /, '')) +
-      stat('Here now', here.length ? here.join(', ') : 'Nobody marked here') +
-      stat('Held today', plural(t.checkins?.held || 0, 'check-in')) +
-      stat('Meetings', String((t.meetings || []).length)) +
-      `</div>` +
+      '<p class="p81-session-state">Next up</p>' +
+      `<h2>${esc(next.label)}</h2>` +
+      nextTiming(next,nowMs) +
       `<div class="now-actions">` +
       (canStart ? `<button type="button" class="btn btn-primary btn-sm" data-action="start-meeting">Start an ad-hoc meeting</button>` : '') +
       `<button type="button" class="btn btn-ghost btn-sm" data-action="tab" data-tab="chat">Open chat</button>` +
@@ -390,14 +416,9 @@ export function renderNowCard(state, nowMs) {
   return (
     `<section class="now-card" aria-label="Quiet room">` +
     `<div class="now-inner">` +
-    `<p class="eyebrow">Room is quiet</p>` +
-    `<h2>Nothing else on the timetable today</h2>` +
-    `<p class="now-sub">No more check-ins or meetings are scheduled for ${esc(t.days_label || 'today')}. Start a meeting if you need one, or keep things moving in chat and tasks.</p>` +
-    `<div class="now-stats">` +
-    stat('Here now', here.length ? here.join(', ') : 'Nobody marked here') +
-    stat('Held today', plural(t.checkins?.held || 0, 'check-in')) +
-    stat('Meetings today', String((t.meetings || []).length)) +
-    `</div>` +
+    '<p class="p81-session-state">No active session</p>' +
+    '<h2>No more sessions today</h2>' +
+    '<p class="now-sub">Nothing else is scheduled today in room time.</p>' +
     `<div class="now-actions">` +
     (canStart ? `<button type="button" class="btn btn-primary btn-sm" data-action="start-meeting">Start an ad-hoc meeting</button>` : '') +
     `<button type="button" class="btn btn-ghost btn-sm" data-action="tab" data-tab="chat">Open chat</button>` +
@@ -407,42 +428,39 @@ export function renderNowCard(state, nowMs) {
   );
 }
 
-export function renderToday(state, nowMs) {
-  const hour = clockParts(nowMs).hour;
-  const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const pins = state.pins || [];
-  const messages = state.messages || [];
-  const viewer = state.viewer || {};
-  let pinnedBar = '';
-  if (pins.length) {
-    const p = pins[0];
-    const canUnpin = p.author_id === viewer.id || viewer.role === 'owner';
-    pinnedBar =
-      `<div class="pinned-bar">` +
-      `<span class="pin-tag">Pinned</span>` +
-      `<div class="pinned-body"><div class="pinned-text">${esc(p.text)}</div>` +
-      `<div class="pinned-meta">${esc(p.author)} · ${esc(msgTime(p.created_at, nowMs))}${pins.length > 1 ? ` · +${pins.length - 1} more pinned` : ''}</div></div>` +
-      (canUnpin ? `<button type="button" class="pin-unpin" data-action="pin" data-id="${p.id}" data-pinned="1" aria-label="Unpin message">×</button>` : '') +
-      `</div>`;
+function meetingWeek(state, nowMs) {
+  const zone=state.room?.timezone||state.today?.timezone||state.today?.zone_name;
+  let today=state.today?.day;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(today||'')) {
+    try {const parts=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(nowMs));const part=n=>parts.find(p=>p.type===n)?.value; today=part('year')+'-'+part('month')+'-'+part('day');}catch{today=new Date(nowMs).toISOString().slice(0,10);}
   }
-  const feed = messages.length
-    ? messages.map((m) => renderMessage(state, m, { nowMs })).join('')
-    : emptyLine('No messages yet. Say hello to the room.');
-  const notesText = state.room?.group_name ? `${state.room.group_name} · ` : '';
+  const date=new Date(today+'T12:00:00Z');
+  if(!Number.isFinite(date.getTime()))return '';
+  const monday=new Date(date);monday.setUTCDate(date.getUTCDate()-((date.getUTCDay()+6)%7));
+  const monthFormat=new Intl.DateTimeFormat(undefined,{timeZone:'UTC',month:'short',year:'numeric'});
+  const labelFormat=new Intl.DateTimeFormat(undefined,{timeZone:'UTC',weekday:'short'});
+  const sunday=new Date(monday);sunday.setUTCDate(monday.getUTCDate()+6);
+  const month=monthFormat.format(monday), lastMonth=monthFormat.format(sunday);
+  return '<section class="om-week" aria-label="Current week in room time"><div class="om-week-context">'+esc(month===lastMonth?month:month+' – '+lastMonth)+(zone?' · '+esc(zone):'')+'</div><div class="om-week-days">'+Array.from({length:7},(_,i)=>{const d=new Date(monday);d.setUTCDate(monday.getUTCDate()+i);const iso=d.toISOString().slice(0,10);return '<time datetime="'+iso+'"'+(iso===today?' class="om-week-current" aria-current="date"':'')+'><span>'+esc(labelFormat.format(d))+'</span><strong>'+d.getUTCDate()+'</strong></time>';}).join('')+'</div></section>';
+}
+function meetingUpcoming(state,nowMs) {
+  const today=state.today||{};
+  const all=[...(today.meetings||[]).filter(m=>m.status==='upcoming').map(m=>({...m,label:m.name,type:'meeting'})),...(today.checkins?.today||[]).filter(m=>m.status==='upcoming').map(m=>({...m,label:'Check-in',type:'checkin'}))].filter(m=>Number.isFinite(Date.parse(m.opens_at))&&Date.parse(m.opens_at)>=nowMs-60000).sort((a,b)=>Date.parse(a.opens_at)-Date.parse(b.opens_at));
+  const rows=all.slice(today.open?0:1,today.open?3:4); if(!rows.length)return '';
+  return '<section class="om-upcoming"><h2>Up next</h2>'+rows.map(m=>'<div class="om-event-row om-event-row--'+m.type+'"><span class="om-event-stripe" aria-hidden="true"></span><div><strong>'+esc(m.label)+'</strong><time datetime="'+esc(m.opens_at)+'">'+esc(m.opens||fmtTime(m.opens_at))+' · room time</time></div></div>').join('')+'</section>';
+}
+export function renderToday(state, nowMs) {
+  const summaries = (state.messages || []).filter(m => m.kind === 'meeting-summary');
+  const viewer = state.viewer || {};
+  const feed = summaries.length
+    ? summaries.map(m => renderMessage(state, m, { nowMs })).join('')
+    : emptyLine('No meeting summaries yet. Closed meetings appear here.');
   return (
-    `<div class="page-head">` +
-    `<div><p class="eyebrow">${esc(`${greet}, ${viewer.name}`)} · ${esc(state.today?.days_label || '')}</p>` +
-    `<h1>${esc(state.room?.name || 'Room')}, live</h1>` +
-    `<p>${esc(notesText)}${esc(state.room?.instructions || 'Welcome to the room.')}</p></div>` +
-    `<button type="button" class="btn btn-sm btn-soft" id="meeting-history-open" data-action="meeting-history-open">Meeting history</button>` +
-    `</div>` +
-    renderNowCard(state, nowMs) +
-    `<section class="panel feed-panel" aria-label="Room feed">` +
-    `<div class="panel-head"><h2>Room feed</h2><span class="eyebrow">${plural(messages.length, 'message')}</span></div>` +
-    pinnedBar +
-    `<div class="feed">${feed}</div>` +
-    renderComposer(state) +
-    `</section>`
+    '<section class="om-work-page om-meetings-page"><div class="om-work-head"><h1>Meetings</h1><button type="button" class="om-work-primary" aria-label="Open meeting history" title="Meeting history" id="meeting-history-open" data-action="meeting-history-open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></svg></button></div>'+
+    meetingWeek(state,nowMs)+renderNowCard(state, nowMs)+meetingUpcoming(state,nowMs)+
+    '<div class="om-meeting-links"><button type="button" class="btn btn-ghost" data-action="meeting-history-open">Meeting history <span aria-hidden="true">›</span></button>'+
+    (viewer.role === 'owner' ? '<button type="button" class="btn btn-ghost" data-action="tab" data-tab="settings" data-open-section="checkins">Weekly schedule <span aria-hidden="true">›</span></button>' : '')+
+    '</div><details class="om-meeting-summaries"><summary>Meeting summaries ('+esc(summaries.length)+')</summary><div class="feed">'+feed+'</div></details></section>'
   );
 }
 
@@ -451,41 +469,11 @@ export function renderToday(state, nowMs) {
 export function renderContext(state, nowMs) {
   const t = state.today || {};
   const open = t.open;
-  const next = findNext(state, nowMs);
   const viewer = state.viewer || {};
 
-  // Pulse
-  let pulseHtml = '';
-  let presenceNames = [];
-  let presenceLabel = 'Here now';
-  if (open && open.kind === 'meeting') {
-    const names = open.here || [];
-    presenceNames = names.length ? names : (t.here_now || []).map((h) => h.name);
-    presenceLabel = names.length ? 'In the meeting' : 'Here now';
-    pulseHtml =
-      `<div class="pulse-line"><span class="pulse-mark is-open" aria-hidden="true"></span><div class="pulse-main">` +
-      `<strong>${esc(open.name)} · ${esc(leftLabel(open.closes_at, nowMs))}</strong>` +
-      `<span>Ends ${esc(open.closes)} · ${(open.updates || []).length} ${plural((open.updates || []).length, 'update')}${open.started_by ? ` · started by ${esc(open.started_by)}` : ''}</span>` +
-      `</div></div>`;
-  } else if (open && open.kind === 'checkin') {
-    presenceNames = open.came || [];
-    presenceLabel = 'Checked in';
-    pulseHtml =
-      `<div class="pulse-line"><span class="pulse-mark is-open" aria-hidden="true"></span><div class="pulse-main">` +
-      `<strong>Check-in open · ${esc(leftLabel(open.closes_at, nowMs))}</strong>` +
-      `<span>Closes ${esc(open.closes)} · ${presenceNames.length} here · ${(open.updates || []).length} ${plural((open.updates || []).length, 'update')}</span>` +
-      `</div></div>`;
-  } else {
-    presenceNames = (t.here_now || []).map((h) => h.name);
-    pulseHtml =
-      `<div class="pulse-line"><span class="pulse-mark is-idle" aria-hidden="true"></span><div class="pulse-main">` +
-      `<strong>Between sessions</strong>` +
-      `<span>${next ? `Next: ${esc(next.label)} at ${esc(next.time)} (${esc(countdown(next.opens_at, nowMs))})` : 'Nothing else scheduled today'}</span>` +
-      `</div></div>`;
-  }
-  const presence = presenceNames.length
-    ? `<div class="presence" aria-label="${esc(presenceLabel)}">` + presenceNames.map((n) => `<span class="person-chip"><span class="person-here-dot" aria-hidden="true"></span>${esc(n)}</span>`).join('') + `</div>`
-    : `<p class="ctx-empty">${open ? 'No one has joined yet.' : 'Nobody is marked here right now.'}</p>`;
+  // Native here_now is room presence, never inferred meeting attendance.
+  const presenceNames = actualNames(Array.isArray(t.here_now)?t.here_now.map(h=>h.name):null);
+  const presence = participantRow('Here in room',presenceNames,'Nobody is marked here right now.','Room presence unavailable.');
 
   // Post update
   let updateBody = '';
@@ -502,7 +490,7 @@ export function renderContext(state, nowMs) {
           `<div class="update-item"><div class="update-head"><strong>${esc(u.author)}</strong><time datetime="${esc(u.at)}">${esc(fmtTime(u.at))}</time></div><p>${esc(u.body)}</p></div>`).join('') + `</div>`
         : `<p class="ctx-empty update-empty">No updates yet. Say what you're on.</p>`);
   } else {
-    updateBody = `<p class="ctx-empty">Updates open while a meeting or check-in is running.${next ? ` Next: ${esc(next.label)} at ${esc(next.time)}.` : ''}</p>`;
+    updateBody = `<p class="ctx-empty">Updates open while a meeting or check-in is running.</p>`;
   }
 
   // Agenda
@@ -538,9 +526,9 @@ export function renderContext(state, nowMs) {
     : `<p class="ctx-empty">No open tasks. Add one in Tasks.</p>`;
 
   return (
-    `<section class="ctx-card" aria-label="Room pulse">` +
-    `<div class="ctx-title"><span>Room pulse</span><span>${esc(t.zone_name || '')}</span></div>` +
-    pulseHtml + `<div class="presence-label">${esc(presenceLabel)}</div>` + presence +
+    `<section class="ctx-card" aria-label="Room presence">` +
+    '<div class="ctx-title"><span>Room presence</span></div>' +
+    presence + '<p class="small p81-presence-note">Room presence is not meeting attendance.</p>' +
     `</section>` +
 
     `<section class="ctx-card" aria-label="Post update">` +
@@ -559,7 +547,7 @@ export function renderContext(state, nowMs) {
     `</section>` +
 
     `<section class="ctx-card" aria-label="Up next tasks">` +
-    `<div class="ctx-title"><span>Up next</span><button type="button" class="ctx-link" data-action="tab" data-tab="tasks">All tasks →</button></div>` +
+    `<div class="ctx-title"><span>Current assignments</span><button type="button" class="ctx-link" data-action="tab" data-tab="tasks">All tasks →</button></div>` +
     mini +
     `</section>`
   );

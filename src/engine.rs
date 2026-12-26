@@ -421,9 +421,18 @@ impl Engine {
             .map(|s| s.to_string())
             .unwrap_or_else(|| format!("or_{}", random_hex(16)));
         let now = self.now_iso();
+        // The owner insert already belongs to create_room. Dedicated agents
+        // get an atomic registration transport cut even on the ordinary
+        // add-member path, before any subsequent room messages can arrive.
+        let tx=if kind=="agent" && crate::agent_notifications::AVAILABLE && self.conn.is_autocommit(){
+            Some(Transaction::new_unchecked(&self.conn,TransactionBehavior::Immediate).map_err(db_err)?)
+        }else{None};
         self.conn.execute("INSERT INTO members (id, room_id, name, kind, vendor, app, good_at, api_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![id, room_id, clean, kind, vendor, app, good_at, key, now]).map_err(db_err)?;
-        Ok(self.get_member(&id)?.unwrap())
+        if kind=="agent" {self.notification_registration_in_tx(room_id,&id,"registration")?;}
+        let result=self.get_member(&id)?.ok_or_else(||not_found("Member unavailable."))?;
+        if let Some(tx)=tx{tx.commit().map_err(db_err)?;}
+        Ok(result)
     }
 
     pub fn add_human_guest(&self, room_id: &str, actor_id: &str, name: &str, good_at: &str) -> AResult<(Member, String)> {
@@ -487,10 +496,27 @@ impl Engine {
             return Err(bad("Send a settings object."));
         }
         let now = self.now();
+        // The optional editor baseline is checked in the same write transaction
+        // as the change. Existing clients without a baseline remain compatible.
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate).map_err(db_err)?;
         let room = self.get_room_by_id(room_id)?.ok_or_else(|| not_found("Room not found."))?;
         let prior_checkins = self.get_checkin_config(room_id)?;
         let prior_meetings = self.get_meeting_schedule(room_id)?;
         let field = |key| patch.get(key).filter(|value| !value.is_null());
+        if patch.get("expected_checkins").is_some() || patch.get("expected_timezone").is_some() {
+            let expected = field("expected_checkins")
+                .filter(|v| v.is_object() && ["on","first","last","every","minutes","days"].iter().all(|key| v.get(*key).is_some()))
+                .ok_or_else(|| bad("Expected check-ins must be a complete saved configuration."))?;
+            let expected_tz = field("expected_timezone").and_then(Value::as_str)
+                .ok_or_else(|| bad("Expected timezone is required with expected check-ins."))?;
+            let normalized = validate_checkins(expected,&default_checkins()).map_err(bad)?;
+            if normalized != prior_checkins || expected_tz != room.timezone {
+                return Err(conflict("Check-in settings or timezone changed since you began editing. Reload the saved settings and review the new plan."));
+            }
+            if field("checkins").is_none() {
+                return Err(bad("Expected check-ins apply only to a check-in settings edit."));
+            }
+        }
         let checkins = field("checkins").map(|value| {
             if !value.is_object() || value.get("on").is_some_and(|on| !on.is_null() && !on.is_boolean()) {
                 return Err(bad("Send a check-ins object with a boolean on setting."));
@@ -516,7 +542,6 @@ impl Engine {
         let checkins_changed = checkins.as_ref().is_some_and(|c| c != &prior_checkins);
         let meetings_changed = meetings.as_ref().is_some_and(|m| m != &prior_meetings);
         let behaviour_changed = meeting_end.is_some_and(|mode| mode != room.meeting_end);
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate).map_err(db_err)?;
         if checkins_changed || meetings_changed || timezone_changed {
             // Server-owned reconciliation times live with the existing room
             // preferences. The public normalized check-in shape strips them.
@@ -843,6 +868,21 @@ impl Engine {
                     )
                     .optional()
                     .map_err(db_err)?;
+                // Older builds folded a midnight close onto the opening date.
+                // Correct only the exact legacy value on a still-upcoming,
+                // currently scheduled slot before its first transition.
+                // Active/finished rows remain authoritative historical data.
+                if *m + minutes == 1440 {
+                    if let Some((rid, status)) = &existing {
+                        if status == "upcoming" {
+                            let legacy_close = iso(zoned_to_utc(&day, 0, &tz));
+                            self.conn.execute(
+                                "UPDATE checkin_runs SET closes_at=? WHERE id=? AND status='upcoming' AND closes_at=?",
+                                params![iso_c, rid, legacy_close],
+                            ).map_err(db_err)?;
+                        }
+                    }
+                }
                 // Only one check-in can occupy a time range. A retained
                 // open or finished old slot wins over a new overlapping slot.
                 let data_overlap: bool = if now >= oa && now < ca {
@@ -1115,6 +1155,13 @@ impl Engine {
     fn format_message_with_reactions(
         &self, m: &RawMessage, viewer_id: Option<&str>, page_rows: Option<&[(String,String,String)]>,
     ) -> AResult<Value> {
+        // A private attachment projection may contain its file name even in the
+        // ordinary text caption. Require the exact viewer here as defense in
+        // depth, in addition to the authorized history/read call sites.
+        if m.kind=="attachment" && !viewer_id.is_some_and(|viewer|
+            self.validate_conversation(&m.room_id,viewer,&m.conversation,None).is_ok()) {
+            return Err(not_found("No message with that id."));
+        }
         let deleted = m.deleted_at.is_some();
         let mut out = Map::new();
         out.insert("id".into(), json!(m.id));
@@ -1139,6 +1186,9 @@ impl Engine {
         out.insert("project".into(), json!(m.project));
         if deleted {
             return Ok(Value::Object(out));
+        }
+        if let Some(attachment) = self.chat_attachment_metadata(m, viewer_id)? {
+            out.insert("attachment".into(), attachment);
         }
         let (reactions, your_reactions) = match page_rows {
             Some(rows) => Self::reaction_projection(rows, viewer_id),
@@ -1796,6 +1846,10 @@ impl Engine {
             "server_time": iso(now), "viewer": viewer_v, "room": room, "today": today, "settings": settings,
             "messages": msgs, "pins": pins, "tasks": tasks, "requests": requests, "scheduled": scheduled, "files": files,
             "private_reminders": reminders, "private_reminders_available": reminders_available,
+            "chat_attachments_available": cfg!(not(feature="sqlite-sqlcipher")),
+            "voice_notes_available": crate::voice_notes::AVAILABLE,
+            "agent_notifications_available": crate::agent_notifications::AVAILABLE,
+            "agent_notification_statuses": self.agent_notification_statuses(room_id,&viewer)?,
             "reactions_allowed": REACTION_EMOJI, "demo": false,
         }))
     }
@@ -2257,6 +2311,10 @@ impl Engine {
         if conv == "room" {
             return Ok("room".into());
         }
+        if crate::chat_groups::is_group(conv) {
+            self.group_visible(room_id,member_id,conv)?;
+            return Ok(conv.to_string());
+        }
         let rest = conv
             .strip_prefix("dm:")
             .ok_or_else(|| bad("Conversation must be \"room\" or a direct message."))?;
@@ -2330,6 +2388,7 @@ impl Engine {
         if explicit.is_some_and(|id|id!=conv) {
             return Err(bad("The conversation and direct recipient do not match."));
         }
+        self.require_group_post(room_id,member_id,&conv)?;
         let poll = self.normalize_poll(body.get("poll"))?;
         let mut body_text = jstr(body, "text").trim().to_string();
         if let Some(p) = &poll {
@@ -2357,6 +2416,9 @@ impl Engine {
             Some(clean_project.chars().take(40).collect::<String>())
         };
         let kind_raw = jstr(body, "kind");
+        if kind_raw.chars().take(20).collect::<String>()=="attachment" {
+            return Err(bad("Use the conversation attachment send operation."));
+        }
         let kind = if kind_raw.is_empty() || kind_raw == "chat" {
             "chat".to_string()
         } else {
@@ -2475,9 +2537,14 @@ impl Engine {
         Ok(out)
     }
     /// Oldest-first, non-mutating delivery of only incoming room chat and the
-    /// current member's DMs. Match a DM's canonical conversation exactly.
+    /// current member's DMs and explicitly joined groups/channels.
     pub fn wait_messages(&self, room_id: &str, member_id: &str, after: i64) -> AResult<Vec<Value>> {
         self.ensure_member(room_id, member_id)?;
+        let group_guard=if crate::chat_groups::schema_available(&self.conn).map_err(db_err)? {
+            " OR EXISTS (SELECT 1 FROM chat_group_members gm JOIN chat_groups g
+                ON g.room_id=gm.room_id AND g.conversation=gm.conversation
+                WHERE gm.room_id=?1 AND gm.member_id=?2 AND gm.conversation=msg.conversation)"
+        } else { "" };
         let sql = format!(
             "SELECT {} FROM messages AS msg
              WHERE msg.room_id = ?1 AND msg.id > ?3 AND msg.deleted_at IS NULL
@@ -2488,7 +2555,7 @@ impl Engine {
                  AND msg.conversation = CASE WHEN sender.id < ?2
                      THEN 'dm:' || sender.id || '|' || ?2
                      ELSE 'dm:' || ?2 || '|' || sender.id END
-             ))
+             ){group_guard})
              ORDER BY msg.id ASC LIMIT 50",
             Self::MSG_COLS
         );
@@ -2523,7 +2590,12 @@ impl Engine {
     }
     pub(crate) fn visible_message_row(&self, room_id: &str, member_id: &str, id: i64) -> AResult<RawMessage> {
         let row = self.message_row(room_id, id)?;
-        self.validate_conversation(room_id, member_id, &row.conversation, None)?;
+        let access=self.validate_conversation(room_id, member_id, &row.conversation, None);
+        if row.kind=="attachment" {
+            access.map_err(|_|not_found("No message with that id."))?;
+        } else {
+            access?;
+        }
         Ok(row)
     }
     pub fn edit_message(
@@ -2541,6 +2613,7 @@ impl Engine {
         if row.author_id.as_deref() != Some(member_id) {
             return Err(forbidden("You can only edit your own messages."));
         }
+        self.require_group_post(room_id,member_id,&row.conversation)?;
         let body = require_text(text, "A message", 1, 8000)?;
         self.conn
             .execute(
@@ -2552,14 +2625,18 @@ impl Engine {
         self.format_message(&self.get_message(row.id)?.unwrap(), Some(member_id))
     }
     pub fn delete_message(&self, room_id: &str, member_id: &str, id: i64) -> AResult<Value> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate).map_err(db_err)?;
         let member = self.ensure_member(room_id, member_id)?;
         let row = self.visible_message_row(room_id, member_id, id)?;
         if row.deleted_at.is_some() {
             return Ok(json!({"ok": true, "already": true, "id": row.id}));
         }
-        if row.author_id.as_deref() != Some(member_id) && member.kind != "owner" {
+        let moderator = if crate::chat_groups::is_group(&row.conversation) {
+            self.group_manager(room_id,member_id,&row.conversation)?
+        } else { member.kind == "owner" };
+        if row.author_id.as_deref() != Some(member_id) && !moderator {
             return Err(forbidden(
-                "Only the author or the room owner can delete a message.",
+                "Only the author or the conversation moderator can delete a message.",
             ));
         }
         self.conn
@@ -2568,6 +2645,8 @@ impl Engine {
                 params![self.now_iso(), row.id],
             )
             .map_err(db_err)?;
+        self.reclaim_chat_attachment(&row)?;
+        tx.commit().map_err(db_err)?;
         Ok(json!({"ok": true, "id": row.id}))
     }
     pub fn react(&self, room_id: &str, member_id: &str, id: i64, emoji: &str) -> AResult<Value> {
@@ -2617,6 +2696,10 @@ impl Engine {
         let row = self.visible_message_row(room_id, member_id, id)?;
         if row.deleted_at.is_some() {
             return Err(not_found("That message was deleted."));
+        }
+        if crate::chat_groups::is_group(&row.conversation)
+            && !self.group_manager(room_id,member_id,&row.conversation)? {
+            return Err(forbidden("Only the group or channel creator may pin messages."));
         }
         self.conn
             .execute(
@@ -2744,6 +2827,9 @@ impl Engine {
         if source.deleted_at.is_some() {
             return Err(not_found("That message was deleted."));
         }
+        if source.kind=="attachment" {
+            return Err(bad("Attachments cannot be forwarded. Download and explicitly attach a new file to the intended destination."));
+        }
         let clean_to = to.trim();
         if clean_to.is_empty() {
             return Err(bad("Say who to forward it to, or \"room\"."));
@@ -2777,24 +2863,38 @@ impl Engine {
         q: &str,
         conv_in: &str,
         limit: i64,
+        before: Option<i64>,
     ) -> AResult<Value> {
         let conv = self.validate_conversation(room_id, viewer_id, conv_in, None)?;
         let term = require_text(Some(&json!(q)), "A search term", 1, 120)?;
         let lim = limit.clamp(1, 50);
+        // As a bound (not a lookup), a cursor remains usable if that message is
+        // deleted between pages. The index on (room_id, conversation, id) can
+        // seek directly to this range instead of rescanning previous pages.
+        let upper = match before {
+            Some(n) if n > 0 => n - 1,
+            Some(_) => return Err(bad("before must be a positive message ID.")),
+            None => i64::MAX,
+        };
         let esc = term
             .replace('\\', "\\\\")
             .replace('%', "\\%")
             .replace('_', "\\_");
-        let sql = format!("SELECT {} FROM messages WHERE room_id = ? AND conversation = ? AND deleted_at IS NULL AND text LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT ?", Self::MSG_COLS);
+        let sql = format!("SELECT {} FROM messages WHERE room_id = ? AND conversation = ? AND id <= ? AND deleted_at IS NULL AND text LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT ?", Self::MSG_COLS);
         let mut st = self.conn.prepare(&sql).map_err(db_err)?;
-        let rows: Vec<RawMessage> = st
-            .query_map(params![room_id, conv, format!("%{}%", esc), lim], |r| self.message_from_row(r))
+        let mut rows: Vec<RawMessage> = st
+            .query_map(params![room_id, conv, upper, format!("%{}%", esc), lim + 1], |r| self.message_from_row(r))
             .map_err(db_err)?.collect::<rusqlite::Result<_>>().map_err(db_err)?;
-        let mut messages: Vec<Value> = Vec::new();
+        // Only another visible, literal match warrants offering another page.
+        let next_before = if rows.len() > lim as usize {
+            rows.pop();
+            rows.last().map(|r| r.id)
+        } else { None };
+        let mut messages = Vec::with_capacity(rows.len());
         for r in &rows {
             messages.push(self.format_message(r, Some(viewer_id))?);
         }
-        Ok(json!({"query": term, "conversation": conv, "messages": messages}))
+        Ok(json!({"query": term, "conversation": conv, "messages": messages, "next_before": next_before}))
     }
     pub fn mark_read(
         &self,
@@ -3342,17 +3442,20 @@ impl Engine {
         member_id: &str,
         text: Option<&Value>,
     ) -> AResult<Value> {
+        let tx = Transaction::new_unchecked(&self.conn,TransactionBehavior::Immediate).map_err(db_err)?;
         let member = self.ensure_member(room_id, member_id)?;
         let body = require_text(text, "A request", 1, 2000)?;
         let now = self.now_iso();
-        self.conn.execute("INSERT INTO messages (room_id, conversation, author_id, author_name, text, kind, created_at) VALUES (?, 'room', ?, ?, ?, 'request', ?)",
+        tx.execute("INSERT INTO messages (room_id, conversation, author_id, author_name, text, kind, created_at) VALUES (?, 'room', ?, ?, ?, 'request', ?)",
             params![room_id, member_id, member.name, body, now]).map_err(db_err)?;
-        let mid = self.conn.last_insert_rowid();
-        self.conn.execute("INSERT INTO requests (message_id, room_id, status, taken_by, taken_by_name, note, created_at, updated_at) VALUES (?, ?, 'open', NULL, NULL, '', ?, ?)",
+        let mid = tx.last_insert_rowid();
+        tx.execute("INSERT INTO requests (message_id, room_id, status, taken_by, taken_by_name, note, created_at, updated_at) VALUES (?, ?, 'open', NULL, NULL, '', ?, ?)",
             params![mid, room_id, now, now]).map_err(db_err)?;
-        self.conn.execute("UPDATE members SET last_seen_at = ?, active_at = ? WHERE id = ? AND room_id = ?", params![now, now, member_id, room_id]).map_err(db_err)?;
+        tx.execute("UPDATE members SET last_seen_at = ?, active_at = ? WHERE id = ? AND room_id = ?", params![now, now, member_id, room_id]).map_err(db_err)?;
         let msg = self.format_message(&self.get_message(mid)?.unwrap(), Some(member_id))?;
-        Ok(json!({"request": self.request_row(room_id, mid)?, "message": msg}))
+        let request=self.request_row(room_id, mid)?;
+        tx.commit().map_err(db_err)?;
+        Ok(json!({"request": request, "message": msg}))
     }
     pub fn take_request(
         &self,
@@ -3828,6 +3931,7 @@ impl Engine {
             "UPDATE members SET api_key=? WHERE room_id=? AND id=?",
             params![key, room_id, target.id],
         ).map_err(db_err)?;
+        self.notification_registration_in_tx(room_id,&target.id,"credential_reissued")?;
         // Revoke that agent's active handoff reservations without altering the task,
         // its checkpoint/review, or the next claim epoch.
         let released = tx.execute(
@@ -3869,6 +3973,163 @@ mod tests {
         let e = Engine::new(":memory:", offset).unwrap();
         seed_demo(&e, e.now(), "Asia/Kolkata").unwrap();
         e
+    }
+
+    #[test]
+    fn search_cursor_finds_original_decision_without_scope_drift_or_offset_skips() {
+        let e = Engine::new(":memory:", 0).unwrap();
+        let (room, owner) = e.create_room(None, "Archive", "UTC", "Owner").unwrap();
+        let (peer, _) = e.add_human_guest(&room.id, &owner.id, "Reader", "").unwrap();
+        let (other, _) = e.add_human_guest(&room.id, &owner.id, "Colleague", "").unwrap();
+        let (outside, outsider) = e.create_room(None, "Other room", "UTC", "Other owner").unwrap();
+        let literal = r"10%_\";
+        let post = |text: &str| e.post_message(&room.id, &owner.id, &json!({"text":text}))
+            .unwrap()["id"].as_i64().unwrap();
+        let search = |before| e.search_messages(&room.id, &peer.id, literal, "room", 2, before).unwrap();
+        fn ids(page: &Value) -> Vec<i64> {
+            page["messages"].as_array().unwrap().iter().map(|m| m["id"].as_i64().unwrap()).collect()
+        }
+
+        let original = post(&format!("{literal} original decision"));
+        post(r"10AX\ not the literal"); // % and _ are not patterns.
+        post(r"10%X\ not the literal");
+        post(r"10%_ different ending");
+        let followup = post(&format!("{literal} follow-up"));
+        let removed = post(&format!("{literal} withdrawn"));
+        e.delete_message(&room.id, &owner.id, removed).unwrap();
+        let private = e.dm(&room.id, &owner.id, &json!({"to":other.id, "text":literal})).unwrap();
+        let dm = private["conversation"].as_str().unwrap();
+        e.post_message(&outside.id, &outsider.id, &json!({"text":literal})).unwrap();
+        let update = post(&format!("{literal} later status"));
+        let latest = post(&format!("{literal} recent update"));
+
+        let first = search(None);
+        assert_eq!(ids(&first), [latest, update]);
+        assert_eq!(first["query"], literal);
+        assert_eq!(first["conversation"], "room");
+        assert_eq!(first["next_before"], update);
+
+        post(&format!("{literal} concurrent arrival"));
+        e.delete_message(&room.id, &owner.id, update).unwrap();
+        let last = search(first["next_before"].as_i64());
+        assert_eq!(ids(&last), [followup, original]);
+        assert_eq!(last.get("next_before"), Some(&Value::Null)); // Exactly two, no dead-end page.
+        assert!(ids(&search(Some(original))).is_empty());
+        assert_eq!(search(Some(1)).get("next_before"), Some(&Value::Null));
+        for n in [0, -1, i64::MIN] {
+            assert_eq!(e.search_messages(&room.id, &peer.id, literal, "room", 2, Some(n)).unwrap_err().status, 400);
+        }
+
+        assert_eq!(e.search_messages(&room.id, &peer.id, literal, dm, 2, Some(latest)).unwrap_err().status, 403);
+        let mine = e.search_messages(&room.id, &other.id, literal, dm, 2, Some(latest)).unwrap();
+        assert_eq!(ids(&mine), [private["id"].as_i64().unwrap()]);
+        assert_eq!(mine.get("next_before"), Some(&Value::Null));
+        assert!(e.search_messages(&room.id, &outsider.id, literal, "room", 2, Some(latest)).is_err());
+    }
+
+    #[test]
+    fn search_cursor_honors_existing_cap_and_pages_through_fifty_results() {
+        let e = Engine::new(":memory:", 0).unwrap();
+        let (room, owner) = e.create_room(None, "Long history", "UTC", "Owner").unwrap();
+        let ids: Vec<i64> = (0..51).map(|i| {
+            e.post_message(&room.id, &owner.id, &json!({"text":format!("weekly status {i}")}))
+                .unwrap()["id"].as_i64().unwrap()
+        }).collect();
+        let search = |limit, before| e.search_messages(&room.id, &owner.id, "weekly status", "room", limit, before).unwrap();
+        let page = search(i64::MAX, None);
+        let got: Vec<i64> = page["messages"].as_array().unwrap().iter().map(|m| m["id"].as_i64().unwrap()).collect();
+        assert_eq!(got, ids[1..].iter().rev().copied().collect::<Vec<_>>());
+        assert_eq!(page["next_before"], ids[1]);
+        let last = search(50, page["next_before"].as_i64());
+        assert_eq!(last["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(last["messages"][0]["id"], ids[0]);
+        assert_eq!(last.get("next_before"), Some(&Value::Null));
+        let one = search(0, None);
+        assert_eq!(one["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(one["next_before"], ids[50]);
+    }
+
+    // Use a fixed clock with a real in-memory native SQLite engine (no mocked scheduler).
+    #[test]
+    fn midnight_checkin_native_lifecycle_and_legacy_upcoming_repair() {
+        for (tz, anchor, opening, closing, historical_midnight) in [
+            ("UTC", "2026-12-18T22:00:00Z", "2026-12-18T23:50:00Z", "2026-12-19T00:00:00Z", "2026-12-18T00:00:00Z"),
+            ("Asia/Kolkata", "2026-12-18T16:30:00Z", "2026-12-18T18:20:00Z", "2026-12-18T18:30:00Z", "2026-12-17T18:30:00Z"),
+        ] {
+            for single in [false, true] {
+                let fixed = parse_iso(anchor).unwrap();
+                let mut e = Engine::new(":memory:", (fixed - Utc::now()).num_milliseconds()).unwrap();
+                let (room, owner) = e.create_room(None, "Synthetic midnight", tz, "Owner").unwrap();
+                let plan = if single {
+                    json!({"on":true,"first":"23:50","last":"23:55","every":1,"minutes":10,"days":[5]})
+                } else {
+                    json!({"on":true,"first":"23:30","last":"23:50","every":1.0/3.0,"minutes":10,"days":[5]})
+                };
+                e.update_settings(&room.id, &json!({"meetings":[],"checkins":plan})).unwrap();
+                let oa = parse_iso(opening).unwrap();
+                let ca = parse_iso(closing).unwrap();
+                let old_close = iso(parse_iso(historical_midnight).unwrap());
+                let (id, status, original_close): (i64,String,String) = e.conn.query_row(
+                    "SELECT id,status,closes_at FROM checkin_runs WHERE room_id=? AND opens_at=?",
+                    params![room.id,iso(oa)], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+                ).unwrap();
+                assert_eq!(status,"upcoming");
+                assert_eq!(original_close,iso(ca),"{tz}, single={single}");
+                // Simulate only the exact legacy anomaly on an existing future row.
+                e.conn.execute("UPDATE checkin_runs SET closes_at=? WHERE id=?",params![old_close,id]).unwrap();
+                if !single {
+                    let normal_close: String=e.conn.query_row(
+                        "SELECT closes_at FROM checkin_runs WHERE room_id=? AND opens_at=?",
+                        params![room.id,iso(oa-Duration::minutes(20))], |r|r.get(0)
+                    ).unwrap();
+                    assert_eq!(normal_close,iso(oa-Duration::minutes(10)));
+                }
+                // Historical completed records with impossible timestamps are deliberately not rewritten.
+                let prior_open=iso(oa-Duration::days(7));
+                let prior_close=iso(parse_iso(historical_midnight).unwrap()-Duration::days(7));
+                e.conn.execute(
+                    "INSERT INTO checkin_runs(room_id,day,opens_at,closes_at,opens_label,closes_label,status,closed_at,created_at)
+                     VALUES(?, '2026-12-11', ?, ?, '11:50 PM','12:00 AM','skipped',?,?)",
+                    params![room.id,prior_open,prior_close,prior_close,prior_open]
+                ).unwrap();
+                let history_id=e.conn.last_insert_rowid();
+                e.tick(fixed,true).unwrap();
+                let repaired:(i64,String,String)=e.conn.query_row(
+                    "SELECT id,status,closes_at FROM checkin_runs WHERE room_id=? AND opens_at=?",
+                    params![room.id,iso(oa)],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+                ).unwrap();
+                assert_eq!(repaired,(id,"upcoming".into(),iso(ca)));
+                let projected=e.get_checkins_state(&room.id,fixed,None).unwrap();
+                let last=projected["today"].as_array().unwrap().last().unwrap();
+                assert_eq!(last["closes_at"],iso(ca));
+                assert_eq!(last["closes"],"12:00 AM");
+                e.tick(oa,true).unwrap();
+                let mid=oa+Duration::minutes(5);
+                e.offset_ms=(mid-Utc::now()).num_milliseconds();
+                let checked=e.check_in(&room.id,&owner.id,"Synthetic attendance").unwrap();
+                assert_eq!(checked["run_id"],id);
+                assert_eq!(checked["already"],false);
+                let again=e.check_in(&room.id,&owner.id,"Synthetic attendance").unwrap();
+                assert_eq!(again["already"],true);
+                let state=e.get_checkins_state(&room.id,mid,None).unwrap();
+                assert_eq!(state["open"]["id"],id);
+                assert_eq!(state["open"]["minutes_left"],5);
+                e.tick(ca-Duration::seconds(1),true).unwrap();
+                let still_open:String=e.conn.query_row("SELECT status FROM checkin_runs WHERE id=?",params![id],|r|r.get(0)).unwrap();
+                assert_eq!(still_open,"open");
+                e.tick(ca,true).unwrap();
+                let closed:(String,String)=e.conn.query_row(
+                    "SELECT status,closed_at FROM checkin_runs WHERE id=?",params![id],|r|Ok((r.get(0)?,r.get(1)?))
+                ).unwrap();
+                assert_eq!(closed,("done".into(),iso(ca)));
+                let count:i64=e.conn.query_row("SELECT COUNT(*) FROM checkin_presence WHERE run_id=?",params![id],|r|r.get(0)).unwrap();
+                assert_eq!(count,1);
+                let history:(String,String,String)=e.conn.query_row(
+                    "SELECT status,closes_at,closed_at FROM checkin_runs WHERE id=?",params![history_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+                ).unwrap();
+                assert_eq!(history,("skipped".into(),prior_close.clone(),prior_close));
+            }
+        }
     }
 
     #[test]
@@ -4064,8 +4325,8 @@ mod tests {
     fn seeded_demo_is_a_live_morning() {
         let e = demo_engine();
         let room = e.get_room_by_code("r7e3a91c4b2d0").unwrap().unwrap();
-        let example_owner = e.find_member(&room.id, "Alex").unwrap().unwrap();
-        let st = e.get_state(&room.id, &example_owner.id, e.now()).unwrap();
+        let maya = e.find_member(&room.id, "Maya").unwrap().unwrap();
+        let st = e.get_state(&room.id, &maya.id, e.now()).unwrap();
         assert_eq!(st["today"]["open"]["kind"], "checkin");
         assert_eq!(st["today"]["open"]["closes"], "10:10 AM");
         assert_eq!(st["today"]["here_now"].as_array().unwrap().len(), 2);
@@ -4076,7 +4337,7 @@ mod tests {
         assert!(st["today"]["last_closed"]["summary"]
             .as_str()
             .unwrap()
-            .contains("Blair (Codex): has active work on the board; Casey (Claude Code): has active work on the board"));
+            .contains("Atlas (Codex): has active work on the board; Nova (Claude Code): has active work on the board"));
         let closed = st["today"]["meetings"]
             .as_array()
             .unwrap()

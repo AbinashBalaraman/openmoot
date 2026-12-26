@@ -208,6 +208,7 @@ CREATE TABLE IF NOT EXISTS task_chat_sources (
   room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
   message_id INTEGER NOT NULL CHECK(message_id > 0)
 );
+CREATE INDEX IF NOT EXISTS idx_task_chat_source_message ON task_chat_sources(room_id,message_id);
 
 -- The linked update remains the only copy of its content.
 CREATE TABLE IF NOT EXISTS task_meeting_sources (
@@ -511,6 +512,10 @@ pub(crate) fn initialize_stock_schema(conn: &rusqlite::Connection) -> rusqlite::
     use rusqlite::{Transaction, TransactionBehavior};
     // Refuse a partial reviewed store before changing its journal or creating objects.
     crate::review_schema::present(conn,"main")?;
+    crate::chat_groups::verify_schema(conn)?;
+    crate::chat_attachments::verify_schema(conn)?;
+    crate::voice_notes::verify_schema(conn)?;
+    crate::agent_notifications::verify_schema(conn)?;
     let ddl=SCHEMA.split_once("PRAGMA foreign_keys = ON;").ok_or(rusqlite::Error::InvalidQuery)?.1;
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
     let tx=Transaction::new_unchecked(conn,TransactionBehavior::Immediate)?;

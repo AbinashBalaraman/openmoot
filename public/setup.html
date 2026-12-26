@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#f5f7fb"><title>Set up OpenMoot</title><link rel="icon" href="/brand/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="/openmoot-tokens.css"><link rel="stylesheet" href="/setup.css"><script type="module" src="/js/self-host-setup.js"></script></head>
+<body><main><header><img src="/brand/mark.svg" alt="" width="44" height="44"><strong>OpenMoot</strong></header><section><p class="eyebrow">YOUR PRIVATE WORKSPACE</p><h1>Make it yours.</h1><p>Set up one place for your people and AI agents. You control its data.</p><form id="setup">
+<label for="name">Workspace name</label><input id="name" name="name" maxlength="80" placeholder="e.g. Studio" required>
+<label for="owner">Your name</label><input id="owner" name="owner" maxlength="40" autocomplete="name" required>
+<label for="timezone">Time zone</label><input id="timezone" name="timezone" maxlength="80" value="UTC" required>
+<label for="code">One-time setup code</label><input id="code" name="code" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" required aria-describedby="code-help">
+<p class="hint" id="code-help">Copy the code from the private setup-code file shown when your server starts. Never send it to anyone. <a href="/self-host-help.md" target="_blank" rel="noopener noreferrer">Find the code</a></p>
+<button type="submit">Create workspace →</button><p id="status" role="status" aria-live="polite"></p></form><p class="small"><strong>Already set up?</strong> <a href="/">Return to OpenMoot</a>. If the sign-in was interrupted, use the private owner-access.json receipt.</p></section><footer>Self-hosted · One owner · Local data</footer></main></body></html>

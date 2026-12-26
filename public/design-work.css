@@ -1,0 +1,403 @@
+/* Reference-driven Meetings, Tasks, Files and agent setup. Real native actions. */
+[data-om-design] .om-work-page{max-width:780px;width:100%;margin-inline:auto;color:var(--om-ink);padding:0 0 24px;min-width:0;display:grid;align-content:start;gap:16px}
+[data-om-design] .om-work-page h1,[data-om-design] .om-work-page h2,[data-om-design] .om-work-page h3{font-family:var(--om-display);letter-spacing:-.025em;line-height:1.18;margin:0;color:var(--om-ink)}
+[data-om-design] .om-work-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+[data-om-design] .om-work-head h1{font-size:clamp(1.75rem,4vw,2.125rem);font-weight:750}
+[data-om-design] .om-work-page h2{font-size:1.25rem;font-weight:700}
+[data-om-design] .om-work-page .om-work-primary{display:grid;place-items:center;flex:none;width:44px;height:44px;background:var(--om-accent);color:var(--om-on-accent);border:0;border-radius:12px;padding:10px}
+[data-om-design] .om-work-primary svg,[data-om-design] .om-file-thumb svg{width:24px;height:24px}
+[data-om-design] .om-work-primary:focus-visible,[data-om-design] .om-work-page button:focus-visible,[data-om-design] .om-work-page summary:focus-visible{outline:3px solid var(--om-focus);outline-offset:2px}
+[data-om-design] .om-work-page summary{min-height:44px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:650;padding:8px 0}
+[data-om-design] .om-work-page summary:after{content:'›';font-size:1.4rem}
+[data-om-design] .om-work-page details[open]>summary:after{transform:rotate(90deg)}
+[data-om-design] .om-work-page .btn{min-height:44px;white-space:normal}
+[data-om-design] .om-task-filters{display:flex;border-bottom:1px solid var(--om-line)}
+[data-om-design] .om-task-filters button{flex:1;background:transparent;border:0;border-bottom:3px solid transparent;color:var(--om-muted);font:600 .94rem var(--om-font);min-height:48px;cursor:pointer}
+[data-om-design] .om-task-filters button.is-active{color:var(--om-accent-text);border-color:var(--om-accent)}
+[data-om-design] .om-review-feature,[data-om-design] #design-review-preview:not([hidden]){position:relative;background:var(--om-review);color:var(--om-review-ink);border-radius:16px;padding:16px;min-width:0}
+[data-om-design] #design-review-preview[hidden]{display:none}
+[data-om-design] .om-review-feature img,[data-om-design] #design-review-preview img{float:right;width:38%;max-width:148px;height:auto;margin-left:8px}
+[data-om-design] .om-review-feature .btn,[data-om-design] #design-review-preview .btn{min-height:44px}
+[data-om-design] .om-review-queue-opener{justify-self:start}
+[data-om-design] .om-tasks-page .task-board{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+[data-om-design] .om-tasks-page .task-col{background:none;border:0;padding:0;box-shadow:none;display:block;min-width:0}
+[data-om-design] .om-tasks-page .task-col-head{padding:0 0 8px;border:0;display:flex;align-items:center;gap:8px;justify-content:flex-start}
+[data-om-design] .om-tasks-page .task-col-head h3{font-size:1.2rem}
+[data-om-design] .om-tasks-page .task-col-head .task-count{color:var(--om-muted);background:var(--om-subtle);font-size:.75rem}
+[data-om-design] .om-tasks-page .task-card{border:0;border-bottom:1px solid var(--om-line);background:transparent;box-shadow:none;border-radius:0;padding:12px 0;margin:0;min-width:0}
+[data-om-design] .om-task-row{display:flex;align-items:center;gap:12px;min-width:0}
+[data-om-design] .om-task-status{height:22px;width:22px;display:grid;place-items:center;flex:none;border:1.8px solid var(--om-control);border-radius:999px;color:var(--om-muted);font-weight:800}
+[data-om-design] .om-task-status--done{background:var(--om-accent);border-color:var(--om-accent);color:var(--om-on-accent)}
+[data-om-design] .om-task-status--cancelled{background:var(--om-subtle);color:var(--om-muted)}
+[data-om-design] .om-task-status--stuck{color:var(--om-danger);border-color:var(--om-danger)}
+[data-om-design] .om-task-main{flex:1;min-width:0}
+[data-om-design] .om-task-row .task-title{font-size:1rem;font-weight:700;color:var(--om-ink);overflow-wrap:anywhere;line-height:1.35}
+[data-om-design] .om-task-row .task-meta{font-size:.85rem;color:var(--om-muted);margin:2px 0 0;gap:6px}
+[data-om-design] .om-task-row .badge{background:transparent;border:0;padding:0;color:inherit;font-weight:500}
+[data-om-design] .om-task-details{margin-inline-start:34px}
+[data-om-design] .om-task-details .task-actions{display:flex;gap:6px;flex-wrap:wrap}
+[data-om-design] .om-task-details .task-actions .btn{padding:8px 10px;font-size:.81rem}
+[data-om-design] .om-work-tools,.om-work-page .handoff-queue-summary{background:var(--om-subtle);border:0;padding:0 12px;border-radius:12px;box-shadow:none}
+[data-om-design] .om-work-page .handoff-queue-summary{padding:12px}
+[data-om-design] .om-work-page .workspace-tools{border:0;padding:0;background:transparent;box-shadow:none}
+[data-om-design] .om-files-page .workspace-tool-row{display:grid;grid-template-columns:minmax(0,1fr)}
+[data-om-design] .om-files-page .workspace-tool-row input{min-height:48px;background:var(--om-subtle);border-color:transparent;border-radius:12px;color:var(--om-ink)}
+[data-om-design] .om-files-page .workspace-tool-row select{min-height:44px;border-radius:12px}
+[data-om-design] .om-file-recent{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+[data-om-design] .om-file-recent-wrap[hidden],[data-om-design] .om-file-recent[hidden]{display:none}
+[data-om-design] .om-recent-card{display:grid;min-width:0;text-align:left;background:transparent;border:0;color:var(--om-ink);padding:0;gap:4px;cursor:pointer;font-family:inherit}
+[data-om-design] .om-recent-card strong,.om-file-copy .file-name{min-width:0;overflow-wrap:anywhere}
+[data-om-design] .om-recent-card>span:last-child{font-size:.8rem;color:var(--om-muted)}
+[data-om-design] .om-file-thumb{aspect-ratio:1.45;display:grid;place-content:center;justify-items:center;gap:8px;background:var(--om-selected);color:var(--om-accent-text);border-radius:12px;font-weight:700}
+[data-om-design] .om-recent-card:nth-child(even) .om-file-thumb{background:var(--om-review);color:var(--om-review-ink)}
+[data-om-design] .om-file-thumb svg{width:40px;height:40px}
+[data-om-design] .om-files-page .file-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
+[data-om-design] .om-files-page .file-card{display:flex;align-items:center;gap:12px;border:0;border-bottom:1px solid var(--om-line);padding:10px 0;background:none;box-shadow:none;border-radius:0}
+[data-om-design] .om-files-page .file-card[hidden]{display:none}
+[data-om-design] .om-files-page .visual-file-icon{width:44px;height:44px;display:grid;place-items:center;flex:none;border-radius:12px;background:var(--om-selected);color:var(--om-accent-text)}
+[data-om-design] .om-files-page .visual-file-icon svg{width:24px;height:24px}
+[data-om-design] .om-file-copy{flex:1;min-width:0}
+[data-om-design] .om-file-copy .file-meta{font-size:.78rem;color:var(--om-muted);line-height:1.35;overflow-wrap:anywhere}
+[data-om-design] .om-files-page .file-actions{margin:0}
+[data-om-design] .om-files-page .file-actions .btn{background:transparent;color:var(--om-accent-text);border:0}
+[data-om-design] .om-week-context{font-size:.8rem;color:var(--om-muted);padding-bottom:8px}
+[data-om-design] .om-week-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+[data-om-design] .om-week-days time{min-width:0;display:grid;justify-items:center;gap:4px;padding:10px 2px;background:var(--om-subtle);border-radius:10px;font-size:.78rem;color:var(--om-ink)}
+[data-om-design] .om-week-days strong{font-size:1rem}
+[data-om-design] .om-week-days .om-week-current{background:var(--om-accent);color:var(--om-on-accent)}
+[data-om-design] .om-meetings-page .now-card{padding:0;border:0;border-radius:16px;background:var(--om-subtle);color:var(--om-ink);box-shadow:none}
+[data-om-design] .om-meetings-page .now-inner{padding:16px;min-width:0;border:0;position:relative;background:transparent}
+[data-om-design] .om-meetings-page .om-meeting-live{background:var(--om-accent);color:var(--om-on-accent)}
+[data-om-design] .om-meetings-page .om-meeting-live h2,[data-om-design] .om-meetings-page .om-meeting-live h3,[data-om-design] .om-meetings-page .om-meeting-live .p81-session-state,[data-om-design] .om-meetings-page .om-meeting-live .now-sub,[data-om-design] .om-meetings-page .om-meeting-live .p81-update-count,[data-om-design] .om-meetings-page .om-meeting-live .p81-people-label,[data-om-design] .om-meetings-page .om-meeting-live .p81-person-names{color:var(--om-on-accent)}
+[data-om-design] .om-meetings-page .om-meeting-art{float:right;width:35%;max-width:180px;height:auto;margin:0 0 8px 8px}
+[data-om-design] .om-meetings-page .om-meeting-live .now-actions{clear:both;display:flex;flex-wrap:wrap;gap:8px}
+[data-om-design] .om-meetings-page .om-meeting-live .now-actions .btn-primary{background:white;color:#2147D8;border-color:white;width:100%;font-weight:700}
+[data-om-design] .om-meetings-page .om-meeting-live .now-actions .btn:not(.btn-primary){background:transparent;color:var(--om-on-accent);border:1px solid currentColor}
+[data-om-design] .om-meetings-page .om-meeting-live .p81-live-dot{background:#78E7B3}
+[data-om-design] .om-meetings-page .om-meeting-live .p81-progress{accent-color:white;background:rgb(255 255 255 / 28%)}
+[data-om-design] .om-meetings-page .om-meeting-live .p81-progress::-webkit-progress-bar{background:rgb(255 255 255 / 28%)}
+[data-om-design] .om-meetings-page .om-meeting-live .p81-progress::-webkit-progress-value{background:white}
+[data-om-design] .om-meetings-page .om-meeting-live .p81-progress::-moz-progress-bar{background:white}
+[data-om-design] .om-meetings-page .om-meeting-live .p81-meeting-screen{color:var(--om-ink);background:var(--om-surface);border-radius:12px;margin-top:12px;padding:0 12px}
+[data-om-design] .om-meeting-links{display:grid}
+[data-om-design] .om-meeting-links .btn{border:0;border-block-start:1px solid var(--om-line);border-radius:0;display:flex;justify-content:space-between;color:var(--om-ink);padding-inline:0;text-align:left}
+[data-om-design] .om-upcoming:empty{display:none}
+[data-om-design] .om-event-row{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--om-line);padding:12px 0;min-height:68px}
+[data-om-design] .om-event-stripe{height:36px;width:5px;background:var(--om-nila);border-radius:8px;flex:none}
+[data-om-design] .om-event-row--checkin .om-event-stripe{background:var(--om-mira)}
+[data-om-design] .om-event-row strong{display:block;color:var(--om-ink);overflow-wrap:anywhere}
+[data-om-design] .om-event-row time{display:block;font-size:.85rem;color:var(--om-muted)}
+[data-om-design] .bot-sheet{max-width:520px;width:100%;color:var(--om-ink);background:var(--om-surface)}
+[data-om-design] .bot-sheet-body{display:grid;gap:12px;min-width:0}
+[data-om-design] .bot-sheet-head{display:flex;justify-content:start;padding:0}
+[data-om-design] .bot-sheet-close{min-width:44px;min-height:44px;color:var(--om-muted);background:transparent}
+[data-om-design] .om-setup-art{width:min(100%,240px);height:auto;margin-inline:auto;display:block}
+[data-om-design] .bot-sheet h2{font-family:var(--om-display);font-size:2rem;line-height:1.15;letter-spacing:-.035em;margin:0}
+[data-om-design] .bot-provider-choices{display:grid;padding:0;border:0;gap:0;min-width:0}
+[data-om-design] .bot-provider-choices legend{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+[data-om-design] .bot-provider-card{position:relative;display:grid;grid-template-columns:42px minmax(0,1fr) 18px;gap:10px;align-items:center;border:0;border-bottom:1px solid var(--om-line);border-radius:0;min-height:58px;background:transparent;padding:8px 0;cursor:pointer}
+[data-om-design] .bot-provider-card input{position:absolute;opacity:0;width:1px;height:1px}
+[data-om-design] .bot-provider-card:has(input:checked){background:var(--om-selected);border-radius:10px;padding-inline:8px}
+[data-om-design] .bot-provider-card:has(input:focus-visible){outline:3px solid var(--om-focus)}
+[data-om-design] .om-provider-icon{width:42px;height:42px;display:grid;place-items:center;border-radius:10px;background:var(--om-review);color:var(--om-review-ink);font-size:1.3rem;font-weight:700}
+[data-om-design] .om-provider-icon-1{background:#ffe5cb;color:#874800}
+[data-om-design] .om-provider-icon-2{background:var(--om-selected);color:var(--om-accent-text)}
+[data-om-design] .om-provider-icon-3{background:var(--om-subtle);color:var(--om-ink)}
+[data-om-design] .om-provider-arrow{font-size:1.5rem;color:var(--om-muted)}
+[data-om-design] .om-bot-confirm{display:grid;gap:12px}
+[data-om-design] .bot-sheet [hidden]{display:none!important}
+[data-om-design] .bot-sheet .btn{min-height:44px}
+[data-om-design] .ck-weekly-total{font-weight:700;color:var(--om-ink)}
+@media(max-width:599px){
+ [data-om-design] .bot-sheet{border-radius:0!important;min-height:100dvh;max-height:100dvh;width:100%;overflow:auto;margin:0;padding:16px;box-sizing:border-box}
+ [data-om-design] .bot-sheet-backdrop{padding:0!important;align-items:stretch}
+ [data-om-design] .om-work-page{gap:14px}
+}
+@media(min-width:900px){[data-om-design] .om-file-thumb{aspect-ratio:2.2}}
+@media(max-width:359px){[data-om-design] .om-meetings-page .om-meeting-art{width:30%}[data-om-design] .om-files-page .file-actions .btn{padding-inline:5px}[data-om-design] .om-task-details{margin-inline-start:0}}
+[data-om-design] .om-file-filters{display:flex;gap:7px;min-width:0;margin:0;padding:0;border:0;overflow:auto}
+[data-om-design] .om-file-filter{flex:1;position:relative;min-width:max-content;cursor:pointer}
+[data-om-design] .om-file-filter input{position:absolute;width:1px;height:1px;opacity:0}
+[data-om-design] .om-file-filter span{min-height:44px;display:grid;place-items:center;padding:0 12px;border-radius:999px;background:var(--om-subtle);font-size:.875rem;color:var(--om-ink)}
+[data-om-design] .om-file-filter input:checked+span{background:var(--om-selected);color:var(--om-accent-text);font-weight:700}
+[data-om-design] .om-file-filter input:focus-visible+span{outline:3px solid var(--om-focus);outline-offset:-3px}
+[data-om-design] .om-file-advanced summary{font-size:.8rem;color:var(--om-muted);min-height:44px}
+[data-om-design] .om-meetings-page .om-meeting-live .p81-meeting-screen{padding:12px}
+[data-om-design] .om-meetings-page .om-meeting-live .p81-meeting-screen h3{color:var(--om-ink)}
+[data-om-design] .om-review-attention-row{border:0;border-bottom:1px solid var(--om-line);background:var(--om-review);padding:16px;border-radius:12px}
+[data-om-design] .om-review-attention-row h4{font-family:var(--om-display);font-size:1.15rem;color:var(--om-ink)}
+[data-om-design] .om-review-attention-row p{color:var(--om-muted)}
+[data-om-design] .om-attachments-modal .update-list{display:grid;gap:0}
+[data-om-design] .om-attachment-row{padding:10px 0;border:0;border-bottom:1px solid var(--om-line);border-radius:0;background:transparent}
+[data-om-design] .om-attachment-row .update-head{display:flex;align-items:center;gap:10px}
+[data-om-design] .om-attachment-row .attachment-name{flex:1;min-width:0;overflow-wrap:anywhere}
+[data-om-design] .om-attachment-type{display:grid;place-items:center;min-width:42px;height:44px;background:var(--om-selected);color:var(--om-accent-text);border-radius:10px;font-size:.68rem;font-weight:700}
+[data-om-design] .om-upload-status{padding:10px;background:var(--om-selected);color:var(--om-accent-text);border-radius:10px}
+
+html[data-om-design] #design-review-preview:not([hidden]){
+ display:grid;grid-template-columns:minmax(0,1fr) clamp(2.5rem,15%,6rem);gap:.45rem 1rem;
+ padding:1rem 1.15rem;border:0;border-radius:var(--om-radius-card);background:var(--om-review);color:var(--om-ink);
+}
+#design-review-preview .om-review-label{font-size:.875rem;font-weight:650;color:var(--om-review-ink)}
+#design-review-preview .om-review-title{margin:0;font:750 1.2rem/1.26 var(--om-display);overflow-wrap:anywhere;grid-column:1}
+#design-review-preview .om-review-meta{grid-column:1;font-size:.875rem;color:var(--om-muted);margin:0}
+#design-review-preview .om-review-art{grid-column:2;grid-row:1/4;max-width:100%;max-height:5.5rem;align-self:center}
+#design-review-preview .om-review-action{grid-column:1/-1;min-height:44px;background:var(--om-accent);color:var(--om-on-accent);border:0;border-radius:var(--om-radius-control);font-weight:650}
+[data-om-design] .om-file-conflict{border:1px solid var(--om-control);border-radius:16px;background:var(--om-subtle);color:var(--om-ink);padding:14px;display:grid;min-width:0;gap:12px}
+[data-om-design] .om-file-conflict h3,[data-om-design] .om-file-conflict h4{font-family:var(--om-display);margin:0;color:var(--om-ink)}
+[data-om-design] .om-file-conflict h3{font-size:1.13rem}
+[data-om-design] .om-file-conflict p{color:var(--om-muted);margin:0;overflow-wrap:anywhere}
+[data-om-design] .om-file-conflict-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+[data-om-design] .om-file-conflict-comparison[hidden],[data-om-design] .om-file-conflict button[hidden]{display:none}
+[data-om-design] .om-file-conflict-revision{min-width:0;padding:10px;background:var(--om-surface);border:1px solid var(--om-line);border-radius:12px}
+[data-om-design] .om-file-conflict-revision pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;line-height:1.45;font:inherit;color:var(--om-ink);margin:8px 0 0}
+[data-om-design] .om-file-conflict .btn{min-height:44px;white-space:normal}
+@media(max-width:599px){[data-om-design] .om-file-conflict-comparison{grid-template-columns:minmax(0,1fr)}}
+/* Override retained P8 card selectors only on the redesigned Meetings route. */
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live.now-card{background:var(--om-accent);color:var(--om-on-accent);border:0;border-radius:16px;padding:0;box-shadow:none}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .now-inner{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;position:relative;padding:16px;background:transparent}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .om-meeting-art{position:absolute;top:15px;right:13px;width:33%;max-width:145px;height:auto;margin:0;float:none;pointer-events:none}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live h2{color:var(--om-on-accent);font-family:var(--om-display);font-size:clamp(1.3rem,4vw,1.65rem);font-weight:750;line-height:1.16;letter-spacing:-.025em;max-width:65%;margin:0;overflow-wrap:anywhere}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-session-state{color:var(--om-on-accent);background:transparent;padding:0;max-width:64%;width:max-content;font-size:.81rem}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .now-sub{color:var(--om-on-accent);max-width:64%}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live :is(.p81-time-row strong,.p81-time-row span,.p81-no-time,.p81-people-label,.p81-people-label strong,.p81-person-names,.p81-update-count,.p81-people .small,.now-actions .small){color:var(--om-on-accent)}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-progress{width:100%;margin-top:5px;border:0}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-live-dot{background:#78E7B3}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .now-actions{display:flex;flex-wrap:wrap;gap:8px;padding:0;margin-top:3px}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .now-actions .btn-primary{background:white;color:#2147D8;border-color:white;width:100%;font-weight:700}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .now-actions .btn:not(.btn-primary){background:transparent;color:var(--om-on-accent);border:1px solid currentColor}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-meeting-screen{color:var(--om-ink);background:var(--om-surface);border:0;border-radius:12px;padding:12px;margin:6px 0 0}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-meeting-screen :is(h3,p,label){color:var(--om-ink)}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live :focus-visible{outline:3px solid white;outline-offset:2px}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-meeting-screen :focus-visible{outline-color:var(--om-focus)}
+/* Put the real work ahead of management controls; the + header still opens Add task. */
+html[data-om-design] #app[data-tab="tasks"] #main .om-tasks-page{display:flex;flex-direction:column;align-items:stretch}
+html[data-om-design] #app[data-tab="tasks"] #main .om-work-head{order:0}
+html[data-om-design] #app[data-tab="tasks"] #main .om-task-filters{order:1}
+html[data-om-design] #app[data-tab="tasks"] #main #design-review-preview{order:2}
+html[data-om-design] #app[data-tab="tasks"] #main .task-board{order:3}
+html[data-om-design] #app[data-tab="tasks"] #main .om-review-queue-opener{order:4;align-self:start}
+html[data-om-design] #app[data-tab="tasks"] #main .om-work-tools{order:5}
+html[data-om-design] #app[data-tab="tasks"] #main .handoff-queue-summary{order:6}
+html[data-om-design] #app[data-tab="tasks"] #main .add-panel{order:7}
+html[data-om-design] #app[data-tab="tasks"] #main #design-review-preview:not([hidden]){grid-template-columns:minmax(0,1fr) clamp(3.5rem,30%,8.5rem)}
+html[data-om-design] #app[data-tab="tasks"] #main #design-review-preview .om-review-art{width:100%;height:auto;max-height:100px;max-width:100%;margin:0;float:none;align-self:center}
+html[data-om-design] #app[data-tab="tasks"] #main .task-card{border:0;border-bottom:1px solid var(--om-line);background:transparent;box-shadow:none;border-radius:0;padding:12px 0}
+html[data-om-design] #app[data-tab="tasks"] #main .task-col{padding:0;background:transparent;box-shadow:none;border:0}
+html[data-om-design] #app[data-tab="tasks"] #main .om-work-tools .workspace-tools{background:transparent;border:0;box-shadow:none;padding:0}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-people-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-person-names{flex:1 1 124px;min-width:0;max-width:100%;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.35;color:var(--om-on-accent)}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-avatars{flex:0 0 auto;max-width:100%}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-name-disclosure{min-width:0;color:var(--om-on-accent);font-size:.875rem}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-name-disclosure summary{color:inherit;min-height:44px;padding:4px 0}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-name-disclosure ul{margin:0;padding:0 0 0 18px;display:grid;gap:4px;overflow-wrap:anywhere}
+html[data-om-design] #app[data-tab="files"] #main .om-files-page .workspace-tools{background:transparent;padding:0;border:0;box-shadow:none;gap:4px}
+html[data-om-design] #app[data-tab="files"] #main .om-files-page .workspace-tool-row{display:grid;gap:8px}
+html[data-om-design] #app[data-tab="files"] #main .om-files-page .workspace-search-field label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+html[data-om-design] #app[data-tab="files"] #main .om-files-page .workspace-search-field input{padding:10px 14px;min-height:48px;border:0;background:var(--om-subtle);font-size:1rem}
+html[data-om-design] #app[data-tab="files"] #main .om-files-page .workspace-result{margin:0;color:var(--om-muted);font-size:.75rem}
+html[data-om-design] #app[data-tab="files"] #main .om-file-utilities{gap:8px;margin-top:8px;display:flex;flex-wrap:wrap}
+html[data-om-design] #app[data-tab="files"] #main .om-file-recent-wrap h2{margin-bottom:8px}
+html[data-om-design] #app[data-tab="files"] #main .om-file-recent{margin-top:0}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live details.p81-meeting-screen{padding:0 12px}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live details.p81-meeting-screen[open]{padding-bottom:12px}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live details.p81-meeting-screen>summary{min-height:44px;color:var(--om-ink);font-weight:700}
+
+/* The portal sits outside the signed-in workspace. Its primary actions must
+   follow the same resolved accent as the composer and work views. */
+html[data-om-design] #modal-root[data-om-design][data-moot-mode] :is(.bot-sheet,.modal) .btn-primary {
+  background:var(--om-accent);color:var(--om-on-accent);border-color:var(--om-accent);
+}
+html[data-om-design] #modal-root[data-om-design][data-moot-mode] :is(.bot-sheet,.modal) .btn-primary:hover:not(:disabled) {
+  background:var(--om-accent-hover);color:var(--om-on-accent);border-color:var(--om-accent-hover);
+}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-name-disclosure>summary.p81-people-row{
+ display:flex;align-items:center;justify-content:flex-start;gap:8px;min-height:44px;padding:0;flex-wrap:wrap
+}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-name-disclosure>summary:after{font-size:1.2rem;margin-inline-start:auto}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-view-names{font-size:.875rem;flex:0 1 auto;min-width:0;color:var(--om-on-accent)}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-name-disclosure[open]>summary:after{transform:rotate(90deg)}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-meeting-screen .om-meeting-secondary .btn{min-height:44px;background:var(--om-subtle);color:var(--om-ink);border:1px solid var(--om-control)}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live details.p81-meeting-screen>summary{min-height:44px;padding:8px 0;color:var(--om-accent-text)}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live details.p81-meeting-screen:not([open]){background:transparent;color:var(--om-on-accent);padding:0;margin:0}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live details.p81-meeting-screen:not([open])>summary{color:var(--om-on-accent)}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-session-time{gap:4px}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-progress{margin-top:3px}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .p81-people{gap:2px}
+html[data-om-design] #app[data-tab="today"] #main .om-meeting-live .now-inner{gap:6px}
+html[data-om-design] #app[data-tab="files"] #main .om-file-recent-wrap{margin-bottom:16px}
+
+/* Existing meeting update and agenda forms, now reachable within Meetings. */
+[data-om-design] .om-meetings-page .ctx-card{background:var(--om-surface);border:1px solid var(--om-line);border-radius:14px;box-shadow:none;padding:14px;min-width:0;}
+[data-om-design] .om-meetings-page .ctx-title{font-family:var(--om-font);font-size:.92rem;font-weight:650;letter-spacing:0;text-transform:none;color:var(--om-ink);}
+[data-om-design] .om-meetings-page :is(.update-form,.agenda-add){align-items:end;}
+[data-om-design] .om-meetings-page .update-form{border-color:var(--om-line);}
+[data-om-design] .om-meetings-page .agenda-add input{flex:1;min-width:0;min-height:44px;}
+[data-om-design] .om-meetings-page .agenda-add .btn{min-height:44px;}
+
+/* Context screens retain the existing actions and storage: placement, labels
+   and hit areas make their intent clear on a phone. */
+html[data-om-design] #app[data-state="ready"]:not([data-thread-shell="1"])>.topbar{gap:8px;padding:4px 16px}
+html[data-om-design] #app[data-state="ready"]:not([data-thread-shell="1"]) .topbar-room{flex:1;align-items:center;gap:6px;min-width:0}
+html[data-om-design] #app[data-state="ready"] .om-work-back{display:grid;place-items:center;min-width:44px;padding:0}
+.om-work-back svg,.om-dialog-close svg{width:20px;height:20px}
+.om-work-title{font:650 1rem/1.3 var(--om-font);color:var(--om-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-om-design] #app[data-tab="more"] #main{width:100%;max-width:660px;padding:0 16px 32px}
+.om-preferences{width:100%;color:var(--om-ink);font:400 1rem/1.45 var(--om-font)}
+.om-preferences .om-identity{padding:18px 4px 6px}
+.om-preferences .om-identity h1{font:700 1.25rem/1.3 var(--om-font);letter-spacing:-.03em;margin:0;color:var(--om-ink);overflow-wrap:anywhere}
+.om-identity p{font-size:.875rem;color:var(--om-muted);margin:2px 0 0;overflow-wrap:anywhere}
+.om-pref-group{margin:18px 0 0}
+.om-pref-group h2{color:var(--om-muted);font:650 .8125rem/1.4 var(--om-font);margin:0 6px 6px;letter-spacing:normal}
+.om-pref-list,.om-pref-controls,.om-account-rows{background:var(--om-subtle);border-radius:14px;overflow:hidden}
+.om-pref-list .om-pref-row,.om-account-rows button{display:grid;grid-template-columns:24px minmax(0,1fr) 16px;align-items:center;text-align:start;gap:10px;min-height:50px;width:100%;margin:0;padding:8px 14px;border:0;border-radius:0;background:transparent;color:var(--om-ink);font:650 .9375rem/1.4 var(--om-font);cursor:pointer}
+.om-pref-list .om-pref-row+.om-pref-row,.om-account-rows button+button{border-top:1px solid var(--om-line)}
+.om-pref-row .icon,.om-account-rows button>svg{width:20px;height:20px;color:var(--om-muted)}
+.om-pref-row .om-row-arrow,.om-account-rows button>svg:last-child{justify-self:end;width:16px;color:var(--om-muted)}
+.om-pref-row .om-row-arrow{font:400 1.35rem/1 var(--om-font)}
+.om-pref-list .om-pref-row:hover,.om-account-rows button:hover{background:var(--om-selected)}
+.om-pref-controls{padding:12px 14px}
+.om-pref-note{color:var(--om-muted);font:.8125rem/1.5 var(--om-font);margin:0 0 10px}
+.om-pref-note:last-child{margin:9px 0 0}
+.om-pref-note:empty{display:none}
+.om-pref-options{min-width:0;border:0;padding:0;margin:10px 0 0}
+.om-pref-options legend{font:650 .875rem/1.4 var(--om-font);padding:0 0 7px;color:var(--om-ink)}
+.om-pref-options-grid{display:grid;gap:3px}
+.om-pref-options-grid.is-mode{grid-template-columns:repeat(3,minmax(0,1fr));border-radius:11px;padding:3px;background:var(--om-surface)}
+.om-pref-options-grid.is-accent{grid-template-columns:repeat(4,minmax(0,1fr))}
+.om-pref-option{position:relative;display:grid;cursor:pointer;margin:0;min-width:0}
+.om-pref-option>input{appearance:none;position:absolute;inset:0;width:100%;height:100%;min-height:44px;opacity:0;margin:0;cursor:pointer}
+.om-choice-face{display:flex;align-items:center;justify-content:center;gap:5px;border-radius:8px;padding:5px 3px;min-height:44px;font:600 .8125rem/1.2 var(--om-font);color:var(--om-muted);text-align:center;pointer-events:none}
+.is-accent .om-choice-face{flex-direction:column;min-height:58px}
+.om-pref-option input:checked+.om-choice-face{background:var(--om-selected);color:var(--om-accent-text)}
+.om-pref-option input:focus-visible+.om-choice-face,.om-pref-row:focus-visible,.om-account-rows button:focus-visible{outline:2px solid var(--om-focus);outline-offset:-3px}
+.om-swatch{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid rgb(0 0 0 / 20%)}
+.om-swatch.is-ocean{background:#3057ed}.om-swatch.is-green{background:#087654}.om-swatch.is-plum{background:#743dbb}.om-swatch.is-amber{background:#995200}
+.om-pref-option input:checked+.om-choice-face .om-swatch:after{content:"✓";color:#fff;font-weight:800}
+.om-account-summary{display:flex;align-items:center;gap:12px;padding:4px 6px 16px;font-family:var(--om-font)}
+.om-account-summary>div{display:grid;min-width:0}.om-account-summary strong,.om-account-summary small{overflow-wrap:anywhere}
+.om-account-summary small{font-size:.8125rem;color:var(--om-muted)}
+.om-account-rows,.om-contextual-dialog,.om-contextual-dialog>form{min-width:0}
+html[data-om-design] #modal-root .modal:has(.om-contextual-dialog){width:min(460px,calc(100vw - 32px));max-width:100%;box-sizing:border-box}
+html[data-om-design] #modal-root .om-dialog-close{border:0;background:transparent;color:var(--om-muted);width:44px;height:44px;display:grid;place-items:center;border-radius:50%;cursor:pointer}
+html[data-om-design] #modal-root .om-dialog-close:hover{background:var(--om-subtle)}
+html[data-om-design] #modal-root .om-contextual-dialog #moot-contact-invite{display:grid;align-items:stretch;gap:8px}
+html[data-om-design] #modal-root #moot-contact-invite :is(input,select,button[type=submit]){box-sizing:border-box;width:100%;min-width:0;min-height:44px}
+html[data-om-design] #modal-root #moot-contact-invite p{margin-block:4px;color:var(--om-muted)}
+html[data-om-design] #modal-root #moot-contact-invite [role=status]:empty{display:none}
+@media (forced-colors:active){.om-pref-option input:checked+.om-choice-face{outline:2px solid SelectedItem}.om-pref-option input:focus-visible+.om-choice-face{outline:3px dashed Highlight}}
+html[data-om-design] #app[data-tab="people"] #main{box-sizing:border-box;width:100%;max-width:660px;padding:12px 16px 32px}
+.om-directory{font:400 1rem/1.45 var(--om-font);color:var(--om-ink)}
+.om-directory-invite{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0 21px}
+.om-directory-invite button{min-height:44px}
+.om-directory h2{font:650 1rem/1.4 var(--om-font);margin:14px 0 4px;letter-spacing:-.02em;color:var(--om-ink)}
+.om-directory-list h2 span{background:var(--om-subtle);font-size:.75rem;color:var(--om-muted);border-radius:1em;padding:3px 8px;vertical-align:middle}
+.om-person{position:relative;padding:14px 0;border-bottom:1px solid var(--om-line)}
+.om-person-summary{display:flex;align-items:flex-start;gap:12px;padding-inline-end:43px}
+.om-person-copy{min-width:0;display:grid;gap:2px;overflow-wrap:anywhere}
+.om-person-copy h3{margin:0;color:var(--om-ink);font:650 1rem/1.35 var(--om-font)}
+.om-person-copy :is(span,small,p),.om-directory-link small{margin:0;color:var(--om-muted);font:400 .8125rem/1.4 var(--om-font)}
+.om-person-copy p{margin-block-start:5px;font-size:.875rem}
+.om-person-actions summary,.om-directory-link,.om-directory-access>details>summary{cursor:pointer;min-height:44px}
+.om-person-actions summary{position:absolute;inset-block-start:7px;inset-inline-end:0;display:grid;place-items:center;list-style:none;border-radius:8px;width:44px;color:var(--om-muted);font:700 1.15rem/1 system-ui}
+.om-person-actions summary::-webkit-details-marker{display:none}
+.om-person-actions[open] summary{background:var(--om-selected);color:var(--om-accent-text)}
+.om-person-actions>div{display:flex;flex-wrap:wrap;gap:5px;padding-top:8px}
+.om-person-actions button{min-height:44px}
+.om-directory-access{padding-top:6px}
+.om-directory-link,.om-directory-access>details>summary{color:var(--om-ink);background:none;border:0;border-bottom:1px solid var(--om-line);width:100%;border-radius:0;padding:12px 2px;text-align:start}
+.om-directory-link{display:flex;align-items:center;justify-content:space-between;gap:8px;font:650 .9375rem/1.4 var(--om-font)}
+.om-directory-link>span:first-child{display:grid;gap:2px}
+.om-directory-access>details>summary{font:650 .9375rem/1.5 var(--om-font)}
+
+/* Workspace settings are a directory first. The same authoritative editors appear on demand. */
+.om-settings{width:min(100%,720px);margin:0 auto;padding:0 0 32px;color:var(--om-ink)}
+.om-settings-head p{margin:0 0 12px;color:var(--om-muted);font:600 .875rem/1.5 var(--om-font);overflow-wrap:anywhere}
+.om-setting-list{background:var(--om-subtle);border-radius:14px;overflow:hidden}
+.om-setting+.om-setting{border-top:1px solid var(--om-line)}
+.om-setting>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;min-height:64px;cursor:pointer;color:var(--om-ink)}
+.om-setting>summary::-webkit-details-marker{display:none}
+.om-setting>summary strong,.om-setting>summary small{display:block;overflow-wrap:anywhere}
+.om-setting>summary strong{font:650 .98rem/1.4 var(--om-font)}
+.om-setting>summary small,.om-setting-body>section>p{font:.855rem/1.45 var(--om-font);color:var(--om-muted)}
+.om-setting>summary i{font:normal 1.4rem/1 var(--om-font);color:var(--om-muted)}
+.om-setting[open]>summary i{transform:rotate(90deg)}
+.om-setting>summary:focus-visible{outline:2px solid var(--om-focus);outline-offset:-3px}
+.om-setting>summary[data-edited] strong:after{content:' •';color:var(--om-accent-text)}
+.om-setting-body{padding:0 15px 16px}
+html[data-om-design] #app[data-tab="settings"] .om-setting-body>.settings-card{margin:0;border:0;border-radius:0;box-shadow:none;background:transparent;padding:0}
+.om-setting-body>.settings-card>h2,.om-setting-body>.ck-card>.ck-card-head{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0}
+.om-setting-body :is(input,textarea,select){max-width:100%}
+.om-setting-body button:not([hidden]){min-height:44px}
+
+/* Task directory: the default surface is for finding and choosing work, not
+   for exposing every available administrative action on every single row. */
+html[data-om-design] #app[data-tab="tasks"] #main .om-tasks-page{display:flex;flex-direction:column;gap:8px;max-width:760px;margin:0 auto}
+html[data-om-design] #app[data-tab="tasks"] #main .om-tasks-page>*{order:initial}
+html[data-om-design] #app[data-tab="tasks"] #main .om-tasks-toolbar{display:grid;grid-template-columns:minmax(0,1fr) 44px;grid-template-areas:"search add";gap:10px;align-items:start}
+html[data-om-design] #app[data-tab="tasks"] #main .om-work-tools{grid-area:search;min-width:0;padding:0;background:transparent}
+html[data-om-design] #app[data-tab="tasks"] #main .workspace-search-field label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+html[data-om-design] #app[data-tab="tasks"] #main .workspace-search-field input{padding:10px 14px;min-height:44px;border:0;border-radius:12px;background:var(--om-subtle);font-size:1rem}
+html[data-om-design] #app[data-tab="tasks"] #main .workspace-tool-row{display:block}
+html[data-om-design] #app[data-tab="tasks"] #main .workspace-result{font-size:.78rem;color:var(--om-muted);margin:2px 0 0}
+html[data-om-design] #app[data-tab="tasks"] #main .om-work-primary{grid-area:add;width:44px;height:44px;border-radius:50%}
+html[data-om-design] #app[data-tab="tasks"] #main .om-task-filters{margin:0;gap:4px;padding:3px;border:0;border-radius:12px;background:var(--om-subtle)}
+html[data-om-design] #app[data-tab="tasks"] #main .om-task-filters button{min-height:44px;border:0;border-radius:9px;font-size:.9rem}
+html[data-om-design] #app[data-tab="tasks"] #main .om-task-filters .is-active{background:var(--om-surface);color:var(--om-ink)}
+.om-task-utilities{display:flex;gap:12px;flex-wrap:wrap}
+html[data-om-design] #app[data-tab="tasks"] #main .om-task-utilities button{background:transparent;color:var(--om-accent-text);border:0;min-height:44px;padding:0 6px;font:600 .85rem var(--om-font);cursor:pointer}
+html[data-om-design] #app[data-tab="tasks"] #main .task-board{grid-template-columns:minmax(0,1fr);gap:17px}
+html[data-om-design] #app[data-tab="tasks"] #main .task-col-head{margin:0;padding:4px 0;justify-content:flex-start;gap:7px}
+html[data-om-design] #app[data-tab="tasks"] #main .task-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:0 8px;padding:4px 0}
+html[data-om-design] #app[data-tab="tasks"] #main .task-card[hidden]{display:none}
+.om-task-fold{min-width:0}
+html[data-om-design] #app[data-tab="tasks"] #main .om-task-fold>summary{min-height:58px;cursor:pointer;list-style:none;padding:5px 2px;box-sizing:border-box;gap:8px}
+.om-task-fold>summary::-webkit-details-marker{display:none}
+
+html[data-om-design] #app[data-tab="tasks"] #main .om-task-primary-actions{padding:7px 0}
+html[data-om-design] #app[data-tab="tasks"] #main .om-task-primary-actions button{background:var(--om-subtle);color:var(--om-accent-text);border:0;border-radius:9px;min-height:44px;padding:0 12px;font-size:.87rem}
+html[data-om-design] #app[data-tab="tasks"] #main .om-task-details{margin:0;padding:4px 0 8px}
+html[data-om-design] #app[data-tab="tasks"] #main .om-task-details .task-actions .btn,.om-task-sources button{min-height:44px}
+html[data-om-design] #app[data-tab="tasks"] #main .task-meta{align-items:center}
+html[data-om-design] #app[data-tab="tasks"] #main .task-meta :is(.avatar,.om-agent-avatar){width:20px;height:20px;min-width:20px;font-size:.62rem}
+.om-task-sources{grid-column:1/-1}
+html[data-om-design] #app[data-tab="tasks"] #main .handoff-queue-summary{padding:0 12px}
+html[data-om-design] #app[data-tab="tasks"] #main #handoff-queue-title{cursor:pointer;min-height:44px;box-sizing:border-box;padding:11px 0;font-weight:650}
+html[data-om-design] #app[data-tab="tasks"] #main :focus-visible{outline:2px solid var(--om-focus);outline-offset:1px}
+html[data-om-design] #app[data-tab="settings"] #main .om-setting-body .ck-card{background:transparent;box-shadow:none;padding:0;border:0}
+html[data-om-design] #app[data-tab="settings"] #main .ck-current{display:block;background:transparent;border:0;border-radius:0;padding:0 0 6px}
+html[data-om-design] #app[data-tab="settings"] #main .ck-saved-line{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+html[data-om-design] #app[data-tab="settings"] #main .ck-current-status{font-size:.875rem}
+html[data-om-design] #app[data-tab="settings"] #main .ck-saved-line [data-checkin-zone],.ck-cadence{color:var(--om-muted);font-size:.85rem}
+html[data-om-design] #app[data-tab="settings"] #main .ck-pattern{font-size:1rem;font-weight:650;color:var(--om-ink);margin:7px 0 0}
+html[data-om-design] #app[data-tab="settings"] #main .ck-current .ck-cadence{margin:2px 0}
+html[data-om-design] #app[data-tab="settings"] #main .ck-current details{font-size:.84rem;color:var(--om-muted)}
+html[data-om-design] #app[data-tab="settings"] #main .ck-current details>summary{min-height:44px;padding:12px 0;box-sizing:border-box;color:var(--om-accent-text)}
+html[data-om-design] #app[data-tab="settings"] #main .ck-current details p{margin:0 0 6px}
+html[data-om-design] #app[data-tab="settings"] #main .ck-editor{background:transparent;border:0;box-shadow:none;padding:9px 0 0;border-top:1px solid var(--om-line)}
+html[data-om-design] #app[data-tab="tasks"] #main .om-task-main>.task-title{display:block}
+
+html[data-om-design] #app[data-tab="tasks"] #main .om-task-fold>summary:after{font-size:1.25rem;font-weight:400;color:var(--om-muted)}
+html[data-om-design] #app[data-tab="tasks"] #main .task-meta .badge{background:none;border:0;border-radius:0;color:var(--om-muted);padding:0;font:500 .825rem/1.35 var(--om-font)}
+html[data-om-design] #app[data-tab="tasks"] #main .workspace-search-field input{width:100%;min-width:0}
+.om-setting-body>.ck-card>.ck-card-head:has(.badge){position:static;width:auto;height:auto;clip-path:none;overflow:visible;margin:0 0 7px}
+
+/* A new task is a local, interruptible action, not the last screen of the board. */
+#modal-root .om-task-create-form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+#modal-root .om-task-create-form .field{display:grid;min-width:0;gap:6px}
+#modal-root .om-task-create-form :is(input,textarea,select){min-height:44px;width:100%;min-width:0;box-sizing:border-box;font-size:1rem}
+#modal-root .om-task-create-form>:is(button,.field){width:100%}
+#modal-root .om-task-create-form button{min-height:46px}
+#modal-root .om-task-extra{border-block:1px solid var(--om-line)}
+#modal-root .om-task-extra>summary{color:var(--om-accent-text);font-weight:600;min-height:44px;cursor:pointer;padding:12px 0}
+#modal-root .om-task-extra>div{display:grid;gap:12px;padding:0 0 12px}
+#modal-root .om-task-create-form .hint,#modal-root .om-task-create-status{margin:0;color:var(--om-muted);font-size:.875rem}
+html[data-om-design] #modal-root .modal:has(.om-task-create-form){width:min(440px,100%);box-sizing:border-box}
+html[data-om-design] #modal-root .modal:has(.om-task-create-form) .modal-close{width:44px;height:44px}
+@media(max-width:599px){
+  html[data-om-design] #modal-root .modal-backdrop:has(.om-task-create-form){padding:0;align-items:flex-end}
+  html[data-om-design] #modal-root .modal:has(.om-task-create-form){width:100%;max-height:min(90dvh,720px);border-radius:20px 20px 0 0;padding:16px 18px max(16px,env(safe-area-inset-bottom))}
+}
+
+/* A styled action must still honor its conditional HTML state. */
+#modal-root .om-task-create-form [hidden]{display:none!important}

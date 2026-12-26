@@ -25,6 +25,7 @@ pub(crate) fn for_url(url:&str) -> &'static Budget {
         "/api/v1/events" => &STREAMS,
         "/api/v1/wait" => &WAITS,
         "/mcp" => &MCP,
+        path if path.starts_with(crate::mcp_links::PREFIX)=>&MCP,
         _ => &ORDINARY,
     }
 }
@@ -68,6 +69,7 @@ mod tests {
         drop(p); assert!(a.acquire().is_some());
         assert!(!std::ptr::eq(for_url("/api/v1/wait?room=fixture"),for_url("/api/v1/messages")));
         assert!(!std::ptr::eq(for_url("/mcp"),for_url("/api/v1/events?after=2")));
+        assert!(std::ptr::eq(for_url("/mcp"),for_url("/mcp/connect/synthetic")));
         assert!(MCP_WAITS.limit < MCP.limit);
     }
 }

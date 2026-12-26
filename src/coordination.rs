@@ -157,13 +157,24 @@ impl Engine {
     }
 
     pub fn create_inbox_item(&self, room: &str, member: &str, body: &Value) -> AResult<Value> {
+        // Bind exact current membership through insertion; do not allow a
+        // removed ID to become a different person's display name in transit.
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate).map_err(db_err)?;
         let sender = self.ensure_member(room, member)?;
         let kind = jtrim(body, "type");
         if !matches!(kind.as_str(), "approval" | "permission" | "question" | "heads_up" | "help") {
             return Err(bad("Use approval, permission, question, heads_up or help."));
         }
         let text = require_text(body.get("text"), "An inbox message", 1, 4000)?;
-        let recipient = if let Some(to) = jopt(body, "to") {
+        let recipient = if let Some(value) = body.get("recipient_id") {
+            if body.get("to").is_some() {
+                return Err(bad("Choose recipient_id or to, not both."));
+            }
+            let id = value.as_str().filter(|id| !id.is_empty() && id.len() <= 128 &&
+                id.trim() == *id && !id.chars().any(char::is_control))
+                .ok_or_else(|| bad("recipient_id must be an exact member ID."))?;
+            self.ensure_member(room, id)?
+        } else if let Some(to) = jopt(body, "to") {
             self.find_member(room, &to)?.ok_or_else(|| not_found("No such room member."))?
         } else {
             self.list_members(room)?.into_iter().find(|m| m.kind == "owner")
@@ -175,12 +186,14 @@ impl Engine {
         if matches!(kind.as_str(), "approval" | "permission") && recipient.kind != "owner" {
             return Err(bad("Only the room owner can receive approval or permission requests."));
         }
-        self.conn.execute(
+        tx.execute(
             "INSERT INTO coordination_inbox(room_id,kind,text,sender_id,sender,recipient_id,recipient,created_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
             params![room,kind,text,sender.id,sender.name,recipient.id,recipient.name,self.now_iso()],
         ).map_err(db_err)?;
-        Ok(json!({"item":self.inbox_item(room, member, self.conn.last_insert_rowid())?}))
+        let item = self.inbox_item(room, member, tx.last_insert_rowid())?;
+        tx.commit().map_err(db_err)?;
+        Ok(json!({"item":item}))
     }
 
     pub fn resolve_inbox_item(&self, room: &str, member: &str, id: i64, body: &Value) -> AResult<Value> {
@@ -244,15 +257,20 @@ impl Engine {
         let actor = self.ensure_member(room,member)?;
         let r = self.get_room_by_id(room)?.ok_or_else(||not_found("Unknown room."))?;
         let after = after.unwrap_or(0).max(0);
-        let mut st = self.conn.prepare("SELECT m.id,m.author_id,m.author_name,CASE WHEN EXISTS (SELECT 1 FROM human_guests WHERE member_id = author.id) THEN 'guest' ELSE author.kind END,m.text,m.conversation,m.reply_to,m.created_at
+        let group_guard=if crate::chat_groups::schema_available(&self.conn).map_err(db_err)? {
+            " OR (parent.author_id=?3 AND EXISTS (SELECT 1 FROM chat_group_members gm JOIN chat_groups g
+                ON g.room_id=gm.room_id AND g.conversation=gm.conversation
+                WHERE gm.room_id=?1 AND gm.member_id=?3 AND gm.conversation=m.conversation))"
+        }else{""};
+        let mut st = self.conn.prepare(&format!("SELECT m.id,m.author_id,m.author_name,CASE WHEN EXISTS (SELECT 1 FROM human_guests WHERE member_id = author.id) THEN 'guest' ELSE author.kind END,m.text,m.conversation,m.reply_to,m.created_at
             FROM messages m
-            LEFT JOIN messages parent ON parent.id=m.reply_to AND parent.room_id=m.room_id AND parent.conversation='room'
+            LEFT JOIN messages parent ON parent.id=m.reply_to AND parent.room_id=m.room_id AND parent.conversation=m.conversation
             LEFT JOIN members author ON author.id=m.author_id AND author.room_id=m.room_id
             WHERE m.room_id=?1 AND m.id>?2 AND m.deleted_at IS NULL AND m.author_id<>?3 AND
             ((m.conversation='room' AND parent.author_id=?3) OR
              (m.conversation LIKE 'dm:%' AND
-              (m.conversation='dm:'||?3||'|'||m.author_id OR m.conversation='dm:'||m.author_id||'|'||?3)))
-            ORDER BY m.id ASC LIMIT 40").map_err(db_err)?;
+              (m.conversation='dm:'||?3||'|'||m.author_id OR m.conversation='dm:'||m.author_id||'|'||?3)){group_guard})
+            ORDER BY m.id ASC LIMIT 40")).map_err(db_err)?;
         let addressed = st.query_map(params![room,after,member], |m| Ok(json!({
             "id":m.get::<_,i64>(0)?, "author_id":m.get::<_,Option<String>>(1)?, "author":m.get::<_,String>(2)?,
             "author_role":m.get::<_,Option<String>>(3)?, "text":m.get::<_,String>(4)?,
@@ -277,6 +295,37 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_private_recipient_never_falls_back_to_a_matching_name() {
+        let e=Engine::new(":memory:",0).unwrap();
+        let (r,owner)=e.create_room(None,"Composer side","UTC","Owner").unwrap();
+        let (other,foreign)=e.create_room(None,"Separate workspace","UTC","Foreign").unwrap();
+        let intended=e.add_member(&r.id,"Intended agent","agent","","","",None).unwrap();
+        let bystander=e.add_member(&r.id,"Other agent","agent","","","",None).unwrap();
+        let exact=e.create_inbox_item(&r.id,&owner.id,&json!({"type":"help","recipient_id":intended.id,"text":"Exact private fixture"})).unwrap()["item"].clone();
+        assert_eq!(exact["recipient_id"],intended.id);
+        assert_eq!(exact["type"],"help");
+        assert_eq!(e.browser_inbox(&r.id,&intended.id).unwrap()["items"],json!([exact]));
+        assert_eq!(e.browser_inbox(&r.id,&bystander.id).unwrap()["items"],json!([]));
+        assert_eq!(e.browser_inbox(&other.id,&foreign.id).unwrap()["items"],json!([]));
+        for invalid in [json!({"recipient_id":foreign.id}),json!({"recipient_id":owner.id}),
+                        json!({"recipient_id":intended.id,"to":bystander.id}),
+                        json!({"recipient_id":null}),json!({"recipient_id":23}),
+                        json!({"recipient_id":""}), json!({"recipient_id":format!(" {}",intended.id)})] {
+            let mut body=invalid;
+            body["text"]=json!("Do not deliver");
+            body["type"]=json!("help");
+            assert!(e.create_inbox_item(&r.id,&owner.id,&body).is_err());
+        }
+        let legacy=e.create_inbox_item(&r.id,&owner.id,&json!({"type":"question","to":"Other agent","text":"Legacy name still works"})).unwrap();
+        assert_eq!(legacy["item"]["recipient_id"],bystander.id);
+        assert!(e.remove_member(&r.id,&owner.id,&intended.id).is_ok());
+        let impostor=e.add_member(&r.id,&intended.id,"agent","","","",None).unwrap();
+        assert_ne!(impostor.id,intended.id);
+        assert!(e.create_inbox_item(&r.id,&owner.id,&json!({"type":"help","recipient_id":intended.id,"text":"Do not retarget"})).is_err());
+        assert_eq!(e.browser_inbox(&r.id,&impostor.id).unwrap()["items"],json!([]));
+        assert_eq!(e.browser_inbox(&r.id,&bystander.id).unwrap()["items"].as_array().unwrap().len(),1);
+    }
     #[test]
     fn attention_counts_private_open_receipts_beyond_the_legacy_page() {
         let e=Engine::new(":memory:",0).unwrap();

@@ -146,11 +146,17 @@ impl Engine {
         let message_after:i64=tx.query_row(&format!("{PEERS}, allowed(conv) AS (SELECT 'room' UNION ALL SELECT conv FROM peers)
             SELECT coalesce(max((SELECT max(id) FROM messages WHERE room_id=?1 AND conversation=allowed.conv AND deleted_at IS NULL)),0)
             FROM allowed"),params![room,viewer],|r|r.get(0)).map_err(db_err)?;
+        // A membership listing includes vacant chats as well as a latest ID,
+        // because newly invited contacts may have no messages to preview.
+        let group_info=self.chat_groups(room,viewer)?;
+        let group_last=group_info["groups"].as_array().into_iter().flatten()
+            .filter_map(|g|g["last_message"]["id"].as_i64()).max().unwrap_or(0);
+        let message_after=message_after.max(group_last);
         let inbox_after:i64=tx.query_row("SELECT max(coalesce((SELECT max(id) FROM coordination_inbox WHERE room_id=?1 AND sender_id=?2),0),
             coalesce((SELECT max(id) FROM coordination_inbox WHERE room_id=?1 AND recipient_id=?2),0))",params![room,viewer],|r|r.get(0)).map_err(db_err)?;
         tx.commit().map_err(db_err)?;
         Ok(json!({"room_id":room,"viewer_id":viewer,"room":room_summary,"items":items,"next_cursor":next,
-            "snapshot":{"message_after":message_after,"inbox_after":inbox_after}}))
+            "groups":group_info["groups"],"snapshot":{"message_after":message_after,"inbox_after":inbox_after}}))
     }
     pub fn acknowledge(&self,room:&str,viewer:&str,conversation:&str,through:i64)->AResult<Value>{
         if through<1 {return Err(bad("through_id must be a positive message ID."));}
@@ -166,6 +172,50 @@ impl Engine {
         let (unread,first)=self.unread_for(room,viewer,&conv)?;
         tx.commit().map_err(db_err)?;
         Ok(json!({"ok":true,"conversation":conv,"through_id":accepted,"unread":unread,"first_unread_id":first}))
+    }
+
+    // Native visual hint for only this already-authorized, bounded room
+    // history page. No task rows, titles, assignments or cross-room IDs leave
+    // this projection. The separate task picker still verifies its exact source.
+    pub(crate) fn project_linked_work(&self,room:&str,conv:&str,messages:&mut [Value])->AResult<()> {
+        if conv!="room" || messages.is_empty(){return Ok(())}
+        let ids:Vec<i64>=messages.iter().filter_map(|m|{
+            (m["conversation"]=="room" && m["kind"]=="chat" &&
+             m["deleted_at"].is_null() && m["poll"].is_null() &&
+             m["author_id"].as_str().is_some_and(|a|!a.is_empty()))
+                .then(||m["id"].as_i64()).flatten().filter(|id|*id>0)
+        }).collect();
+        if ids.is_empty(){return Ok(())}
+        if ids.len()>200{return Err(bad("Linked work history page too large."))}
+        // Stock installs the index as an additive schema object. A pre-existing
+        // keyed database is deliberately not auto-migrated; until explicitly
+        // upgraded, omit the hint and retain its fresh exact-source menu.
+        #[cfg(feature="sqlite-sqlcipher")]
+        {
+            let indexed:bool=self.conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='idx_task_chat_source_message')",[],|r|r.get(0)).map_err(db_err)?;
+            if !indexed{return Ok(())}
+        }
+        let placeholders=std::iter::repeat_n("?",ids.len()).collect::<Vec<_>>().join(",");
+        let sql=format!("SELECT DISTINCT s.message_id FROM task_chat_sources s INDEXED BY idx_task_chat_source_message
+            JOIN tasks t ON t.id=s.task_id AND t.room_id=s.room_id
+            JOIN messages m ON m.id=s.message_id AND m.room_id=s.room_id
+            WHERE s.room_id=? AND s.message_id IN ({placeholders})
+              AND m.conversation='room' AND m.kind='chat' AND m.deleted_at IS NULL
+              AND m.poll_json IS NULL AND m.author_id IS NOT NULL");
+        let mut bind:Vec<rusqlite::types::Value>=vec![room.to_string().into()];
+        bind.extend(ids.iter().copied().map(Into::into));
+        let linked:std::collections::HashSet<i64>={
+            let mut st=self.conn.prepare(&sql).map_err(db_err)?;
+            let rows=st.query_map(rusqlite::params_from_iter(bind.iter()),|r|r.get(0)).map_err(db_err)?;
+            rows.collect::<rusqlite::Result<_>>().map_err(db_err)?
+        };
+        let eligible:std::collections::HashSet<i64>=ids.into_iter().collect();
+        for msg in messages {
+            if let Some(id)=msg["id"].as_i64().filter(|id|eligible.contains(id)) {
+                msg["linked_work"]=json!(linked.contains(&id));
+            }
+        }
+        Ok(())
     }
 
     pub fn history(&self,room:&str,viewer:&str,conversation:&str,limit:i64,
@@ -208,8 +258,69 @@ impl Engine {
                 contains_earlier=true;
             }
         }
+        self.project_linked_work(room,&conv,&mut msgs)?;
         tx.commit().map_err(db_err)?;
         Ok(json!({"conversation":conv,"messages":msgs,"has_older":older,"has_newer":newer,
             "contains_earlier_history":contains_earlier}))
+    }
+}
+
+#[cfg(test)]
+mod linked_work_projection_tests {
+    use super::*;
+    #[test]
+    fn linked_work_hint_is_live_bounded_and_room_scoped() {
+        let e=Engine::new(":memory:",0).unwrap();
+        let (room,owner)=e.create_room(None,"Room","UTC","Owner").unwrap();
+        let (guest,_)=e.add_human_guest(&room.id,&owner.id,"Guest","").unwrap();
+        let agent=e.add_member(&room.id,"Agent","agent","","","",None).unwrap();
+        let (outside,outsider)=e.create_room(None,"Other","UTC","Other owner").unwrap();
+        let send=|body|e.post_message(&room.id,&owner.id,&body).unwrap()["id"].as_i64().unwrap();
+        let source=send(json!({"text":"Visible linked source"}));
+        let ordinary=send(json!({"text":"Other shared message"}));
+        let dm=send(json!({"text":"Private message","to":guest.id}));
+        let poll=send(json!({"poll":{"question":"Poll?","options":["Yes","No"]}}));
+        let foreign=e.post_message(&outside.id,&outsider.id,&json!({"text":"Other room source"})).unwrap()["id"].as_i64().unwrap();
+        let page_for=|who:&str|e.history(&room.id,who,"room",50,None,None,None,false,None).unwrap()["messages"].as_array().unwrap().clone();
+        let field=|page:&[Value],id:i64|page.iter().find(|m|m["id"]==id).and_then(|m|m.get("linked_work")).cloned();
+        assert_eq!(field(&page_for(&guest.id),source),Some(json!(false)));
+        let one=e.create_task(&room.id,&owner.id,&json!({"title":"Source task","source_chat_message_id":source})).unwrap()["id"].as_i64().unwrap();
+        let two=e.create_task(&room.id,&owner.id,&json!({"title":"Another task","source_chat_message_id":source})).unwrap()["id"].as_i64().unwrap();
+        let foreign_task=e.create_task(&outside.id,&outsider.id,&json!({"title":"Other task","source_chat_message_id":foreign})).unwrap();
+        for member in [&owner.id,&guest.id,&agent.id] {
+            let page=page_for(member);
+            assert_eq!(field(&page,source),Some(json!(true)));
+            assert_eq!(field(&page,ordinary),Some(json!(false)));
+            assert_eq!(field(&page,poll),None);
+            assert!(!page.iter().any(|m|m["id"]==dm||m["id"]==foreign));
+            assert!(!serde_json::to_string(&page).unwrap().contains("Source task"));
+        }
+        assert!(e.history(&room.id,&outsider.id,"room",50,None,None,None,false,None).is_err());
+        assert!(e.history(&outside.id,&guest.id,"room",50,None,None,None,false,None).is_err());
+        let dm_conv=format!("dm:{}|{}",[&owner.id,&guest.id].iter().min().unwrap(),[&owner.id,&guest.id].iter().max().unwrap());
+        let dm_page=e.history(&room.id,&guest.id,&dm_conv,50,None,None,None,false,None).unwrap();
+        assert_eq!(dm_page["messages"][0]["id"],dm);
+        assert!(dm_page["messages"][0].get("linked_work").is_none());
+        let bounded=e.history(&room.id,&guest.id,"room",1,None,Some(source+1),None,false,None).unwrap();
+        assert_eq!(bounded["messages"].as_array().unwrap().len(),1);
+        assert_eq!(bounded["messages"][0]["id"],source);
+        assert_eq!(bounded["messages"][0]["linked_work"],true);
+        let row=e.visible_message_row(&room.id,&guest.id,source).unwrap();
+        let mut projection=e.format_message(&row,Some(&guest.id)).unwrap();
+        e.project_linked_work(&room.id,&row.conversation,std::slice::from_mut(&mut projection)).unwrap();
+        assert_eq!(projection["linked_work"],true);
+        e.delete_task(&room.id,&owner.id,one).unwrap();
+        assert_eq!(field(&page_for(&guest.id),source),Some(json!(true)));
+        e.delete_task(&room.id,&owner.id,two).unwrap();
+        assert_eq!(field(&page_for(&guest.id),source),Some(json!(false)));
+        let linked=e.create_task(&room.id,&owner.id,&json!({"title":"Delete source","source_chat_message_id":ordinary})).unwrap();
+        e.delete_message(&room.id,&owner.id,ordinary).unwrap();
+        let row=e.visible_message_row(&room.id,&guest.id,ordinary).unwrap();
+        let mut tombstone=e.format_message(&row,Some(&guest.id)).unwrap();
+        e.project_linked_work(&room.id,&row.conversation,std::slice::from_mut(&mut tombstone)).unwrap();
+        assert!(tombstone.get("linked_work").is_none());
+        assert!(!page_for(&guest.id).iter().any(|m|m["id"]==ordinary));
+        assert_eq!(e.list_tasks(&room.id,None,None,&owner.id).unwrap().into_iter().find(|t|t["id"]==linked["id"]).unwrap()["source_chat_message_id"],ordinary);
+        assert_eq!(e.list_tasks(&outside.id,None,None,&outsider.id).unwrap().into_iter().find(|t|t["id"]==foreign_task["id"]).unwrap()["source_chat_message_id"],foreign);
     }
 }

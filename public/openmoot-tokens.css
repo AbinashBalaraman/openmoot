@@ -1,0 +1,79 @@
+[data-om-design] {
+  --om-font: "Inter", "Noto Sans Tamil", system-ui, sans-serif;
+  --om-display: "OpenRoom Display", "Inter", system-ui, sans-serif;
+  --om-editorial: "Source Serif 4", Georgia, serif;
+  --om-paper: #FFFCF7;
+  --om-brand: #3057ED;
+  --om-nila: #CFB0FF;
+  --om-leo: #FFAD52;
+  --om-mira: #8AE5BC;
+  --om-surface: #FFFFFF;
+  --om-subtle: #F4F6FA;
+  --om-thread: #F0F3FC;
+  --om-ink: #182237;
+  --om-muted: #52617A;
+  --om-line: #E2E7F0;
+  --om-control: #7B879D;
+  --om-accent: #3057ED;
+  --om-accent-hover: #2446CB;
+  --om-on-accent: #FFFFFF;
+  --om-accent-text: #2147D8;
+  --om-selected: #E5EDFF;
+  --om-outgoing: #DCE7FF;
+  --om-review: #F2ECFF;
+  --om-review-ink: #6A32AE;
+  --om-positive: #087250;
+  --om-warning: #935000;
+  --om-danger: #B32636;
+  --om-focus: #183CBD;
+  --om-space-1: 4px;
+  --om-space-2: 8px;
+  --om-space-3: 12px;
+  --om-space-4: 16px;
+  --om-space-5: 20px;
+  --om-space-6: 24px;
+  --om-space-8: 32px;
+  --om-space-12: 48px;
+  --om-radius-control: 12px;
+  --om-radius-card: 16px;
+  --om-radius-bubble: 18px;
+  --om-radius-pill: 999px;
+  --om-elevation: 0 12px 36px rgb(24 34 55 / 12%);
+  --om-fast: 120ms;
+  --om-enter: 200ms;
+  --om-ease: cubic-bezier(.2, .8, .2, 1);
+  color-scheme: light;
+}
+[data-om-design][data-moot-accent="green"] {
+  --om-accent: #087654; --om-accent-hover: #065C43;
+  --om-accent-text: #096448; --om-selected: #DDF5EA; --om-outgoing: #D0F3E4;
+}
+[data-om-design][data-moot-accent="plum"] {
+  --om-accent: #743DBB; --om-accent-hover: #5E2B9F;
+  --om-accent-text: #652EAD; --om-selected: #F0E7FF; --om-outgoing: #EBDCFF;
+}
+[data-om-design][data-moot-accent="amber"] {
+  --om-accent: #995200; --om-accent-hover: #794000;
+  --om-accent-text: #854700; --om-selected: #FFF1D3; --om-outgoing: #FFE8B6;
+}
+[data-om-design][data-om-scheme="dark"] {
+  color-scheme: dark;
+  --om-surface: #171F30; --om-subtle: #202B40; --om-thread: #101726;
+  --om-ink: #F3F6FF; --om-muted: #B6C3DB; --om-line: #324058;
+  --om-control: #8191AE; --om-focus: #AFC6FF;
+  --om-accent-text: #B0C5FF; --om-selected: #273961; --om-outgoing: #263C68;
+  --om-review: #342750; --om-review-ink: #DCC0FF;
+  --om-positive: #72E1B6; --om-warning: #FFCD83; --om-danger: #FFA1AB;
+}
+[data-om-design][data-om-scheme="dark"][data-moot-accent="green"] {
+  --om-accent-text: #88E6C3; --om-selected: #153D34; --om-outgoing: #194536;
+}
+[data-om-design][data-om-scheme="dark"][data-moot-accent="plum"] {
+  --om-accent-text: #DBBCFF; --om-selected: #36264F; --om-outgoing: #42305F;
+}
+[data-om-design][data-om-scheme="dark"][data-moot-accent="amber"] {
+  --om-accent-text: #FFD18A; --om-selected: #46351F; --om-outgoing: #513A1B;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-om-design] { --om-fast: 0ms; --om-enter: 0ms; }
+}

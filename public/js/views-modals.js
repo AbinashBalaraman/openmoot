@@ -103,13 +103,14 @@ export function meetingClipPlaybackModal(kind = 'clip') {
 
 export function attachmentsModal(view) {
   const rows = view.items || [];
-  return head('Binary attachments', 'Shared with every room member') +
-    '<div class="stack">' +
+  return head('Attachments', 'Shared with every room member') +
+    '<div class="stack om-attachments-modal">' +
     '<p class="small" id="attachment-limit">Download-only files, up to 512 KiB each. Only open files you trust. Text files and their revision history stay separate.</p>' +
+    (view.busy ? '<p class="om-upload-status" role="status">Attachment operation in progress…</p>' : '') +
     (view.error ? `<p class="auth-msg" role="alert">${esc(view.error)}</p>` : '') +
     (view.loading ? '<p role="status">Loading attachments…</p>' : rows.length ?
       '<ul class="update-list" aria-label="Room attachments">' + rows.map((item) =>
-        `<li class="update-item"><div class="update-head"><strong class="attachment-name">${esc(item.name)}</strong><span>${esc(item.size)} B</span></div>` +
+        `<li class="update-item om-attachment-row"><div class="update-head"><span class="om-attachment-type" aria-hidden="true">${esc((String(item.name).split(".").pop()||"FILE").slice(0,5).toUpperCase())}</span><strong class="attachment-name">${esc(item.name)}</strong><span>${esc(item.size)} B</span></div>` +
         `<div class="form-row"><button type="button" class="btn btn-sm btn-dark" data-action="download-room-attachment" data-id="${item.id}"${view.busy ? ' disabled' : ''}>Download attachment</button>` +
         (view.owner || view.viewer === item.author_id ? `<button type="button" class="btn btn-sm btn-ghost" data-action="remove-room-attachment" data-id="${item.id}"${view.busy ? ' disabled' : ''}>Remove attachment</button>` : '') +
         '</div></li>').join('') + '</ul>' :
@@ -274,7 +275,7 @@ export function chatTaskSourceModal(view, nowMs, members) {
   const close = '<button type="button" class="btn btn-ghost btn-sm" data-action="close-modal">Close</button>';
   if (!message) return head(title) + '<div class="stack">' +
     (view.loading ? '<p role="status">Loading source message…</p>' :
-      '<p role="status">The source message is deleted or unavailable.</p>') + `<div>${close}</div></div>`;
+      '<p role="status">'+esc(view.error||'The source message is deleted or unavailable.')+'</p>') + `<div>${close}</div></div>`;
   const stamp = (at) => `<time datetime="${esc(at)}" title="${esc(at)}">${esc(msgTime(at, nowMs))}</time>`;
   const preview = `<section aria-label="Source message preview" data-source-message-id="${esc(message.id)}">
     <p><strong>Message #${esc(message.id)}</strong> · ${esc(message.author)} · ${stamp(message.created_at)}
@@ -293,6 +294,7 @@ ${esc(message.text)}</pre>
       <div class="field"><label for="source-task-note">Note (optional)</label><textarea id="source-task-note" name="note" rows="3" maxlength="2000"></textarea></div>
       <div class="form-row"><div class="field"><label for="source-task-assignee">Assignee (optional)</label><select id="source-task-assignee" name="assignee"><option value="">Unassigned</option>${memberOptions}</select></div>
       <div class="field"><label for="source-task-due">Due date (optional)</label><input id="source-task-due" name="due" type="date"></div></div>
+      <label><input type="checkbox" name="open_handoff"> Open task handoff after creation</label>
       <div class="form-row"><button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">Create task</button></div>
     </form></div>`;
 }
@@ -332,6 +334,21 @@ export function linkedTaskModal(request) {
       <div class="field"><label for="linked-task-note">Note (optional)</label><textarea id="linked-task-note" name="note" rows="3" maxlength="2000"></textarea></div>
       <div class="form-row"><button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">Create linked task</button></div>
     </form>`;
+}
+
+export function newTaskModal(state, filtered) {
+  const members=(state.room?.members || []).filter(m=>m.id && m.name);
+  return head('Add task') + `<form class="om-task-create-form" data-form="add-task">
+    <div class="field"><label for="task-title">Title</label><input id="task-title" name="title" type="text" maxlength="160" placeholder="What needs doing?" required data-autofocus dir="auto"></div>
+    <div class="field"><label for="task-assignee">Assign to</label><select id="task-assignee" name="assignee"><option value="">Unassigned</option>${members.map(m=>`<option value="${esc(m.id)}">${esc(m.name)}${m.id===state.viewer?.id?' (you)':m.app?' · '+esc(m.app):''}</option>`).join('')}</select></div>
+    <details class="om-task-extra"><summary>Add a note or due date</summary><div>
+      <div class="field"><label for="task-note">Note</label><textarea id="task-note" name="note" rows="2" maxlength="2000" dir="auto"></textarea></div>
+      <div class="field"><label for="task-due">Due date</label><input id="task-due" name="due" type="date"></div>
+    </div></details>
+    ${filtered?'<p class="hint">If your new task is outside this view, it will open in All tasks.</p>':''}
+    <p class="om-task-create-status" role="status" hidden></p>
+    <button class="btn btn-primary" type="submit">Create task</button>
+    <button class="btn btn-primary" data-action="task-create-check" type="button" hidden>Check board</button></form>`;
 }
 
 export function finishTaskModal(task) {
@@ -572,9 +589,9 @@ export function apiModal(state, { revealGuestKey = false } = {}) {
 export function reviewAttentionModal(view) {
   const { items, loading, error, nextAfter } = view;
   const rows = items.map((item) =>
-    `<article class="ctx-card"><h4>${esc(item.title)}</h4><p>Task #${esc(item.task_id)} · checkpoint r${esc(item.revision)}</p>` +
+    `<article class="ctx-card om-review-attention-row"><h4>${esc(item.title)}</h4><p>Task #${esc(item.task_id)} · checkpoint r${esc(item.revision)}</p>` +
     `<button type="button" class="btn btn-soft btn-sm" data-action="review-attention-checkpoint" data-task="${esc(item.task_id)}" data-revision="${esc(item.revision)}" aria-label="Open checkpoint r${esc(item.revision)} for task #${esc(item.task_id)}">Open checkpoint</button></article>`).join('');
-  return head('Reviews for me', 'Task handoffs') + '<div class="stack">' +
+  return head('Reviews for me', 'Task handoffs') + '<div class="stack om-review-attention-list">' +
     '<p>Current checkpoints you can review that do not already have a decision. Opening one does not submit a review or claim work.</p>' +
     (error ? '<p role="alert">Could not load your pending reviews. Choose Refresh reviews to try again.</p>' : '') +
     (loading ? '<p role="status">Loading pending reviews…</p>' : '') +
@@ -792,7 +809,9 @@ export function handoffModal(task, model, draft = {}, issue = null) {
     (revision === notice.revision && review?.id === notice.review_id && review.verdict === 'needs_work'
       ? `<p class="hint" id="handoff-notice-status">Changes were requested on checkpoint r${esc(notice.revision)}.</p>`
       : `<p class="hint" id="handoff-notice-status">This notice refers to an earlier decision on checkpoint r${esc(notice.revision)}. This dialog shows the current handoff.</p>`);
-  return head(task.title, 'Task handoff') + '<div class="stack">' + reference + noticeSummary + meetingSource + warning + body +
+  const chatSource = Number.isSafeInteger(model.chatSourceId) && model.chatSourceId>0
+    ? `<p class="hint" id="handoff-chat-source">From shared room message #${model.chatSourceId}. Close to return to this conversation.</p>` : '';
+  return head(task.title, 'Task handoff') + '<div class="stack">' + reference + chatSource + noticeSummary + meetingSource + warning + body +
     '<section id="handoff-artifact-preview" class="ctx-card" aria-label="Attached file preview" hidden></section>' +
     '<section id="handoff-upstream-preview" class="ctx-card" aria-labelledby="handoff-upstream-title" hidden></section><div class="form-row">' + refresh + '<button type="button" class="btn btn-ghost btn-sm" data-action="close-modal">Close</button></div></div>';
 }

@@ -91,8 +91,10 @@ fn read_batch(ctx: &Ctx, token: &str, state: &StreamState) -> AResult<Batch> {
     e.tick(e.now(), false)?;
     let messages=e.wait_messages(&state.room,&state.member,state.after)?.into_iter().filter_map(|m|{
         let id=m["id"].as_i64()?;
-        let scope=if m["conversation"].as_str()==Some("room") {"room"} else {"dm"};
-        Some(json!({"id":id,"scope":scope}))
+        let conv=m["conversation"].as_str()?;
+        let scope=if conv=="room" {"room"} else if conv.starts_with("group:") {"group"}
+            else if conv.starts_with("channel:") {"channel"} else {"dm"};
+        Some(json!({"id":id,"scope":scope,"conversation":conv}))
     }).collect();
     let inbox=e.list_inbox(&state.room,&state.member,None,Some(state.inbox_after),Some(50))?;
     let inbox_cursor=inbox["latest_id"].as_i64().unwrap_or(state.inbox_after);

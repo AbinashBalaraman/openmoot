@@ -1,0 +1,12 @@
+target
+data
+.git
+.env
+.openmoot-operator
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+__pycache__

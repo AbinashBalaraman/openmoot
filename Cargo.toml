@@ -30,8 +30,15 @@ chrono = "0.4"
 chrono-tz = "0.10"
 rand = "0.8"
 siphasher = "1"
+sha2 = "=0.10.9"
+base64 = "=0.22.1"
+subtle = "=2.6.1"
 
 [profile.release]
 opt-level = 2
 strip = true
 codegen-units = 4
+
+[patch.crates-io]
+# Same locked upstream version, with the local browser connection-scheduling fix.
+tiny_http = { path = "vendor/tiny_http" }

@@ -1,5 +1,7 @@
 # Back up a private standard SQLite room
 
+For the one-command self-host installation, also preserve the private installation metadata (room marker, owner recovery receipt and any pending/attempted setup metadata) along with a consistent database snapshot. See [self-host recovery](SELF-HOST.md). Never assume a bare primary SQLite file contains newer WAL commits.
+
 A backup contains private conversations and authentication keys. Keep plaintext on private local storage. This procedure is for stock SQLite, **not** SQLCipher. The source must be a genuine database you own, not an untrusted file.
 
 1. Record your build digest, expected room, current membership/revocations, and a last confirmed item you can check later. For the simplest consistency boundary, stop the service and confirm the writer has exited. Preserve its database and any SQLite sidecars together in place; never delete or copy only the live WAL.

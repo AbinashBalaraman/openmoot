@@ -15,7 +15,7 @@ pub fn too_large() -> AppError {
     AppError::new(413, "An attachment can contain at most 524288 bytes.")
 }
 
-fn checked_name(name: &str) -> AResult<&str> {
+pub(crate) fn checked_name(name: &str) -> AResult<&str> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > NAME_CHARS || matches!(name, "." | "..")
         || name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\'))
@@ -71,7 +71,7 @@ fn base64_index(b: u8) -> Option<u8> {
 
 /// Canonical padded standard Base64, accepting neither whitespace nor
 /// alternate alphabet/padding forms. The encoded length is capped before allocation.
-fn decode_base64(data: &str) -> AResult<Vec<u8>> {
+pub(crate) fn decode_base64(data: &str) -> AResult<Vec<u8>> {
     let invalid = || bad("Send canonical padded standard Base64 in data_base64.");
     let data = data.as_bytes();
     if data.len() > MAX_BYTES.div_ceil(3) * 4 { return Err(too_large()); }
@@ -102,7 +102,7 @@ fn decode_base64(data: &str) -> AResult<Vec<u8>> {
     Ok(decoded)
 }
 
-fn encode_base64(data: &[u8]) -> String {
+pub(crate) fn encode_base64(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
         let a = chunk[0] as usize;

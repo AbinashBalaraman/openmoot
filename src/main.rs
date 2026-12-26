@@ -15,18 +15,28 @@ mod staged_encryption;
 mod assets;
 mod hosted_startup;
 mod chat;
+mod chat_groups;
 mod attachments;
+mod chat_attachments;
+mod voice_notes;
 mod coordination;
 mod db;
 mod owner_migration;
 mod review_schema;
 mod engine;
 mod events;
+mod agent_notifications;
+mod agent_notification_casefold;
 mod request_budget;
 mod file_revisions;
 mod mcp;
+mod oauth;
+mod oauth_http;
+mod mcp_links;
+mod self_host;
 mod observer_access;
 mod guest_invitations;
+mod contact_signup;
 mod owner_reissue;
 mod package_http;
 mod room_packages;
@@ -117,6 +127,9 @@ fn claim_attempt_cache_is_scoped_bounded_and_expires() {
 struct Ctx {
     engine: Mutex<Engine>,
     claim_attempts: Mutex<ClaimAttempts>,
+    oauth: Option<oauth_http::OAuthHttp>,
+    mcp_links: Option<mcp_links::McpLinkConfig>,
+    self_host: Option<self_host::SelfHost>,
     demo: bool,
     public_override: Option<PathBuf>,
     meeting_png: Option<meeting_png::Worker>,
@@ -225,9 +238,17 @@ fn room_headers(e: &Engine, room_id: &str) -> Vec<(String, String)> {
 
 fn send(req: Request, r: Reply) {
     let mut resp = Response::from_data(r.body).with_status_code(StatusCode(r.status as u16));
+    // Every static reply already has a finite body. Preserve an explicit
+    // Content-Length even for large JS/styles to keep cold-start framing simple.
+    // Live event streams use their own streaming response, not this path.
+    if r.content_type.starts_with("text/css") || r.content_type.contains("javascript") {
+        resp = resp.with_chunked_threshold(usize::MAX);
+    }
     let _ = resp.add_header(Header::from_bytes("Content-Type", r.content_type).unwrap());
     let _ = resp.add_header(Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap());
-    let _ = resp.add_header(Header::from_bytes("Referrer-Policy", "same-origin").unwrap());
+    if !r.headers.iter().any(|(k,_)|k.eq_ignore_ascii_case("referrer-policy")) {
+        let _ = resp.add_header(Header::from_bytes("Referrer-Policy", "same-origin").unwrap());
+    }
     let _ = resp.add_header(Header::from_bytes("X-Frame-Options", "DENY").unwrap());
     if !r
         .headers
@@ -259,6 +280,9 @@ struct ServeOpts {
     expect_room: Option<String>,
     #[cfg(feature = "sqlite-sqlcipher")]
     key_fd: Option<i32>,
+    oauth_config: Option<PathBuf>,
+    mcp_link_config: Option<PathBuf>,
+    self_host_dir: Option<PathBuf>,
     meeting_png_config: Option<PathBuf>,
     meeting_clip_config: Option<PathBuf>,
     meeting_audio_config: Option<PathBuf>,
@@ -274,7 +298,7 @@ fn usage() -> String {
     #[cfg(feature = "sqlite-sqlcipher")]
     return format!("OpenMoot {} — optional Linux SQLCipher private storage.\nUsage: openmoot [serve] --private --db ABSOLUTE_EXISTING_DB --expect-room CODE --key-fd FD [--host ADDR] [--port N] [--no-open] [--meeting-clip-config ABSOLUTE_TRUSTED_CONFIG] [--meeting-audio-config ABSOLUTE_TRUSTED_CONFIG] [--meeting-av-config ABSOLUTE_TRUSTED_CONFIG] [--room-packages]\nPass only an inherited private descriptor number, never key text. For offline staging, cold copy/restore or one-time room owner recovery, use `openmoot stage-encrypted --help`, `openmoot copy-encrypted --help` or `openmoot rotate-owner-key --help`. Automatic creation and online encrypted backup are not supported.", VERSION);
     #[cfg(not(feature = "sqlite-sqlcipher"))]
-    format!("OpenMoot {}\n\nA single server for people and AI agents: web UI (embedded), REST API, MCP (68 tools), SQLite.\n\nUsage:\n  openmoot --hosted ABSOLUTE_CONFIG Linux stock, synthetic staging health checks only\n  openmoot [serve] [options]       Start the server (one command sets everything up)\n  openmoot --private [options]     Real room on the real clock: auto-creates the first room and prints its owner key once\n  openmoot create-room [options]   Add another private room to a database\n  openmoot rotate-owner-key --db PATH --room CODE --confirm-room CODE [--json]\n                                  Stop the service first; use a private terminal.\n                                  Replace the existing room owner key and print the new key once.\n  openmoot smoke                   Self-contained HTTP + MCP + SPA smoke check\n  openmoot help                    Show this help\n\nServe options:\n  --private            Real clock, no demo keys; auto-creates a room if the database is empty\n  --demo               Run an isolated, loopback-only demo (private is the default)\n  --name <text>        First room name in private mode (default: OPENROOM_ROOM_NAME or \"My room\")\n  --owner <name>       Owner display name (default: OPENROOM_OWNER or \"Owner\")\n  --timezone <IANA>    Timezone (default: OPENROOM_TIMEZONE or \"Asia/Kolkata\")\n  --db <path>          SQLite database (default: OPENROOM_DB or ./data/openroom.db)\n  --expect-room <code>  Existing private room required before database initialization; requires explicit --db\n  --meeting-png-config <absolute-path>  Explicit trusted Linux sandbox configuration; default off\n  --meeting-clip-config <absolute-path> Explicit trusted Linux short-clip worker; default off\n  --meeting-audio-config <absolute-path> Explicit trusted Linux audio excerpt worker; default off\n  --meeting-av-config <absolute-path> Explicit trusted Linux synchronized presentation worker; default off\n  --room-packages       Explicit larger room package transfers; default off\n  --port <n>           Port (default: PORT or 8787)\n  --host <addr>        Bind address (default: HOST or 127.0.0.1)\n  --no-open            Never try to open the browser automatically\n\nCreate-room options:\n  --name <text> --owner <name> --timezone <IANA> --code <code> --db <path> --json\n\nEnvironment:\n  PORT, HOST, OPENROOM_DB, OPENROOM_DEMO=0, OPENROOM_TIMEZONE, OPENROOM_DEMO_AT\n  OPENROOM_SEED=0, OPENROOM_ROOM_NAME, OPENROOM_OWNER, OPENROOM_PUBLIC (dev: serve public/ from disk)\n  OPENROOM_NO_OPEN=1", VERSION)
+    format!("OpenMoot {}\n\nA single server for people and AI agents: web UI (embedded), REST API, MCP (70 tools), SQLite.\n\nUsage:\n  openmoot --hosted ABSOLUTE_CONFIG Linux stock, synthetic staging health checks only\n  openmoot [serve] [options]       Start the server (one command sets everything up)\n  openmoot --private [options]     Real room on the real clock: auto-creates the first room and prints its owner key once\n  openmoot create-room [options]   Add another private room to a database\n  openmoot rotate-owner-key --db PATH --room CODE --confirm-room CODE [--json]\n                                  Stop the service first; use a private terminal.\n                                  Replace the existing room owner key and print the new key once.\n  openmoot smoke                   Self-contained HTTP + MCP + SPA smoke check\n  openmoot help                    Show this help\n\nServe options:\n  --private            Real clock, no demo keys; auto-creates a room if the database is empty\n  --self-host-dir ABSOLUTE_PRIVATE_DIR  Protected one-time browser setup, private receipt and persistent one-room installation\n  --demo               Run an isolated, loopback-only demo (private is the default)\n  --name <text>        First room name in private mode (default: OPENROOM_ROOM_NAME or \"My room\")\n  --owner <name>       Owner display name (default: OPENROOM_OWNER or \"Owner\")\n  --timezone <IANA>    Timezone (default: OPENROOM_TIMEZONE or \"Asia/Kolkata\")\n  --db <path>          SQLite database (default: OPENROOM_DB or ./data/openroom.db)\n  --expect-room <code>  Existing private room required before database initialization; requires explicit --db\n  --meeting-png-config <absolute-path>  Explicit trusted Linux sandbox configuration; default off\n  --meeting-clip-config <absolute-path> Explicit trusted Linux short-clip worker; default off\n  --meeting-audio-config <absolute-path> Explicit trusted Linux audio excerpt worker; default off\n  --meeting-av-config <absolute-path> Explicit trusted Linux synchronized presentation worker; default off\n  --room-packages       Explicit larger room package transfers; default off\n  --oauth-config <absolute-file>  Opt-in private stock OAuth for exact configured public clients; HTTPS reverse proxy and loopback bind required\n  --mcp-link-config <absolute-file>  Opt-in expiring private MCP URLs; HTTPS loopback proxy and explicit secret-path logging-risk acceptance required\n  --port <n>           Port (default: PORT or 8787)\n  --host <addr>        Bind address (default: HOST or 127.0.0.1)\n  --no-open            Never try to open the browser automatically\n\nCreate-room options:\n  --name <text> --owner <name> --timezone <IANA> --code <code> --db <path> --json\n\nEnvironment:\n  PORT, HOST, OPENROOM_DB, OPENROOM_DEMO=0, OPENROOM_TIMEZONE, OPENROOM_DEMO_AT\n  OPENROOM_SEED=0, OPENROOM_ROOM_NAME, OPENROOM_OWNER, OPENROOM_PUBLIC (dev: serve public/ from disk)\n  OPENROOM_NO_OPEN=1", VERSION)
 }
 
 fn parse_serve_opts(args: &[String]) -> Result<ServeOpts, String> {
@@ -298,6 +322,16 @@ fn parse_serve_opts(args: &[String]) -> Result<ServeOpts, String> {
             "--host" => o.host = Some(next(&mut i, "--host")?),
             "--db" => o.db = Some(next(&mut i, "--db")?),
             "--expect-room" => o.expect_room = Some(next(&mut i, "--expect-room")?),
+            "--self-host-dir" if o.self_host_dir.is_none() => o.self_host_dir = Some(PathBuf::from(next(&mut i,"--self-host-dir")?)),
+            "--self-host-dir" => return Err("Supply --self-host-dir only once.".into()),
+            "--oauth-config" => {
+                if o.oauth_config.is_some(){return Err("Supply --oauth-config only once.".into());}
+                o.oauth_config=Some(PathBuf::from(next(&mut i,"--oauth-config")?));
+            },
+            "--mcp-link-config" => {
+                if o.mcp_link_config.is_some(){return Err("Supply --mcp-link-config only once.".into());}
+                o.mcp_link_config=Some(PathBuf::from(next(&mut i,"--mcp-link-config")?));
+            },
             #[cfg(feature = "sqlite-sqlcipher")]
             "--key-fd" => {
                 if o.key_fd.is_some() {
@@ -478,6 +512,21 @@ fn open_expected_room_db(path: &str, code: &str) -> Result<Engine, String> {
 
 fn build_ctx(opts: &ServeOpts) -> Result<Boot, String> {
     let demo = is_demo(opts);
+    if opts.self_host_dir.is_some()&&(demo||std::env::var_os("OPENROOM_PUBLIC").is_some()||cfg!(feature="sqlite-sqlcipher")){return Err("Self-host setup requires stock private embedded mode.".into());}
+    if opts.oauth_config.is_some() {
+        if demo || opts.expect_room.is_none() || opts.db.is_none() || std::env::var_os("OPENROOM_PUBLIC").is_some() {
+            return Err("OAuth requires explicit private stock --db, --expect-room, and embedded assets.".into());
+        }
+        #[cfg(feature="sqlite-sqlcipher")]
+        return Err("This OAuth prototype is not qualified for SQLCipher.".into());
+    }
+    if opts.mcp_link_config.is_some() {
+        if demo || opts.expect_room.is_none() || opts.db.is_none() || std::env::var_os("OPENROOM_PUBLIC").is_some() {
+            return Err("Private MCP links require explicit private stock --db, --expect-room, and embedded assets.".into());
+        }
+        #[cfg(feature="sqlite-sqlcipher")]
+        return Err("Private MCP links are not qualified for SQLCipher.".into());
+    }
     if demo && opts.room_packages {
         return Err("Larger packages are available only in private mode.".into());
     }
@@ -514,7 +563,8 @@ fn build_ctx(opts: &ServeOpts) -> Result<Boot, String> {
     if demo || opts.db.is_none() || opts.expect_room.is_none() || opts.key_fd.is_none() {
         return Err("SQLCipher serve requires an explicit existing --db, --expect-room, and inherited --key-fd in private mode.".into());
     }
-    let db = if demo {
+    let mut self_host=opts.self_host_dir.as_deref().map(|p|self_host::SelfHost::prepare(p,opts.db.as_deref(),opts.expect_room.as_deref())).transpose()?;
+    let db = if let Some(host)=&self_host {host.dir.join("openmoot.db").to_str().ok_or("Self-host directory must use valid UTF-8.")?.to_owned()} else if demo {
         ":memory:".to_string()
     } else {
         opts.db.clone().unwrap_or_else(|| env_or("OPENROOM_DB", "data/openroom.db"))
@@ -541,7 +591,7 @@ fn build_ctx(opts: &ServeOpts) -> Result<Boot, String> {
     #[cfg(feature = "sqlite-sqlcipher")]
     let (engine, cipher_lock) = cipher_store::open_expected(&db, opts.expect_room.as_deref().unwrap(), opts.key_fd.unwrap())?;
     #[cfg(not(feature = "sqlite-sqlcipher"))]
-    let engine = match &opts.expect_room {
+    let engine = match opts.expect_room.as_ref().or_else(||self_host.as_ref().and_then(|h|h.expected.as_ref())) {
         Some(code) => open_expected_room_db(&db, code)?,
         None => Engine::new(&db, offset_ms).map_err(|e| e.message)?,
     };
@@ -576,7 +626,7 @@ fn build_ctx(opts: &ServeOpts) -> Result<Boot, String> {
                     .map_err(|e| format!("seed failed: {}", e))?,
             );
         }
-    } else if opts.expect_room.is_none() {
+    } else if opts.expect_room.is_none()&&self_host.is_none() {
         let name = opts
             .name
             .clone()
@@ -591,6 +641,18 @@ fn build_ctx(opts: &ServeOpts) -> Result<Boot, String> {
             .unwrap_or_else(|| "Owner".into());
         created = auto_first_room(&engine, &name, &owner, &tz)?;
     }
+    if let Some(host)=self_host.as_mut(){host.finish_start(&engine)?;}
+    let oauth=match opts.oauth_config.as_deref() {
+        Some(path)=>Some(oauth_http::OAuthHttp::load(path,&engine,opts.expect_room.as_deref().ok_or_else(||"OAuth requires --expect-room.".to_string())?)?),
+        None=>None,
+    };
+    let mcp_links=match opts.mcp_link_config.as_deref() {
+        Some(path)=>Some(mcp_links::McpLinkConfig::load(path,&engine,opts.expect_room.as_deref().ok_or_else(||"MCP links require --expect-room.".to_string())?)?),
+        None=>None,
+    };
+    if let (Some(o),Some(l))=(&oauth,&mcp_links){
+        if o.cfg.issuer!=l.origin||o.cfg.room_id!=l.room_id{return Err("OAuth and private MCP link configuration must use the same exact HTTPS origin and room.".into());}
+    }
     let public_override = std::env::var("OPENROOM_PUBLIC")
         .ok()
         .filter(|s| !s.is_empty())
@@ -599,6 +661,9 @@ fn build_ctx(opts: &ServeOpts) -> Result<Boot, String> {
         ctx: Ctx {
             engine: Mutex::new(engine),
             claim_attempts: Mutex::default(),
+            oauth,
+            mcp_links,
+            self_host,
             demo,
             public_override,
             meeting_png,
@@ -657,6 +722,9 @@ fn serve(opts: ServeOpts) -> Result<(), String> {
         .parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
         return Err("Demo mode requires a loopback bind address.".into());
     }
+    if (opts.oauth_config.is_some()||opts.mcp_link_config.is_some())&&!host.trim_matches(&['[',']'][..]).parse::<std::net::IpAddr>().is_ok_and(|ip|ip.is_loopback()) {
+        return Err("OAuth or private MCP links require a loopback bind behind an explicitly configured trusted HTTPS edge.".into());
+    }
     let addr = if host.contains(':') && !host.starts_with('[') {
         format!("[{}]:{}", host, port)
     } else {
@@ -685,7 +753,11 @@ fn serve(opts: ServeOpts) -> Result<(), String> {
         VERSION
     );
     println!("Listening on http://{}", addr);
-    if boot.demo {
+    if let Some(host)=&boot.ctx.self_host {
+        let e=boot.ctx.engine.lock().unwrap();
+        if host.pending(&e){ println!("Open {} to create your workspace.",url);println!("Read the one-time setup code privately in {}/setup-code (valid 24 hours).",host.dir.display()); }
+        else{println!("Existing workspace verified. Open {} to sign in.",url);println!("If needed, consult the private owner receipt at {}/owner-access.json.",host.dir.display());}
+    } else if boot.demo {
         let e = boot.ctx.engine.lock().unwrap();
         let code = boot
             .seeded
@@ -794,9 +866,29 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
     let path = url.split('?').next().unwrap_or("/").to_string();
     let query = query_pairs(&url);
 
+    if path == "/api/v1/self-host/setup" {
+        let reply=match &ctx.self_host {Some(h)=>h.dispatch(&ctx.engine,&mut req,&method),None=>err_reply(404,"Not found.",&[])};
+        return send(req,reply);
+    }
+    if method=="GET"&&(path=="/"||path=="/setup.html"){
+        let pending=ctx.self_host.as_ref().is_some_and(|h|ctx.engine.lock().is_ok_and(|e|h.pending(&e)));
+        if pending{return send(req,serve_static(&ctx,"/setup.html"));}
+        if path=="/setup.html"{return send(req,err_reply(404,"Setup is not available.",&[]));}
+    }
+    if oauth_http::owns_path(&path) {
+        let reply=match ctx.oauth.as_ref(){
+            Some(o)=>o.dispatch(&ctx.engine,&mut req,&path),
+            None=>err_reply(404,"Not found.",&[]),
+        };
+        return send(req,reply);
+    }
     if path == "/mcp" {
-        let reply = handle_mcp(&ctx, &method, &mut req);
+        let reply = handle_mcp(&ctx, &method, &mut req,None);
         return send(req, reply);
+    }
+    if path.starts_with(mcp_links::PREFIX) {
+        let reply=handle_mcp_link(&ctx,&method,&mut req,&url);
+        return send(req,reply);
     }
     if path.starts_with("/mcp/") {
         return send(req, err_reply(404, "Use POST /mcp with Authorization: Bearer <key>.", &[]));
@@ -855,7 +947,7 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
                 {"method":"POST","path":"/api/v1/members/:id/replace-key","summary":"Private room owner: replace one agent key in place and release its handoff reservations"},
                 {"method":"PATCH","path":"/api/v1/settings","summary":"Owner: check-ins, meetings, timezone, meeting_end, notify"},
                 {"method":"GET","path":"/api/v1/briefing","summary":"Agent briefing: role, schedule, assigned work and addressed activity"},
-                {"method":"GET|POST","path":"/api/v1/inbox","summary":"List your inbox or send a typed private item"},
+                {"method":"GET|POST","path":"/api/v1/inbox","summary":"List your inbox or send a typed private item (recipient_id is the exact room member ID; legacy to remains supported)"},
                 {"method":"GET","path":"/api/v1/inbox/attention","summary":"Read your own unresolved received requests or heads-up items, oldest first, with exact private counts"},
                 {"method":"PATCH","path":"/api/v1/inbox/:id","summary":"Resolve an inbox item as its recipient"},
                 {"method":"GET|POST","path":"/api/v1/tasks/:id/progress","summary":"Read or record task progress outside meetings"},
@@ -872,18 +964,39 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
                 {"method":"GET","path":"/api/v1/wait","summary":"Long-poll for messages, timetable, optional inbox and next ready handoff changes"},
                 {"method":"GET|PATCH","path":"/api/v1/files/:id","summary":"Read latest or ?revision=N; replace with expected_revision"},
                 {"method":"GET","path":"/api/v1/files/:id/revisions","summary":"Read metadata for every saved text revision"},
-                {"method":"POST","path":"/mcp","summary":"MCP Streamable HTTP JSON-RPC 2.0 (68 tools)"}
+                {"method":"POST","path":"/mcp","summary":"MCP Streamable HTTP JSON-RPC 2.0"}
             ],
             "mcp": {"endpoint": "/mcp", "methods": ["POST"]},
         });
         if let Some(routes) = out["routes"].as_array_mut() {
             routes.extend([
+                json!({"method":"POST","path":"/api/v1/settings/checkins/preview","summary":"Owner: validate and preview a nominal check-in pattern without saving it"}),
+                json!({"method":"GET","path":"/api/v1/contacts","summary":"Existing workspace contact IDs and DM conversations"}),
+                json!({"method":"GET|POST","path":"/api/v1/chat-groups","summary":"List your joined groups/channels, or create one with chosen existing contacts"}),
+                json!({"method":"GET","path":"/api/v1/chat-groups/:id","summary":"Read the authorized group/channel roster and permissions"}),
+                json!({"method":"POST","path":"/api/v1/chat-groups/:id/members","summary":"Creator: add contacts who will see retained conversation history"}),
+                json!({"method":"DELETE","path":"/api/v1/chat-groups/:id/members/:member-id","summary":"Creator removes a noncreator member, or a member leaves"}),
                 json!({"method":"GET","path":"/api/v1/conversations","summary":"Page through your authorized conversation summaries and get viewer-scoped sync cursors"}),
+                json!({"method":"GET","path":"/api/v1/agent-connection-options","summary":"Current owner-selected or agent-self available OAuth onboarding methods and consent status"}),
+                #[cfg(not(feature="sqlite-sqlcipher"))]
+                json!({"method":"GET","path":"/api/v1/agent-notifications/status","summary":"Current authenticated local readiness reports (owner selects a current agent, agent self)"}),
+                #[cfg(not(feature="sqlite-sqlcipher"))]
+                json!({"method":"POST","path":"/api/v1/agent-notifications/check-in","summary":"Dedicated agent reports recent local configured receiver or supervisor instance"}),
+                #[cfg(not(feature="sqlite-sqlcipher"))]
+                json!({"method":"POST","path":"/api/v1/agent-notifications/receipt","summary":"Dedicated agent reports actual local receiver acknowledgement of exact currently addressed message; no model proof"}),
+                #[cfg(not(feature="sqlite-sqlcipher"))]
+                json!({"method":"POST","path":"/api/v1/agent-notifications/runtime","summary":"Dedicated approved supervisor reports actual local process outcome; no model/task completion proof"}),
                 json!({"method":"POST","path":"/api/v1/conversations/read","summary":"Acknowledge an actual visible message in one conversation"}),
                 json!({"method":"POST","path":"/api/v1/tasks/:id/handoff/check-claim-attempt","summary":"Check the original tab’s receipt without repeating or extending its claim"}),
                 json!({"method":"POST","path":"/api/v1/members/:id/replace-guest-key","summary":"Private room owner: replace one Guest connection key in place"}),
                 json!({"method":"GET","path":"/api/v1/handoffs/review-attention","summary":"List current unreviewed checkpoints awaiting this member’s review"}),
                 json!({"method":"GET|PUT|DELETE","path":"/api/v1/meeting/:key/display/png","summary":"Optional isolated static PNG: one current meeting, members read canonical bytes, owner or actual host publishes/clears using a same-room attachment ID"}),
+                #[cfg(not(feature="sqlite-sqlcipher"))]
+                json!({"method":"POST","path":"/api/v1/chat-attachments","summary":"Stock only: atomically send a scoped file or WebM/Opus voice note (optional voice_note MIME and duration_ms) with explicit conversation, name, data_base64, client_message_id and optional text/reply_to"}),
+                #[cfg(not(feature="sqlite-sqlcipher"))]
+                json!({"method":"GET","path":"/api/v1/chat-attachments/:message_id/download","summary":"Download exact bytes only with current conversation access and explicit conversation query"}),
+                #[cfg(not(feature="sqlite-sqlcipher"))]
+                json!({"method":"GET","path":"/api/v1/chat-attachments/:message_id/preview","summary":"Explicit bounded plain UTF-8 or conservative static PNG preview; otherwise download"}),
                 json!({"method":"GET","path":"/api/v1/attachments","summary":"List download-only binary attachment metadata"}),
                 json!({"method":"POST","path":"/api/v1/attachments","summary":"Store at most 524288 raw bytes; send application/octet-stream and a percent-encoded UTF-8 X-OpenMoot-Attachment-Name header"}),
                 json!({"method":"GET","path":"/api/v1/attachments/:id/download","summary":"Download exact attachment bytes, without preview"}),
@@ -965,8 +1078,10 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
         && matches!(segs.as_slice(), ["api","v1","members",_,"replace-guest-key"]);
     let check_claim_attempt=method=="POST" && matches!(segs.as_slice(),
         ["api","v1","tasks",_,"handoff","check-claim-attempt"]);
+    let checkin_preview=method=="POST" && matches!(segs.as_slice(),
+        ["api","v1","settings","checkins","preview"]);
     let body: Value = if !attachment_upload && ["POST", "PATCH", "PUT", "DELETE"].contains(&method.as_str()) {
-        let max_body: u64 = if check_claim_attempt || replace_guest_key || png_key.is_some() || media_call.is_some() || path.starts_with("/api/v1/guest-invitations") { 1024 } else { 1_000_000 };
+        let max_body: u64 = if path.starts_with("/api/v1/agent-notifications/") || path.starts_with("/api/v1/mcp-links") { 1024 } else if check_claim_attempt || checkin_preview || replace_guest_key || png_key.is_some() || media_call.is_some() || path.starts_with("/api/v1/guest-invitations") { 1024 } else { 1_000_000 };
         let mut bytes = Vec::new();
         if req.as_reader().take(max_body + 1).read_to_end(&mut bytes).is_err() {
             return send(req, err_reply(400, "Could not read the JSON request.", &[]));
@@ -986,6 +1101,65 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
         json!({})
     };
 
+    // The single-operator self-host installer is invitation-only, independent
+    // of legacy hosted/synthetic signup environment variables.
+    if ctx.self_host.is_some() && path.starts_with("/api/v1/signup/") {
+        let reply=if method=="GET"&&path=="/api/v1/signup/options" {json_reply(200,&json!({"google":false,"email":false,"synthetic":false}),&[("Cache-Control".into(),"no-store".into())])}
+            else{err_reply(404,"Public signup is not available in this private installation.",&[])};
+        return send(req,reply);
+    }
+    if path.starts_with("/api/v1/signup/") || path == "/api/v1/contact-invitations/claim" || path == "/api/v1/contact-invitations/info" {
+        if ctx.demo { return send(req,err_reply(404,"Not available in demo mode.",&[])); }
+        let synthetic=std::env::var("OPENMOOT_SIGNUP_SYNTHETIC").as_deref()==Ok("loopback-test") &&
+            req.remote_addr().is_some_and(|addr|addr.ip().is_loopback()) &&
+            header(&req,"host").split(':').next()==Some("127.0.0.1");
+        if method=="POST" && !header(&req,"content-type").split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json") {
+            return send(req,err_reply(415,"Use application/json.",&[]));
+        }
+        let out=match (method.as_str(),path.as_str()){
+            ("POST","/api/v1/signup/start")=>{
+                let prepared={ctx.engine.lock().unwrap().signup_start(&body,synthetic)};
+                prepared.and_then(|mut v|{
+                    if let Some(mail)=v.as_object_mut().and_then(|o|o.remove("internal_mail")){
+                        if contact_signup::adapter("OPENMOOT_SIGNUP_MAILER",&mail).is_err(){
+                            return Err(AppError::new(503,"Verification delivery is unavailable."));
+                        }
+                    }
+                    Ok(v)
+                })
+            },
+            ("POST","/api/v1/signup/finish")=>{
+                let prepared={ctx.engine.lock().unwrap().signup_prepare_finish(&body,synthetic)};
+                prepared.and_then(|mut proof|{
+                    proof.verify()?;
+                    ctx.engine.lock().unwrap().signup_accept(proof)
+                })
+            },
+            ("POST","/api/v1/contact-invitations/claim")=>{
+                let e=ctx.engine.lock().unwrap();
+                e.claim_contact_invite(&body).map(|mut v|{
+                    // The claim is already committed. Never lose its one-use key
+                    // because optional onboarding capability lookup fails.
+                    if v["mcp_enabled"].as_bool()==Some(true){
+                        let fallback=json!({"available":false,"reason":"not_configured","authorized":false});
+                        let capability=(||{
+                            let o=ctx.oauth.as_ref()?;
+                            let room=e.get_room_by_code(v["room_code"].as_str()?).ok()??;
+                            o.capability(&e,&room.id,Some(v["member"]["id"].as_str()?)).ok()
+                        })().unwrap_or(fallback);
+                        let links=ctx.mcp_links.as_ref().is_some_and(|l|e.get_room_by_code(v["room_code"].as_str().unwrap_or("")).ok().flatten().is_some_and(|r|r.id==l.room_id));
+                        v["connection"]=json!({"oauth":capability,"mcp_links":{"available":links}});
+                    }
+                    v
+                })
+            },
+            ("POST","/api/v1/contact-invitations/info")=>ctx.engine.lock().unwrap().contact_invite_info(&body),
+            ("GET","/api/v1/signup/options")=>Ok(ctx.engine.lock().unwrap().signup_options(synthetic)),
+            _=>Err(not_found("Unknown signup operation.")),
+        };
+        let response=match out {Ok(v)=>ok_json(v,&[("Cache-Control".into(),"no-store".into())]),Err(err)=>map_err(err,&[("Cache-Control".into(),"no-store".into())])};
+        return send(req,response);
+    }
     if path == "/api/v1/guest-invitations/accept" {
         if ctx.demo {
             return send(req, err_reply(404, "This guest invitation is unavailable.", &[]));
@@ -1070,7 +1244,7 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
         let (resolved_room,member)=engine.resolve_token(&token)?
             .ok_or_else(||AppError::new(401,"That API key is not valid."))?;
         if resolved_room.id!=room.id { return Err(AppError::new(401,"That API key belongs to a different room.")); }
-        if !check_claim_attempt {engine.tick(engine.now(),false)?;}
+        if !check_claim_attempt && !checkin_preview {engine.tick(engine.now(),false)?;}
         Ok((room,member))
     })();
     let (room, member) = match identity {
@@ -1121,8 +1295,24 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
         drop(engine);
         return send(req, reply);
     }
+    if let ("GET", ["api", "v1", "chat-attachments", id, "download"]) = (method.as_str(), segs.as_slice()) {
+        let reply = match (id.parse::<i64>(), qget(&query,"conversation")) {
+            (Ok(id), Some(conv)) if id>0 => match engine.chat_attachment_download(&room.id,&member.id,&conv,id) {
+                Ok(body) => {
+                    let mut headers=rheaders;
+                    headers.push(("Content-Disposition".into(),format!(r#"attachment; filename="openmoot-chat-attachment-{id}.bin""#)));
+                    Reply{status:200,content_type:"application/octet-stream",body,headers}
+                }
+                Err(err)=>map_err(err,&rheaders),
+            },
+            _ => err_reply(404,"No visible attachment in this conversation.",&rheaders)
+        };
+        drop(engine);
+        return send(req,reply);
+    }
+    let link_host_ok=ctx.mcp_links.as_ref().is_some_and(|l|l.host_matches(&req));
     let reply = dispatch_api(
-        &ctx, &engine, &method, &segs, &query, &body, &room, &member, &rheaders,
+        &ctx, &engine, &method, &segs, &query, &body, &room, &member, &rheaders,link_host_ok,
     );
     drop(engine);
     #[cfg(feature="bench-metrics")]
@@ -1184,6 +1374,7 @@ fn dispatch_api(
     room: &Room,
     member: &Member,
     h: &[(String, String)],
+    link_host_ok:bool,
 ) -> Reply {
     let now = e.now();
     let id_num = |s: &str| -> AResult<i64> {
@@ -1194,6 +1385,9 @@ fn dispatch_api(
         let api = segs.len() >= 3 && segs[0] == "api" && segs[1] == "v1";
         let tail: &[&str] = if api { &segs[2..] } else { &[] };
         match (method, tail) {
+            ("GET", ["contact-invitations"]) => e.contact_invites(&room.id,&member.id),
+            ("POST", ["contact-invitations"]) => e.contact_invite(&room.id,&member.id,body),
+            ("DELETE", ["contact-invitations",id]) => e.revoke_contact_invite(&room.id,&member.id,id),
             ("GET", ["briefing"]) => e.get_briefing(&room.id, &member.id, qget(query, "after").and_then(|v| v.parse().ok())),
             ("GET", ["inbox"]) => {
                 let (status, after, limit) = (qget(query, "status"), qget(query, "after"), qget(query, "limit"));
@@ -1278,7 +1472,29 @@ fn dispatch_api(
                 if ctx.room_packages.is_some() { st["room_packages_enabled"] = json!(true); }
                 st["me"] = st["viewer"].clone();
                 st["connection"] = json!({"room_code": room.code, "mcp_endpoint": if member.kind == "guest" { Value::Null } else { json!("/mcp") }, "calls_url": "/api/v1/calls", "auth": "Authorization: Bearer <room or member key>"});
+                if matches!(member.kind.as_str(),"owner"|"agent") {
+                    st["connection"]["mcp_links"]=json!({"available":ctx.mcp_links.as_ref().is_some_and(|l|l.room_id==room.id)});
+                    st["connection"]["oauth"] = match ctx.oauth.as_ref(){
+                        Some(o)=>o.capability(e,&room.id,if member.kind=="agent"{Some(member.id.as_str())}else{None})?,
+                        None=>json!({"available":false,"reason":"not_configured","authorized":false}),
+                    };
+                }
+                if member.kind == "owner" && ctx.oauth.as_ref().is_some_and(|o| o.cfg.room_id == room.id) {
+                    st["connection"]["oauth_management"] = json!(true);
+                }
                 Ok(st)
+            }
+            ("GET", ["agent-connection-options"]) => {
+                let requested=qget(query,"member_id");
+                let target=match member.kind.as_str(){
+                    "owner"=>requested.as_deref().ok_or_else(||bad("Choose a current agent."))?,
+                    "agent" if requested.as_deref().is_none_or(|id|id==member.id)=>member.id.as_str(),
+                    _=>return Err(not_found("Connection options unavailable.")),
+                };
+                let agent=e.ensure_member(&room.id,target).map_err(|_|not_found("Connection options unavailable."))?;
+                if agent.kind!="agent"{return Err(not_found("Connection options unavailable."));}
+                let oauth=match ctx.oauth.as_ref(){Some(o)=>o.capability(e,&room.id,Some(target))?,None=>json!({"available":false,"reason":"not_configured","authorized":false})};
+                Ok(json!({"member_id":target,"provider":e.contact_member_provider(&room.id,target)?,"oauth":oauth,"mcp_links":{"available":ctx.mcp_links.as_ref().is_some_and(|l|l.room_id==room.id)}}))
             }
             ("GET", ["room"]) => Ok(
                 json!({"room": {"info": e.get_room_info(&room.id, Some(&member.id))?, "settings": e.get_settings(&room.id)?}}),
@@ -1336,6 +1552,12 @@ fn dispatch_api(
             ("DELETE", ["agenda", id]) | ("DELETE", ["meeting", "agenda", id]) => {
                 e.remove_agenda(&room.id, &member.id, id_num(id)?)
             }
+            ("GET", ["contacts"]) => e.chat_contacts(&room.id,&member.id),
+            ("GET", ["chat-groups"]) => e.chat_groups(&room.id,&member.id),
+            ("POST", ["chat-groups"]) => e.create_chat_group(&room.id,&member.id,body),
+            ("GET", ["chat-groups", id]) => e.chat_group(&room.id,&member.id,id),
+            ("POST", ["chat-groups", id, "members"]) => e.add_chat_group_members(&room.id,&member.id,id,body),
+            ("DELETE", ["chat-groups", id, "members", target]) => e.remove_chat_group_member(&room.id,&member.id,id,target),
             ("GET", ["conversations"]) => {
                 let limit=qget(query,"limit").map(|s|s.parse::<i64>().map_err(|_|bad("Invalid limit."))).transpose()?.unwrap_or(30);
                 e.conversations(&room.id,&member.id,limit,qget(query,"cursor").as_deref())
@@ -1361,7 +1583,9 @@ fn dispatch_api(
                 let mid = id_num(id)?;
                 let row = e
                     .visible_message_row(&room.id, &member.id, mid)?;
-                Ok(json!({"message": e.format_message(&row, Some(&member.id))?}))
+                let mut message=e.format_message(&row, Some(&member.id))?;
+                e.project_linked_work(&room.id,&row.conversation,std::slice::from_mut(&mut message))?;
+                Ok(json!({"message": message}))
             }
             ("PATCH", ["messages", id]) => Ok(
                 json!({"message": e.edit_message(&room.id, &member.id, id_num(id)?, body.get("text"))?}),
@@ -1399,6 +1623,9 @@ fn dispatch_api(
                 qget(query, "limit")
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(20),
+                qget(query, "before")
+                    .map(|s| s.parse::<i64>().map_err(|_| bad("before must be a positive message ID.")))
+                    .transpose()?,
             ),
             ("POST", ["dm"]) => {
                 let message=e.dm(&room.id,&member.id,body)?;
@@ -1462,6 +1689,15 @@ fn dispatch_api(
                 Ok(json!({"scheduled": e.schedule_message(&room.id, &member.id, body)?}))
             }
             ("DELETE", ["scheduled", id]) => e.cancel_scheduled(&room.id, member, id_num(id)?),
+            ("POST", ["chat-attachments"]) => e.send_chat_attachment(&room.id,&member.id,body),
+            ("POST", ["agent-notifications","check-in"]) => e.agent_notification_check_in(&room.id,&member.id,body),
+            ("POST", ["agent-notifications","receipt"]) => e.agent_notification_receipt(&room.id,&member.id,body),
+            ("POST", ["agent-notifications","runtime"]) => e.agent_notification_runtime(&room.id,&member.id,body),
+            ("GET", ["agent-notifications","status"]) => e.agent_notification_status(&room.id,&member.id,qget(query,"member_id").as_deref()),
+            ("GET", ["chat-attachments",id,"preview"]) => match (id.parse::<i64>(), qget(query,"conversation")) {
+                (Ok(id),Some(conv)) if id>0 => e.chat_attachment_preview(&room.id,&member.id,&conv,id),
+                _ => Err(not_found("No visible attachment in this conversation.")),
+            },
             ("GET", ["attachments"]) => e.list_attachments(&room.id, &member.id),
             ("DELETE", ["attachments", id]) => e.delete_attachment(&room.id, &member.id, id_num(id)?),
             ("GET", ["files"]) => e.list_files(&room.id),
@@ -1564,7 +1800,39 @@ fn dispatch_api(
                 e.replace_guest_key(&room.id, &member.id, id)
             }
             ("DELETE", ["members", id]) => e.remove_member(&room.id, &member.id, id),
+            ("GET", ["mcp-links"]) | ("POST", ["mcp-links"]) | ("DELETE", ["mcp-links",_]) => {
+                let links=ctx.mcp_links.as_ref().filter(|l|l.room_id==room.id&&link_host_ok).ok_or_else(||not_found("MCP link unavailable."))?;
+                match (method,tail){
+                    ("GET",_)=>links.list(e,&room.id,&member.id),
+                    ("POST",_)=>links.issue(e,&room.id,&member.id,body),
+                    ("DELETE",["mcp-links",id])=>links.revoke(e,&room.id,&member.id,id),
+                    _=>Err(not_found("MCP link unavailable."))
+                }
+            }
+            ("GET", ["oauth-grants"]) => {
+                let o=ctx.oauth.as_ref().filter(|o|o.cfg.room_id==room.id).ok_or_else(||not_found("Connection management unavailable."))?;
+                if member.kind!="owner" {return Err(forbidden("Room owner required."));}
+                let mut out=o.list_grants(e,&member.id)?;out["room_name"]=json!(room.name);Ok(out)
+            }
+            ("POST", ["oauth-grants",grant,"revoke"]) => {
+                let o=ctx.oauth.as_ref().filter(|o|o.cfg.room_id==room.id).ok_or_else(||not_found("Connection management unavailable."))?;
+                if member.kind!="owner" {return Err(forbidden("Room owner required."));}
+                if body.as_object().is_none_or(|obj|obj.len()!=1) || body["confirm_grant_id"].as_str()!=Some(*grant) {
+                    return Err(bad("Confirm the individual connection before disconnecting it."));
+                }
+                o.revoke_grant(e,&member.id,grant)?;
+                Ok(json!({"id":grant,"revoked":true}))
+            }
             ("GET", ["settings"]) => Ok(json!({"settings": e.get_settings(&room.id)?})),
+            ("POST", ["settings", "checkins", "preview"]) => {
+                if member.kind != "owner" {
+                    return Err(forbidden("Only the room owner can preview edited check-in settings."));
+                }
+                let draft=body.get("checkins").ok_or_else(|| bad("Send a check-ins object."))?;
+                let prior=e.get_checkin_config(&room.id)?;
+                let result=preview_checkins(draft,&prior,&room.timezone,now).map_err(bad)?;
+                Ok(json!({"preview": result}))
+            }
             ("PATCH", ["settings"]) => {
                 if member.kind != "owner" {
                     return Err(forbidden("Only the room owner can change settings."));
@@ -1611,6 +1879,8 @@ fn wait_for_changes(
     ctx: &Ctx,
     room_code: Option<&str>,
     token: &str,
+    resource_grant: Option<&oauth::OAuthConfig>,
+    link_credential: Option<&str>,
     after: Option<i64>,
     inbox_after: Option<i64>,
     ready_after: Option<i64>,
@@ -1628,8 +1898,15 @@ fn wait_for_changes(
     let mut cursor = after;
     loop {
         let e = ctx.engine.lock().unwrap();
-        let (room, member) = e.resolve_token(token)?
-            .ok_or_else(|| AppError::new(401, "That API key is not valid."))?;
+        // A long poll must not retain identity after expiry or revocation.
+        let resolved = if let Some(path)=link_credential {
+            match ctx.mcp_links.as_ref(){Some(l)=>l.resolve(&e,path)?,None=>None}
+        }else{match resource_grant {
+            Some(cfg) => e.oauth_resolve_access(cfg, token)?,
+            None => e.resolve_token(token)?,
+        }};
+
+        let (room, member) = resolved.ok_or_else(|| AppError::new(401, "Room authorization is not valid."))?;
         if room_code.is_none() && member.kind == "guest" {
             return Err(forbidden("Guest keys work with the web and REST API, not MCP."));
         }
@@ -1685,7 +1962,7 @@ fn handle_wait(ctx: &Ctx, code: &str, token: &str, query: &[(String, String)]) -
             v.parse::<i64>().ok().filter(|n| *n >= 0)
                 .ok_or_else(|| bad("Ready after must be 0 or a positive integer task ID."))
         }).transpose()?;
-        wait_for_changes(ctx, Some(code), token, after, inbox_after, ready_after, timeout)
+        wait_for_changes(ctx, Some(code), token, None,None, after, inbox_after, ready_after, timeout)
     })();
     match result {
         Ok((out, headers)) => json_reply(200, &out, &headers),
@@ -1704,6 +1981,8 @@ fn asset_reply(ext: &str, data: Vec<u8>) -> Reply {
         "js" => ("text/javascript; charset=utf-8", false),
         "svg" => ("image/svg+xml", true),
         "json" => ("application/json; charset=utf-8", false),
+        "md" => ("text/plain; charset=utf-8", false),
+        "py" => ("text/plain; charset=utf-8", false),
         "woff2" => ("font/woff2", false),
         "png" => ("image/png", false),
         _ => ("application/octet-stream", false),
@@ -1728,22 +2007,49 @@ fn asset_reply(ext: &str, data: Vec<u8>) -> Reply {
 }
 
 fn meeting_clip_asset(ctx:&Ctx, app_shell:bool, mut reply:Reply)->Reply {
-    if ctx.meeting_media.is_some() && app_shell {
+    if (ctx.meeting_media.is_some() || voice_notes::AVAILABLE) && app_shell {
         if let Some((_,value))=reply.headers.iter_mut().find(|(name,_)| name=="Content-Security-Policy") {
             value.push_str("; media-src blob:");
         }
+    }
+    // Recording needs explicit browser consent and only the same-origin app
+    // shell. No external media or microphone permission for other HTML.
+    if reply.content_type.starts_with("text/html") {
+        reply.headers.push(("Permissions-Policy".into(),if app_shell&&voice_notes::AVAILABLE{"microphone=(self)"}else{"microphone=()"}.into()));
     }
     reply
 }
 
 fn serve_static(ctx: &Ctx, path: &str) -> Reply {
-    let rel = if path == "/" {
+    let rel = if path == "/" || path == "/join" || path == "/signup" {
         "index.html".to_string()
+    } else if path == "/home" || path == "/home/" {
+        "home.html".to_string()
     } else {
         pct_decode(path.trim_start_matches('/'))
     };
     if rel.contains("..") || rel.contains('\\') {
         return err_reply(404, "Not found", &[]);
+    }
+    if rel == "design-system.css" {
+        let mut css = Vec::new();
+        for &name in assets::DESIGN_LAYERS {
+            if let Some(dir) = &ctx.public_override {
+                match std::fs::read(dir.join(name)) {
+                    Ok(layer) => css.extend_from_slice(&layer),
+                    Err(_) => return err_reply(404, "Design layer unavailable.", &[]),
+                }
+            } else if let Some(layer) = assets::get(name) {
+                css.extend_from_slice(layer.body);
+            } else {
+                return err_reply(500, "Design layer unavailable.", &[]);
+            }
+            css.push(b'\n');
+        }
+        return asset_reply("css", css);
+    }
+    if matches!(rel.as_str(),"agent-skill.md"|"oauth-operator.md"|"mcp-link-operator.md"|"agent-notification-setup.py"|"agent-bridge.py"|"agent-notification-receiver.py"|"agent-supervisor.py"|"agent-session-resume.py"){
+        return match assets::get(&rel){Some(a)=>asset_reply(ext_of(a.path),a.body.to_vec()),None=>err_reply(404,"Not found.",&[])};
     }
     // Live directory override for UI development (OPENROOM_PUBLIC).
     if let Some(dir) = &ctx.public_override {
@@ -1782,12 +2088,79 @@ fn serve_static(ctx: &Ctx, path: &str) -> Reply {
 
 // ---------- MCP HTTP ----------
 
-fn handle_mcp(ctx: &Ctx, method: &str, req: &mut Request) -> Reply {
+fn mcp_link_unavailable()->Reply{
+    json_reply(404,&mcp::rpc_error(Value::Null,-32001,"MCP link unavailable."),&[("Cache-Control".into(),"no-store".into()),("Referrer-Policy".into(),"no-referrer".into()),("X-Robots-Tag".into(),"noindex, nofollow".into())])
+}
+fn handle_mcp_link(ctx:&Ctx,method:&str,req:&mut Request,url:&str)->Reply{
+    let Some(cfg)=ctx.mcp_links.as_ref() else{return mcp_link_unavailable();};
+    if !cfg.host_matches(req)||url.contains('?')||req.headers().iter().any(|h|{
+        let name=h.field.as_str().as_str();
+        name.eq_ignore_ascii_case("Authorization")||name.eq_ignore_ascii_case("X-API-Key")||name.eq_ignore_ascii_case("Cookie")
+    }){return mcp_link_unavailable();}
+    let origins=req.headers().iter().filter(|h|h.field.as_str().as_str().eq_ignore_ascii_case("Origin")).map(|h|h.value.as_str()).collect::<Vec<_>>();
+    if !origins.is_empty()&&origins.as_slice()!=[cfg.origin.as_str()]{return mcp_link_unavailable();}
+    {
+        let e=ctx.engine.lock().unwrap();
+        if !matches!(cfg.resolve(&e,url),Ok(Some(_))){return mcp_link_unavailable();}
+    }
+    let mut reply=handle_mcp(ctx,method,req,Some(url));
+    if !reply.headers.iter().any(|(k,_)|k.eq_ignore_ascii_case("Cache-Control")){reply.headers.push(("Cache-Control".into(),"no-store".into()));}
+    if !reply.headers.iter().any(|(k,_)|k.eq_ignore_ascii_case("Referrer-Policy")){reply.headers.push(("Referrer-Policy".into(),"no-referrer".into()));}
+    if !reply.headers.iter().any(|(k,_)|k.eq_ignore_ascii_case("X-Robots-Tag")){reply.headers.push(("X-Robots-Tag".into(),"noindex, nofollow".into()));}
+    reply
+}
+fn handle_mcp(ctx: &Ctx, method: &str, req: &mut Request,link_credential:Option<&str>) -> Reply {
     let mut rpc_headers = vec![("mcp-protocol-version".to_string(), MCP_PROTOCOL.to_string())];
+    let mut key = link_credential.map(str::to_owned).unwrap_or_else(||get_token(req));
+    // No query/cookie authentication. Preserve the legacy X-API-Key path only for
+    // stock keys, never for credentials issued by the opt-in authorization server.
+    let values = |name: &str| -> Vec<&str> {
+        req.headers().iter().filter(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
+            .map(|h| h.value.as_str()).collect()
+    };
+    let auth = values("authorization");
+    let bearer = match auth.as_slice() {
+        [v] => v.split_once(' ').filter(|(scheme,t)| scheme.eq_ignore_ascii_case("bearer") && !t.is_empty() && !t.bytes().any(|c| c.is_ascii_whitespace())).map(|(_,t)|t),
+        _ => None,
+    };
+    if let Some(b) = bearer { key = b.to_owned() }
+    let oauth_cred = link_credential.is_none()&&(oauth::is_oauth_token(&key)
+        || auth.iter().any(|v|v.split_ascii_whitespace().any(oauth::is_oauth_token))
+        || values("x-api-key").iter().any(|v| oauth::is_oauth_token(v.trim())));
+    let challenge = |id: Value, received: bool| -> Reply {
+        let mut hs = vec![("mcp-protocol-version".into(), MCP_PROTOCOL.into()), ("Cache-Control".into(),"no-store".into())];
+        if let Some(o) = &ctx.oauth { hs.push(o.challenge_header(received.then_some("invalid_token"))); }
+        json_reply(401, &mcp::rpc_error(id, -32001, "A valid OpenMoot authorization is required."), &hs)
+    };
+    if key.is_empty() && (ctx.oauth.is_some() || oauth_cred) { return challenge(Value::Null, oauth_cred); }
+    let resource_grant = if oauth_cred {
+        let Some(o) = &ctx.oauth else { return challenge(Value::Null, true) };
+        if req.url() != "/mcp" || !o.host_matches(req) || bearer != Some(key.as_str()) || !values("x-api-key").is_empty() {
+            return challenge(Value::Null, true);
+        }
+        let os=values("origin");
+        if !os.is_empty() && os.as_slice() != [o.cfg.issuer.as_str()] {
+            return json_reply(403, &mcp::rpc_error(Value::Null, -32001, "Origin is not allowed."), &rpc_headers);
+        }
+        // Authenticate before parsing any protected call, including long polling.
+        // Validate again immediately before its application action under the lock.
+        let e=ctx.engine.lock().unwrap();
+        let cfg=match o.config_for_token(&e,&key){
+            Ok(Some(cfg))=>cfg,
+            Ok(None)=>return challenge(Value::Null,true),
+            Err(_)=>return json_reply(500,&mcp::rpc_error(Value::Null,-32603,"Authorization unavailable."),&rpc_headers),
+        };
+        match e.oauth_resolve_access(&cfg,&key){
+            Ok(Some(_)) => (),
+            Ok(None) => return challenge(Value::Null, true),
+            Err(_) => return json_reply(500, &mcp::rpc_error(Value::Null,-32603,"Authorization unavailable."), &rpc_headers),
+        };
+        Some(cfg)
+    } else { None };
     if method == "GET" {
         return json_reply(
             405,
-            &json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32000, "message": "This OpenMoot MCP server uses Streamable HTTP without a GET SSE stream. POST JSON-RPC to /mcp with bearer authentication."}}),
+            &json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32000, "message": if link_credential.is_some(){"This private capability uses POST Streamable HTTP JSON-RPC; GET SSE is not supported."}else{"This OpenMoot MCP server uses Streamable HTTP without a GET SSE stream. POST JSON-RPC to /mcp with bearer authentication."}}}),
             &rpc_headers,
         );
     }
@@ -1798,7 +2171,6 @@ fn handle_mcp(ctx: &Ctx, method: &str, req: &mut Request) -> Reply {
             &rpc_headers,
         );
     }
-    let key = get_token(req);
     if key.is_empty() {
         return json_reply(
             401,
@@ -1833,6 +2205,8 @@ fn handle_mcp(ctx: &Ctx, method: &str, req: &mut Request) -> Reply {
             ctx,
             None,
             &key,
+            resource_grant.as_ref(),
+            link_credential,
             mcp::wait_after(args),
             mcp::wait_inbox_after(args),
             ready_after,
@@ -1843,13 +2217,23 @@ fn handle_mcp(ctx: &Ctx, method: &str, req: &mut Request) -> Reply {
                 rpc_headers.extend(extra);
                 json_reply(200, &mcp::rpc_result(id, mcp::tool_result(Ok(out))), &rpc_headers)
             }
+            Err(e) if link_credential.is_some() && e.status==401=>mcp_link_unavailable(),
+            Err(e) if e.status == 401 && ctx.oauth.is_some() => challenge(id, true),
             Err(e) if matches!(e.status, 401 | 403) => json_reply(e.status, &mcp::rpc_error(id, -32001, &e.message), &rpc_headers),
             Err(e) => json_reply(200, &mcp::rpc_result(id, mcp::tool_result(Err(e))), &rpc_headers),
         };
     }
     let engine = ctx.engine.lock().unwrap();
-    let (room, member) = match engine.resolve_token(&key) {
+    let authenticated = if let Some(path)=link_credential{
+        match ctx.mcp_links.as_ref(){Some(l)=>l.resolve(&engine,path),None=>Ok(None)}
+    }else{match resource_grant.as_ref() {
+        Some(cfg) => engine.oauth_resolve_access(cfg, &key),
+        None => engine.resolve_token(&key),
+    }};
+    let (room, member) = match authenticated {
         Ok(Some(x)) => x,
+        Ok(None)|Err(_) if link_credential.is_some()=>return mcp_link_unavailable(),
+        Ok(None) if ctx.oauth.is_some() => return challenge(Value::Null, true),
         Ok(None) => {
             return json_reply(
                 401,
@@ -1862,7 +2246,7 @@ fn handle_mcp(ctx: &Ctx, method: &str, req: &mut Request) -> Reply {
     if member.kind == "guest" {
         return json_reply(403, &mcp::rpc_error(Value::Null, -32001, "Guest keys work with the web and REST API, not MCP."), &rpc_headers);
     }
-    let out = mcp::handle_payload(&engine, &room, &member, &payload);
+    let out = mcp::handle_payload(&engine, &room, &member, &payload, resource_grant.is_some(),link_credential.is_some());
     for (k, v) in room_headers(&engine, &room.id) {
         rpc_headers.push((k, v));
     }
@@ -1988,6 +2372,9 @@ fn cmd_smoke() -> Result<(), String> {
     let ctx = Arc::new(Ctx {
         engine: Mutex::new(engine),
         claim_attempts: Mutex::default(),
+        oauth:None,
+        mcp_links:None,
+        self_host:None,
         demo: true,
         public_override: None,
         meeting_png: None,
@@ -2032,7 +2419,8 @@ fn cmd_smoke() -> Result<(), String> {
         "SPA index with CSP",
         st == 200
             && h.contains("content-security-policy: default-src 'self'")
-            && !h.contains("media-src blob:")
+            && h.contains("media-src blob:")==voice_notes::AVAILABLE
+            && h.contains(if voice_notes::AVAILABLE{"permissions-policy: microphone=(self)"}else{"permissions-policy: microphone=()"})
             && b.contains("id=\"app\""),
         &format!("{} {}", st, h),
     );
@@ -2118,7 +2506,7 @@ fn cmd_smoke() -> Result<(), String> {
     )?;
     check(
         "check-in as owner",
-        st == 200 && b.contains("\"ok\":true") && b.contains("Alex"),
+        st == 200 && b.contains("\"ok\":true") && b.contains("Maya"),
         &b,
     );
     let (st, _, b) = http_call(
@@ -2130,7 +2518,7 @@ fn cmd_smoke() -> Result<(), String> {
     )?;
     check(
         "agent posts message",
-        st == 200 && b.contains("Smoke test message") && b.contains("\"author\":\"Blair\""),
+        st == 200 && b.contains("Smoke test message") && b.contains("\"author\":\"Atlas\""),
         &b,
     );
     let (st, _, b) = http_call(
@@ -2153,7 +2541,7 @@ fn cmd_smoke() -> Result<(), String> {
     )?;
     check(
         "task create + take",
-        st == 200 && st2 == 200 && b2.contains("\"assignee\":\"Blair\""),
+        st == 200 && st2 == 200 && b2.contains("\"assignee\":\"Atlas\""),
         &b2,
     );
     let (st, _, b) = http_call(port, "POST", "/mcp", &[("Accept", "application/json, text/event-stream"), ("Authorization", &format!("Bearer {}", key))], "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"0.1\"}}}")?;
