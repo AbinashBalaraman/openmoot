@@ -474,6 +474,14 @@ html[data-om-design] .om-agent-method {border-inline-start:3px solid var(--om-ac
 html[data-om-design] .om-agent-method strong {font-size:.875rem;display:block;}
 html[data-om-design] .om-agent-method p {font-size:.8125rem;line-height:1.45;margin:4px 0 0;color:var(--om-muted);}
 html[data-om-design] #moot-contact-invite select {min-height:44px;width:100%;border-radius:10px;}
+html[data-om-design] #chatgpt-web-setup {display:grid;gap:8px;min-width:0;}
+html[data-om-design] #chatgpt-web-setup > a.btn {display:flex;justify-content:center;align-items:center;text-decoration:none;min-height:44px;}
+html[data-om-design] #app[data-state="connect"] #chatgpt-web-setup > a.btn-primary {color:var(--om-on-accent);}
+html[data-om-design] .moot-agent-connection-status [data-moot-copy-endpoint] {display:block;width:100%;min-width:0;margin-top:6px;min-height:44px;}
+html[data-om-design] .moot-agent-connection-status > a.btn {margin-block:8px;text-decoration:none;display:inline-flex;align-items:center;min-height:44px;}
+html[data-om-design] .moot-agent-connection-status [data-moot-server-url-status]:empty {display:none;}
+html[data-om-design] .om-chatgpt-instructions summary {cursor:pointer;padding-block:10px;font-weight:650;}
+html[data-om-design] .om-chatgpt-instructions pre {white-space:pre-wrap;overflow-wrap:anywhere;font-size:.81rem;line-height:1.55;}
 html[data-om-design] #app[data-state="connect"] .om-connection-method .om-method-label {font-size:.875rem;font-weight:650;margin:0;color:var(--om-accent-text);}
 html[data-om-design] #app[data-state="connect"] .om-connection-method pre {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;border-radius:8px;padding:10px;background:var(--om-subtle);font-size:.79rem;color:var(--om-ink);}
 html[data-om-design] #app[data-state="connect"] .om-connection-method details summary,html[data-om-design] #app[data-state="connect"] .om-native-key summary {padding-block:10px;cursor:pointer;font-weight:650;color:var(--om-ink);}
@@ -487,6 +495,8 @@ html[data-om-design] #moot-link-once:not([hidden]) {display:grid;gap:8px;padding
 html[data-om-design] #moot-link-list li {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;}
 html[data-om-design] #moot-link-list p {font-size:.8rem;margin:4px 0;color:var(--om-muted);}
 html[data-om-design] #app[data-state="connect"] > .shell > .main:has(.om-agent-claim) {padding-top:12px;}
+html[data-om-design] #app[data-state="connect"] .om-agent-claim {width:100%;min-width:0;box-sizing:border-box;}
+html[data-om-design] #app[data-state="connect"] .om-agent-claim .om-agent-setup > * {min-width:0;}
 html[data-om-design] #app[data-state="connect"] .om-agent-claim .om-auth-brand {margin:0 0 18px;}
 html[data-om-design] #app[data-state="connect"] .om-agent-claim .om-agent-setup {margin-top:16px;}
 html[data-om-design] #moot-link-create[hidden] {display:none!important;}

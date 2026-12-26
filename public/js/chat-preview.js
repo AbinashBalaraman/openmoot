@@ -1,5 +1,5 @@
 import { app, api, ApiError, openModal, closeModal, toast } from './store.js';
-import { esc, dayKey, fmtDateLong, msgTime, leftLabel, avatarFor, renderMessage, CHAT_FILE_LIMIT, safeChatFileName, chatAttachment, chatFileSize, chatFileIcon, voiceDuration, notificationReadiness, notificationReadinessMarkup, agentJoinInstructions, agentProviders, agentProvider, agentProviderHint, agentOAuthForProvider, agentOAuthReadiness } from './ui.js';
+import { esc, dayKey, fmtDateLong, msgTime, leftLabel, avatarFor, renderMessage, CHAT_FILE_LIMIT, safeChatFileName, chatAttachment, chatFileSize, chatFileIcon, voiceDuration, notificationReadiness, notificationReadinessMarkup, agentJoinInstructions, agentProviders, agentProvider, agentProviderHint, agentOAuthForProvider, agentOAuthReadiness, chatgptWebSetupMarkup, agentProviderSetup } from './ui.js';
 
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
@@ -1804,7 +1804,17 @@ function agentConnectionSummary(data,target) {
   const title=data.provider?provider.label:'Native agent / unselected app';
   const state=agentOAuthReadiness(agentOAuthForProvider(data.oauth,provider.id));
   const oauth=(provider.managed&&provider.id!=='managed-other')||data.oauth?.available===true;
-  return '<div class="om-notify-state"><strong>'+esc(title)+'</strong><p>'+esc(oauth?state.title+' · '+state.detail:provider.method+'. Confirm the actual client identity independently.')+'</p></div>'+linkAction;
+  const managedSetup=provider.id==='chatgpt'?chatgptWebSetupMarkup(state)+
+    (state.resource?'<label>Server URL (copy into ChatGPT)<input type="text" readonly value="'+esc(state.resource)+'" data-moot-copy-endpoint></label>'+button('copy-agent-server-url','Copy server URL','data-member="'+esc(target)+'" class="btn btn-soft"')+'<p class="om-method-note">This value goes in ChatGPT’s Connection form, not the browser address bar.</p><p data-moot-server-url-status role="status"></p><details class="om-chatgpt-instructions"><summary>OAuth setup instructions</summary><pre>'+esc(agentProviderSetup(provider.id,location.origin,data.oauth).text)+'</pre></details>':''):'';
+  return '<div class="om-notify-state"><strong>'+esc(title)+'</strong><p>'+esc(oauth?state.title+' · '+state.detail:provider.method+'. Confirm the actual client identity independently.')+'</p></div>'+managedSetup+linkAction;
+}
+async function copyAgentServerUrl(v,t,el){
+  if(!t||!active(v,t)||el.dataset.member!==t.peer||!canReadAgentStatus(member(t.peer)))return;
+  const card=el.closest('.om-notify-card');
+  const input=card?.querySelector('[data-moot-copy-endpoint]'),status=card?.querySelector('[data-moot-server-url-status]');
+  if(!input||!status)return;
+  try{await navigator.clipboard.writeText(input.value);if(status.isConnected)status.textContent='Copied.';}
+  catch{if(input.isConnected){input.focus();input.select();status.textContent='Select and copy the Server URL.';}}
 }
 async function checkAgentConnection(v,t,el){
   if(!active(v,t)||el.dataset.member!==t.peer||!canReadAgentStatus(member(t.peer)))return;
@@ -2099,6 +2109,7 @@ export function chatPreviewAction(e){
     case 'latest': if(t){t.reviewingJump=false;t.scroll=null;void reload(v,t);}break;
     case 'details': if(t)threadInfo(v,t);break;
     case 'agent-notification-status': if(t)void checkAgentNotifications(v,t,el);break;
+    case 'copy-agent-server-url': if(t)void copyAgentServerUrl(v,t,el);break;
     case 'agent-connection-options': if(t)void checkAgentConnection(v,t,el);break;
     case 'manage-mcp-links': if(t)manageMcpLinks(v,t,el);break;
     case 'thread-search': if(t)searchDialog(v,t);break;

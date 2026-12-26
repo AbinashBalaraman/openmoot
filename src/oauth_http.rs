@@ -82,6 +82,17 @@ fn valid_redirect(s:&str)->bool {
             p.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'_'|b'-'|b'.'|b'~')))
 }
 fn safe_text(s:&str,max:usize)->bool {!s.is_empty()&&s.len()<=max&&!s.chars().any(char::is_control)}
+// Optional OIDC UI-language preference sent by managed OAuth clients. We
+// don't implement localized consent or use this hint for identity: only admit
+// a bounded language-tag list and discard it after input validation.
+fn valid_ui_locales(s:&str)->bool {
+    s.len()<=128 && s.split(' ').all(|tag|{
+        let mut parts=tag.split('-');
+        let language=parts.next().unwrap_or("");
+        (1..=8).contains(&language.len()) && language.bytes().all(|b|b.is_ascii_alphabetic()) &&
+            parts.all(|part|(1..=8).contains(&part.len())&&part.bytes().all(|b|b.is_ascii_alphanumeric()))
+    })
+}
 fn ct(a:&str,b:&str)->bool {a.as_bytes().ct_eq(b.as_bytes()).into()}
 fn random_nonce()->Option<String>{let mut b=[0u8;32];OsRng.try_fill_bytes(&mut b).ok()?;Some(b.iter().map(|v|format!("{v:02x}")).collect())}
 fn id_valid(s:&str)->bool {s.len()==64&&s.bytes().all(|b|matches!(b,b'0'..=b'9'|b'a'..=b'f'))}
@@ -307,7 +318,8 @@ impl OAuthHttp {
         let Some(client)=clients.iter().find(|c|c.client_id==get(&f,"client_id")&&c.redirect_uri==get(&f,"redirect_uri")) else{return err(400,"invalid_request")};
         let cfg=self.cfg_for(client,&self.cfg.agent_id);
         let state=get(&f,"state");if !safe_text(state,1024){return err(400,"invalid_request");}
-        if !allowed(&f,&["client_id","redirect_uri","response_type","state","scope","resource","code_challenge","code_challenge_method"])||
+        if !allowed(&f,&["client_id","redirect_uri","response_type","state","scope","resource","code_challenge","code_challenge_method","ui_locales"])||
+            f.get("ui_locales").is_some_and(|s|!valid_ui_locales(s))||
             get(&f,"response_type")!="code"||get(&f,"resource")!=self.cfg.resource||get(&f,"code_challenge_method")!="S256"||
             !valid_challenge(get(&f,"code_challenge")) {return self.redirect(&cfg,state,Err("invalid_request"),false);}
         if get(&f,"scope")!=SCOPE{return self.redirect(&cfg,state,Err("invalid_scope"),false);}
@@ -316,7 +328,7 @@ impl OAuthHttp {
         let now=Instant::now();pending.retain(|_,p|p.expires>now);
         if pending.len()>=CAP{return self.redirect(&cfg,state,Err("temporarily_unavailable"),false);}
         pending.insert(id.clone(),Pending{binding:binding.clone(),csrf:csrf.clone(),state:state.into(),challenge:get(&f,"code_challenge").into(),expires:now+EXP,cfg:cfg.clone(),identified:None});
-        let content=format!("<p>Client: <strong>{}</strong></p><p>Resource: <code>{}</code></p><p>Sign in privately as the owner of the configured room. Signing in alone will not authorize the connection.</p><form method=\"post\" action=\"/oauth/identify\" autocomplete=\"off\">{}{}<p><label>Room code <input name=\"room_code\" type=\"text\" maxlength=\"64\" required></label></p><p><label>Owner key <input name=\"owner_key\" type=\"password\" maxlength=\"256\" autocomplete=\"off\" required></label></p><button type=\"submit\">Continue to consent</button></form>",
+        let content=format!("<p>Client: <strong>{}</strong></p><p>Resource: <code>{}</code></p><p>Sign in privately as the owner of the configured room with your room code and your Owner key. An agent key or OAuth client ID cannot sign in as owner. The intended agent must already be registered in Contacts: finish the original private invitation only after the compatible connection route is confirmed. Signing in alone will not authorize the connection. You will select the registered agent and give explicit consent.</p><form method=\"post\" action=\"/oauth/identify\" autocomplete=\"off\">{}{}<p><label>Room code <input name=\"room_code\" type=\"text\" maxlength=\"64\" required></label></p><p><label>Owner key <input name=\"owner_key\" type=\"password\" maxlength=\"256\" autocomplete=\"off\" required></label></p><button type=\"submit\">Continue to consent</button></form>",
             html(&cfg.client_id),html(&self.cfg.resource),hidden("request_id",&id),hidden("csrf",&csrf));
         html_reply("Connect OpenMoot",content,vec![cookie(&binding)])
     }
@@ -347,7 +359,15 @@ impl OAuthHttp {
         let mut agents=Vec::new();for a in members{
             if match self.client_eligible(&e,client.provider.as_deref(),&a.id){Ok(v)=>v,Err(_)=>return err(503,"server_error")}{agents.push(AgentChoice{id:a.id.clone(),name:a.name.clone(),stamp:stamp(&room,&owner,&a)});}
         }
-        if agents.is_empty(){return err(403,"access_denied");}
+        if agents.is_empty(){
+            // The exact room owner and registered client have been verified.
+            // Explain this expected workflow blocker without revealing whether
+            // another room, contact or key exists to an unauthenticated caller.
+            let mut reply=html_reply("No eligible agent to connect",
+                "<p>This authorized room has no registered agent eligible for the selected OAuth client.</p><p>If its approved route is ready, complete the intended agent’s original private invitation once, then return to the client and start connection again. If it already joined, keep that contact and ask the operator to check the selected provider and client eligibility. Do not create another agent or share any key in chat.</p><p>No authorization was granted.</p>".into(),vec![clear_cookie()]);
+            reply.status=403;
+            return reply;
+        }
         let identified=Identified{owner_id:owner.id.clone(),agents,room_name:room.name.clone(),room_code:room.code.clone(),owner_name:owner.name.clone()};
         drop(e);
         let Some(new_csrf)=random_nonce() else{return err(503,"server_error");};p.csrf=new_csrf;let csrf=p.csrf.clone();let id=get(&f,"request_id").to_string();
@@ -477,6 +497,18 @@ mod tests {
             "https://a.123","https://a.0x12","https://a.example?x=y","https://a.example#oops","https://a.example\\evil","https://a..example","https://-evil.example"]{assert!(https_origin(s).is_none(),"{s}");}
         assert!(valid_redirect("https://chatgpt.com/connector_platform_oauth_redirect"));
         for s in ["https://a.example//evil","https://a.example/../evil","https://a.example/%2e%2e","https://a.example/a?b=c","https://a.example/a#x","https://a.example"]{assert!(!valid_redirect(s),"{s}");}
+    }
+    #[test]
+    fn bounded_ignored_ui_locale_preference(){
+        for value in ["en-US","en-US fr-FR","zh-Hant-TW","es-419","x-private"]{
+            assert!(valid_ui_locales(value));
+        }
+        for value in [""," en-US","en-US ","en--US","en-US  fr-FR","en_US","en/US","en-US\tfr-FR","1n-US","en-தமிழ்","javascript:","en-123456789"]{
+            assert!(!valid_ui_locales(value));
+        }
+        assert!(!valid_ui_locales(&"en-US ".repeat(30)));
+        assert!(fields("ui_locales=en-US&ui_locales=fr-FR").is_none());
+        assert!(fields("ui_locales=en-US&%75i_locales=fr-FR").is_none());
     }
     #[test]
     fn strict_form_and_output_encoding(){

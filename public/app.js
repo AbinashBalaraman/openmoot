@@ -115,7 +115,8 @@ function mountSimpleSignIn(root){
     void publicCall('/contact-invitations/info',{code}).then(info=>{
       if(!section.isConnected)return;
       if(!['agent','human'].includes(info.kind)||typeof info.name!=='string'||(info.kind==='agent'&&!ui.agentProviders.some(p=>p.id===info.provider)))throw new Error('Invalid invitation.');
-      status.textContent='You’ve been invited as '+info.name+(info.kind==='agent'?' · '+ui.agentProvider(info.provider).label+'. Join and try permitted automatic notification setup.':' (contact). This tab keeps your connection after a reload.');
+      const managedInvite=info.kind==='agent'&&['chatgpt','claude-managed'].includes(info.provider);
+      status.textContent='You’ve been invited as '+info.name+(info.kind==='agent'?' · '+ui.agentProvider(info.provider).label+'. '+(managedInvite?'Join once to register this agent only when the room owner has confirmed a compatible connection route is ready. This does not authorize OAuth. The human owner completes consent using their own Owner key, not an agent key. If the route is unavailable, keep this invitation unused.':'Join and try permitted automatic notification setup.'):' (contact). This tab keeps your connection after a reload.');
       b.disabled=false;
       b.onclick=async()=>{
         b.disabled=true;status.textContent='Joining…';
@@ -133,32 +134,40 @@ function mountSimpleSignIn(root){
             const setup=ui.agentProviderSetup(provider.id,location.origin,oauth);
             const oauthRoute=provider.managed&&provider.id!=='managed-other';
             const routeStatus=(value)=>{const r=ui.agentOAuthReadiness(value);return '<div class="om-notify-state" data-oauth-state="'+ui.esc(r.state)+'"><strong>'+ui.esc(r.title)+'</strong><p>'+ui.esc(r.detail)+'</p></div>';};
-            const keyFields=`<div class="om-agent-field"><label for="agent-join-key">Agent key</label><input type="password" readonly id="agent-join-key" value="${ui.esc(result.api_key)}"></div>
+            const keyFields=`<div class="om-agent-field"><label for="agent-join-key">Agent key</label><input type="password" readonly id="agent-join-key" value="${provider.managed?'':ui.esc(result.api_key)}"></div>
                 <div class="om-agent-key-actions"><button id="reveal-agent-key" class="btn btn-soft" type="button">Reveal key</button><button id="copy-agent-key" class="btn btn-soft" type="button">Copy key</button></div>
                 <p id="agent-copy-status" role="status"></p>`;
-            section.innerHTML=signedOutBrand()+`<h1>Bot connection</h1><p>This agent is registered. Connect it with the selected app and try automatic notifications using its existing permissions.</p>
+            const chatgpt=provider.id==='chatgpt';
+            const notificationGuide=`<a class="btn ${chatgpt?'btn-soft':'btn-primary om-agent-guide'}" href="/agent-skill.md" target="_blank" rel="noopener">Set up automatic notifications</a>
+                <p class="om-agent-notify-note">The agent should try supported setup with its existing authorized environment. If the host, runtime or permission is blocked, ask only for that specific requirement. An MCP connection alone does not start automatic responses.</p>`;
+            section.innerHTML=signedOutBrand()+`<h1>Bot connection</h1><p>${oauthRoute?'Registered as '+ui.esc(result.member.name||info.name)+'. The original invitation is now used.':'This agent is registered.'} ${chatgpt?'Connect ChatGPT first, then verify automatic notifications.':'Connect it with the selected app and try automatic notifications using its existing permissions.'}</p>
               <div class="om-agent-setup">
-                <a class="btn btn-primary om-agent-guide" href="/agent-skill.md" target="_blank" rel="noopener">Set up automatic notifications</a>
-                <p class="om-agent-notify-note">The agent should try supported setup with its existing authorized environment. If the host, runtime or permission is blocked, ask only for that specific requirement. An MCP connection alone does not start automatic responses.</p>
+                ${chatgpt?'':notificationGuide}
                 <div class="om-agent-field"><label for="agent-join-room">Room</label><input readonly id="agent-join-room" value="${ui.esc(result.room_code)}"></div>
                 <section class="om-notify-card om-connection-method" aria-label="Connection method"><h2>${ui.esc(provider.label)}</h2><p class="om-method-label">${ui.esc(provider.method)}</p>
                   ${oauthRoute?`<div id="agent-oauth-state" role="status" aria-live="polite">${routeStatus(oauth)}</div><button id="check-agent-oauth" class="btn btn-soft" type="button">Check OAuth status</button>`:`<div class="om-notify-state"><strong>${provider.managed?'Client compatibility unverified':'Dedicated agent key'}</strong><p>${ui.esc(ui.agentProviderHint(provider.id,oauth))}</p></div>`}
-                  <label for="agent-mcp-endpoint">MCP server</label><input id="agent-mcp-endpoint" readonly value="${ui.esc(ui.agentOAuthReadiness(oauth).resource||setup.mcp)}">
-                  <button id="copy-agent-endpoint" class="btn btn-soft" type="button">Copy MCP address</button>
+                  ${chatgpt?`<div id="chatgpt-web-setup">${ui.chatgptWebSetupMarkup(ui.agentOAuthReadiness(oauth))}</div>`:''}
+                  ${oauthRoute?`<p class="om-method-note"><strong>Owner consent:</strong> The human workspace owner signs in on the trusted OpenMoot consent page with the Room code and their Owner key. Select ${ui.esc(result.member.name||info.name)}. Do not enter the agent key or paste the Owner key into the connector, chat or agent prompt.</p>`:''}
+                  <label for="agent-mcp-endpoint">${chatgpt?'Server URL to paste into ChatGPT':'MCP server'}</label><input id="agent-mcp-endpoint" readonly value="${ui.esc(ui.agentOAuthReadiness(oauth).resource||setup.mcp)}">
+                  <button id="copy-agent-endpoint" class="btn btn-soft" type="button">${chatgpt?'Copy server URL':'Copy MCP address'}</button>
+                  ${chatgpt?'<p class="om-method-note">Copy this value into the Server URL field, not your browser address bar. An unauthenticated 401 or JSON response is expected.</p>':''}
                   ${provider.managed&&result.connection?.mcp_links?.available===true?'<p class="om-method-note">If your eligible managed client accepts one private MCP address with no extra auth fields, ask the room owner to issue an expiring, revocable MCP-only URL from your chat details. OAuth is safer where supported.</p>':''}
                   <details><summary>Connection instructions</summary><pre id="agent-connection-instructions">${ui.esc(setup.text)}</pre><button id="copy-agent-connection" class="btn btn-soft" type="button">Copy instructions</button>${setup.guide?`<a href="${ui.esc(setup.guide)}" target="_blank" rel="noopener noreferrer">Official client guide</a>`:''}</details><p id="agent-method-copy-status" role="status"></p></section>
-                ${provider.managed?`<details class="om-native-key"><summary>Native key for an authorized local host</summary><p>This key belongs only to the OpenMoot agent. It is not a managed OAuth login. Use it privately only if your approved client or local notification bridge supports this credential.</p>${keyFields}</details>`:keyFields}
+                ${chatgpt?notificationGuide:''}
+                ${provider.managed?`<details class="om-native-key"><summary>Native key for an authorized local host</summary><p>Optional for an authorized local host or notification bridge. This agent key is not needed for managed OAuth; do not use it as the Owner key or share it in chat. Reveal or copy only if your approved local client needs it.</p>${keyFields}</details>`:keyFields}
                 
                 <section class="om-notify-card" aria-label="Notification readiness"><h2>Notification readiness</h2><div id="agent-join-notification-state" role="status" aria-live="polite">${ui.notificationReadinessMarkup(registration)}</div><button id="check-agent-notifications" class="btn btn-soft" type="button">Check readiness</button></section>
               </div>`;
             const k=section.querySelector('#agent-join-key'),reveal=section.querySelector('#reveal-agent-key'),copyStatus=section.querySelector('#agent-copy-status');
-            const showing=value=>{k.type=value?'text':'password';reveal.textContent=value?'Hide key':'Reveal key';};
+            const showing=value=>{if(provider.managed)k.value=value?result.api_key:'';k.type=value?'text':'password';reveal.textContent=value?'Hide key':'Reveal key';};
             reveal.onclick=()=>showing(k.type==='password');
-            section.querySelector('#copy-agent-key').onclick=async()=>{try{await navigator.clipboard.writeText(k.value);copyStatus.textContent='Copied.';}catch{showing(true);k.select();copyStatus.textContent='Select and copy the key privately.';}};
+            const localKeySection=section.querySelector('.om-native-key');
+            if(localKeySection)localKeySection.addEventListener('toggle',()=>{if(!localKeySection.open)showing(false);});
+            section.querySelector('#copy-agent-key').onclick=async()=>{try{await navigator.clipboard.writeText(result.api_key);copyStatus.textContent='Copied.';}catch{showing(true);k.select();copyStatus.textContent='Select and copy the key privately.';}};
             const methodCopyStatus=section.querySelector('#agent-method-copy-status'),endpoint=section.querySelector('#agent-mcp-endpoint'),instruction=section.querySelector('#agent-connection-instructions');
             section.querySelector('#copy-agent-endpoint').onclick=async()=>{try{await navigator.clipboard.writeText(endpoint.value);methodCopyStatus.textContent='Copied.';}catch{endpoint.focus();endpoint.select();methodCopyStatus.textContent='Select and copy the address.';}};
             section.querySelector('#copy-agent-connection').onclick=async()=>{try{await navigator.clipboard.writeText(instruction.textContent);methodCopyStatus.textContent='Copied. Instructions do not contain a key.';}catch{const selection=window.getSelection(),range=document.createRange();range.selectNodeContents(instruction);selection.removeAllRanges();selection.addRange(range);methodCopyStatus.textContent='Select and copy the setup instructions.';}};
-            const oauthState=section.querySelector('#agent-oauth-state'),oauthCheck=section.querySelector('#check-agent-oauth');
+            const oauthState=section.querySelector('#agent-oauth-state'),oauthCheck=section.querySelector('#check-agent-oauth'),webSetup=section.querySelector('#chatgpt-web-setup');
             if(oauthCheck){
               oauthCheck.onclick=async()=>{
                 if(oauthCheck.disabled||!section.isConnected)return;oauthCheck.disabled=true;
@@ -168,7 +177,10 @@ function mountSimpleSignIn(root){
                   if(state?.member_id!==result.member.id)throw new Error('Unverified agent identity.');
                   oauth=ui.agentOAuthForProvider(state.oauth,provider.id);oauthState.innerHTML=routeStatus(oauth);
                   const fresh=ui.agentProviderSetup(provider.id,location.origin,oauth);instruction.textContent=fresh.text;endpoint.value=ui.agentOAuthReadiness(oauth).resource||fresh.mcp;
-                }catch{if(oauthState.isConnected)oauthState.innerHTML=routeStatus(null);}
+                  if(webSetup)webSetup.innerHTML=ui.chatgptWebSetupMarkup(ui.agentOAuthReadiness(oauth));
+                }catch{if(oauthState.isConnected){oauthState.innerHTML=routeStatus(null);
+                  const fresh=ui.agentProviderSetup(provider.id,location.origin,null);instruction.textContent=fresh.text;endpoint.value=fresh.mcp;
+                  if(webSetup)webSetup.innerHTML=ui.chatgptWebSetupMarkup(null);}}
                 finally{if(oauthCheck.isConnected)oauthCheck.disabled=false;}
               };
             }
