@@ -20,7 +20,7 @@ function pageHead(eyebrow, title, sub, focusId) {
 
 // Search only the visible room-authorized snapshot, never fetch another room.
 const workIcon = (name) => {
-  const paths = {plus:'M12 5v14M5 12h14',upload:'M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4',doc:'M14 3H6v18h12V7Zm0 0v5h5M9 13h6m-6 4h6',sort:'M8 5v14m-4-4 4 4 4-4m4 4V5m-4 4 4-4 4 4'};
+  const paths = {plus:'M12 5v14M5 12h14',upload:'M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4',doc:'M14 3H6v18h12V7Zm0 0v5h5M9 13h6m-6 4h6',image:'M4 5h16v14H4zM7 15l4-4 3 3 2-2 4 4M8 9h.01',archive:'M4 4h16v4H4zM5 8v12h14V8m-9 4h4',download:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',chevron:'m9 6 6 6-6 6',refresh:'M20 7v5h-5M4 17v-5h5M5 10a7 7 0 0 1 11-5l4 4M4 15l4 4a7 7 0 0 0 11-5',sort:'M8 5v14m-4-4 4 4 4-4m4 4V5m-4 4 4-4 4 4'};
   return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
 };
 const workHeader = (title,action,icon,label,attrs='') => '<div class="om-work-head"><h1>'+esc(title)+'</h1><button type="button" class="om-work-primary" title="'+esc(label)+'" aria-label="'+esc(label)+'" data-action="'+action+'" '+attrs+'>'+workIcon(icon)+'</button></div>';
@@ -79,7 +79,7 @@ export function filterWorkspaceItems(el) {
     if (count) count.textContent = visible;
     group.hidden = Boolean(next.query.trim()) && !visible;
   }
-  if(scope==='files'){ const recent=main.querySelector('.om-file-recent-wrap'); if(recent) recent.hidden=Boolean(next.query.trim())||next.mime!=='all'; const select=main.querySelector('#files-type'); if(select)select.value=next.mime; main.querySelectorAll('input[name=om-file-kind]').forEach(radio=>{radio.checked=radio.value===next.mime;}); }
+  if(scope==='files'){ const select=main.querySelector('#files-type'); if(select)select.value=next.mime; main.querySelectorAll('input[name=om-file-kind]').forEach(radio=>{radio.checked=radio.value===next.mime;}); }
   const status = main.querySelector(`[data-workspace-result="${scope}"]`);
   if (status) status.textContent = workspaceStatus(Number(status.dataset.total),rows.filter(row => !row.hidden).length);
 }
@@ -487,23 +487,38 @@ function combinedFiles(state, attachmentView) {
   }
   return files;
 }
-function browseFileMeta(f, nowMs) {
-  return f.attachment ? 'Download only · '+bytes(f.size)+' · '+f.author+' · '+msgTime(f.created_at,nowMs)
-    : (f.mime||'text/plain')+' · '+bytes(f.size)+' · revision '+(f.revision||1)+' · '+(f.author||'OpenRoom')+' · '+msgTime(f.created_at,nowMs);
+function browseType(f) {
+  if(!f.attachment)return ({'text/plain':'Text','text/markdown':'Markdown','application/json':'JSON','text/csv':'CSV','text/html':'HTML'})[f.mime]||'Text file';
+  const suffix=String(f.name).match(/\.([a-z0-9]{1,6})$/i)?.[1];
+  return suffix?suffix.toUpperCase()+' attachment':'Attachment';
+}
+function browseDate(iso,nowMs) {
+  const d=new Date(iso);
+  if(!Number.isFinite(d.getTime()))return 'Date unavailable';
+  const today=new Date(nowMs);
+  if(d.toDateString()===today.toDateString())return 'Today';
+  const yesterday=new Date(nowMs);yesterday.setDate(yesterday.getDate()-1);
+  if(d.toDateString()===yesterday.toDateString())return 'Yesterday';
+  return d.toLocaleDateString(undefined,{month:'short',day:'numeric',...(d.getFullYear()!==today.getFullYear()?{year:'numeric'}:{})});
 }
 export function renderFilesBrowse(state,nowMs,attachmentView) {
-  const files=combinedFiles(state,attachmentView);
+  const files=combinedFiles(state,attachmentView).sort((a,b)=>
+    (Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0)||Number(b.id)-Number(a.id)||Number(a.attachment)-Number(b.attachment));
   const matched=files.filter(f=>workspaceMatches('files',fileSearch(f),f.mime||'text/plain')).length;
-  const cards=files.map(f=>`<article class="file-card"${workspaceAttr('files',fileSearch(f),f.mime||'text/plain')}>
-    <span class="visual-file-icon" aria-hidden="true">${workIcon('doc')}</span><div class="om-file-copy"><div class="file-name">${esc(f.name)}</div>
-    <div class="file-meta">${esc(browseFileMeta(f,nowMs))}</div></div>
-    <div class="file-actions"><button type="button" class="btn btn-sm btn-dark" data-action="${f.attachment?'download-browse-attachment':'view-file'}" data-id="${esc(f.id)}"${f.attachment?' aria-label="Download attachment '+esc(f.name)+'"':''}>${f.attachment?'Download':'Read file'}</button></div></article>`).join('');
-  const recent=files.length?'<section class="om-file-recent-wrap"'+(savedWorkspaceSearch('files').query.trim()||savedWorkspaceSearch('files').mime!=='all'?' hidden':'')+'><h2>Recent</h2><div class="om-file-recent">'+[...files].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)).slice(0,2).map(f=>'<button type="button" class="om-recent-card" data-action="'+(f.attachment?'download-browse-attachment':'view-file')+'" data-id="'+esc(f.id)+'"'+(f.attachment?' aria-label="Download attachment '+esc(f.name)+'"':'')+'><span class="om-file-thumb">'+workIcon('doc')+'<span>'+esc((f.name||'').split('.').pop().slice(0,10).toUpperCase())+'</span></span><strong>'+esc(f.name)+'</strong><span>'+esc(f.attachment?'Download only · '+bytes(f.size):'Revision '+(f.revision||1))+'</span></button>').join('')+'</div></section>':'';
-  const notice=attachmentView?.error?'<p role="alert" class="muted">Could not list binary attachments. Text files remain available. <button type="button" class="btn btn-soft" data-action="refresh-files-attachments">Retry attachment list</button></p>':
-    !attachmentView?.ready?'<p role="status" class="muted">Loading attachment list…</p>':
-    '<p class="muted small">Binary attachments are download-only, categorized by filename; previews are not available. <button type="button" class="btn btn-ghost" data-action="refresh-files-attachments">Refresh attachments</button></p>';
-  const grid=cards?'<div class="file-grid">'+cards+'</div>':'<section class="panel"><p class="ctx-empty">'+(attachmentView?.ready?'No files yet. Save a text file or upload an attachment.':'No text files yet.')+'</p></section>';
-  return {html:recent+'<h2>All files</h2>'+notice+grid,total:files.length,matched};
+  const cards=files.map(f=>{
+    const type=browseType(f),category=fileKind(f.mime),action=f.attachment?'download-browse-attachment':'view-file';
+    const key=(f.attachment?'binary-':'text-')+f.id;
+    return `<article class="file-card om-file-row"${workspaceAttr('files',fileSearch(f),f.mime||'text/plain')}>
+      <button id="om-file-${esc(key)}" class="om-file-open" type="button" data-action="${action}" data-id="${esc(f.id)}" aria-label="${esc((f.attachment?'Download attachment ':'Open file ')+f.name)}" aria-describedby="om-file-meta-${esc(key)}">
+      <span class="visual-file-icon" data-kind="${esc(category)}" aria-hidden="true">${workIcon(category==='images'?'image':category==='other'?'archive':'doc')}</span>
+      <span class="om-file-copy"><span class="file-name" dir="auto">${esc(f.name)}</span><span class="file-meta" id="om-file-meta-${esc(key)}">${esc(type+' · '+bytes(f.size)+' · '+browseDate(f.created_at,nowMs))}</span></span>
+      <span class="om-file-end" aria-hidden="true">${workIcon(f.attachment?'download':'chevron')}</span></button></article>`;
+  }).join('');
+  const loading=!attachmentView?.ready&&!attachmentView?.error;
+  const notice=attachmentView?.error?'<div role="alert" class="om-files-notice">Attachments could not be loaded. Text files are still available. <button type="button" class="btn btn-soft" data-action="refresh-files-attachments">Retry attachment list</button></div>':
+    loading?'<p role="status" class="om-files-notice">Loading attachments…</p>':'';
+  const grid=cards?'<div class="file-grid">'+cards+'</div>':'<section class="om-files-empty"><p>'+(!attachmentView?.ready?'No text files yet.':'No files yet.')+'</p><p>Use Add file to share a text document or attachment.</p></section>';
+  return {html:'<div class="om-files-list-head"><span>Newest added</span><button type="button" class="om-file-refresh" data-action="refresh-files-attachments" aria-label="Refresh attachments" title="Refresh attachments">'+workIcon('refresh')+'</button></div>'+notice+grid,total:files.length,matched};
 }
 
 export function paintFilesBrowse(state,nowMs,attachmentView) {
@@ -522,28 +537,25 @@ export function paintFilesBrowse(state,nowMs,attachmentView) {
 }
 
 export function renderFiles(state, nowMs,attachmentView) {
-  const mimes = ['text/plain', 'text/markdown', 'application/json', 'text/csv', 'text/html'];
-  const mimeOpts = mimes.map((m) => `<option value="${m}">${m}</option>`).join('');
+  const mimes=[['text/plain','Plain text'],['text/markdown','Markdown'],['application/json','JSON'],['text/csv','CSV'],['text/html','HTML (source text)']];
+  const mimeOpts=mimes.map(([m,label])=>`<option value="${m}">${label}</option>`).join('');
   const browse=renderFilesBrowse(state,nowMs,attachmentView);
   return (
-    '<section class="om-work-page om-files-page">'+workHeader('Files','room-attachments','upload','Upload or manage attachments') +
+    '<section class="om-work-page om-files-page">'+
+    '<div class="om-file-toolbar"><p>Shared with this room</p><button id="om-add-file" class="btn btn-primary" type="button" data-action="workspace-add" data-field="file-name">'+workIcon('plus')+'<span>Add file</span></button></div>'+
     workspaceTools('files',browse.total,browse.matched,'Search files') +
+    `<details id="om-text-file-editor" class="om-file-editor" data-om-disclosure="file-create" aria-label="Add a file" hidden><summary>Text document draft</summary>
+      <form class="add-form" data-form="add-file">
+       <div class="field"><label for="file-name">File name</label><input id="file-name" name="name" type="text" maxlength="120" placeholder="launch-checklist.md" required></div>
+       <div class="field"><label for="file-mime">Type</label><select id="file-mime" name="mime">${mimeOpts}</select></div>
+       <div class="field"><label for="file-text">Contents</label><textarea id="file-text" name="text" rows="6" maxlength="200000" placeholder="Write the file contents…" required></textarea><p class="small muted">Text up to 200 KB. Saving shares it with everyone in this room.</p></div>
+       <p class="om-file-create-status" role="status" hidden></p>
+       <div class="om-file-editor-actions"><button type="button" class="btn btn-soft" data-action="file-create-close">Close editor</button><button type="button" class="btn btn-soft" data-action="file-create-check" hidden>Check files</button><button class="btn btn-primary" type="submit">Save file</button></div>
+      </form></details>`+
     '<div id="om-files-browse">'+browse.html+'</div>' +
-    '<div class="form-row om-file-utilities"><button id="room-attachments-open" class="btn btn-soft" type="button" data-action="room-attachments">Attachments</button><button type="button" class="btn btn-soft" data-action="workspace-add" data-field="file-name">New text file</button>' +
-    (state.room_packages_enabled === true ?
-      '<button id="room-packages-open" class="btn btn-soft" type="button" data-action="room-packages">Larger packages</button>' : '') + '</div>' +
-    `<details class="om-file-advanced"><summary>Specific file type</summary><div class="field workspace-kind-field"><label for="files-type">File type</label><select id="files-type" data-workspace-kind="files">${fileKinds.map(([id,name])=>`<option value="${id}"${id===savedWorkspaceSearch('files').mime?' selected':''}>${name}</option>`).join('')}</select></div></details>` +
-    `<details class="panel add-panel visual-expand-form" aria-label="Add a file"><summary>Save a new text file</summary>` +
-    `<div class="panel-head"><h2>Save a file</h2><span class="eyebrow">text only · up to 200 KB</span></div>` +
-    `<form class="add-form" data-form="add-file">` +
-    `<div class="form-row">` +
-    `<div class="field field-grow"><label for="file-name">File name</label><input id="file-name" name="name" type="text" maxlength="120" placeholder="launch-checklist.md" required></div>` +
-    `<div class="field field-narrow"><label for="file-mime">Type</label><select id="file-mime" name="mime">${mimeOpts}</select></div>` +
-    `<button class="btn btn-dark" type="submit">Save file</button>` +
-    `</div>` +
-    `<div class="field"><label for="file-text">Contents</label><textarea id="file-text" name="text" rows="3" maxlength="200000" placeholder="Write the file contents…" required></textarea></div>` +
-    `</form>` +
-    `</details></section>`
+    '<div class="form-row om-file-utilities"><button id="room-attachments-open" class="btn btn-ghost" type="button" data-action="room-attachments">Manage attachments</button>' +
+    (state.room_packages_enabled === true ? '<button id="room-packages-open" class="btn btn-ghost" type="button" data-action="room-packages">Larger packages</button>' : '')+'</div>'+
+    `<details class="om-file-advanced" data-om-disclosure="file-type"><summary>Specific file type</summary><div class="field workspace-kind-field"><label for="files-type">File type</label><select id="files-type" data-workspace-kind="files">${fileKinds.map(([id,name])=>`<option value="${id}"${id===savedWorkspaceSearch('files').mime?' selected':''}>${name}</option>`).join('')}</select></div></details></section>`
   );
 }
 

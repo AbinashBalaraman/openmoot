@@ -644,11 +644,7 @@ async function autoRefresh() {
   if (sameView() && !document.hidden && !app.busy && !app.modal && !editingDuringRefresh(true)) {
     // Use focus at redraw time, not when the network request began.
     const taskId = focusedTaskHandoffId();
-    const fileDraft = fileDraftForRefresh();
     renderAll();
-    if (fileDraft) {
-      els.main.querySelector('form[data-form="add-file"]')?.replaceWith(fileDraft);
-    }
     restoreTaskHandoffFocus(taskId);
   }
 }
@@ -873,6 +869,9 @@ function renderAll() {
   // render is still authoritative about which actions / members are visible.
   const disclosureScope=JSON.stringify([app.epoch,state.room?.code,state.viewer?.id,app.tab]);
   const openKeys=els.main.dataset.omScope===disclosureScope?new Set([...els.main.querySelectorAll('details[data-om-disclosure][open]')].map(e=>e.dataset.omDisclosure)):new Set();
+  const fileEditor=app.tab==='files'&&els.main.dataset.omScope===disclosureScope
+    ?els.main.querySelector('#om-text-file-editor:not([hidden])'):null;
+  const fileFocus=app.tab==='files'&&els.main.dataset.omScope===disclosureScope&&document.activeElement?.matches('.om-file-open')?document.activeElement.id:null;
   const ae = document.activeElement;
   const keepId = ae && els.app.contains(ae) && ae.id ? ae.id : null;
   const taskFocus = app.tab==='tasks' && els.main.dataset.omScope===disclosureScope && ae?.matches('button[data-action]') && ae.closest('.task-card') ? {id:ae.closest('.task-card').dataset.taskId,action:ae.dataset.action} : null;
@@ -899,7 +898,7 @@ function renderAll() {
   // the chat tab. A same-tab navigation is a no-op; return-preview clears
   // the composer mode. Expose one truthful return control, not two copies.
   const workTitle = ({more:'Profile &amp; appearance',people:'People &amp; agents',settings:'Settings',tasks:'Tasks',files:'Files',inbox:'Private inbox',requests:'Requests',today:'Meetings'})[app.tab] || 'Chats';
-  els.topbarRoom.innerHTML = '<button class="om-work-back" type="button" '+(contextualComposer?'data-action="return-preview"':'data-action="tab" data-tab="chat"')+' aria-label="Back to Chats"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m13 5-7 7 7 7M7 12h13"/></svg></button><strong class="om-work-title">'+workTitle+'</strong>'+core.renderTopbarRoom(state);
+  els.topbarRoom.innerHTML = '<button class="om-work-back" type="button" '+(contextualComposer?'data-action="return-preview"':'data-action="tab" data-tab="chat"')+' aria-label="Back to Chats"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m13 5-7 7 7 7M7 12h13"/></svg></button><strong class="om-work-title"'+(app.tab==='files'?' role="heading" aria-level="1"':'')+'>'+workTitle+'</strong>'+core.renderTopbarRoom(state);
   if (app.tab === 'chat' && !legacyChat) chatPreview.mountChatPreview(els.main);
   else if (app.tab === 'more') els.main.innerHTML = core.renderPreviewMore(chatTheme);
   else els.main.innerHTML = renderMain();
@@ -929,7 +928,9 @@ function renderAll() {
   if (app.tab === 'tasks') mountDesignReview();
   if (app.tab === 'files') void refreshFilesAttachmentBrowse();
   els.main.dataset.omScope=disclosureScope;
+  if(fileEditor)els.main.querySelector('#om-text-file-editor')?.replaceWith(fileEditor);
   for(const detail of els.main.querySelectorAll('details[data-om-disclosure]')) if(openKeys.has(detail.dataset.omDisclosure))detail.open=true;
+  if(fileFocus&&document.activeElement===document.body)document.getElementById(fileFocus)?.focus({preventScroll:true});
   if(app.tab==='settings' && els.main.querySelector('[data-om-disclosure="setting-checkins"][open]'))checkinSettings.mountCheckinEditor();
   paintClassicSend();
   renderClockChip();
@@ -938,7 +939,7 @@ function renderAll() {
 
   if (keepId) {
     const el = document.getElementById(keepId);
-    if (el && !el.hidden && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.matches('details[data-om-disclosure]>summary') || el.id === 'handoff-queue-open' || el.dataset.action === 'inbox-open-handoff' || el.dataset.action === 'meeting-view-updates' || el.dataset.action === 'req-open-linked' || el.dataset.action === 'req-create-linked' || el.id === 'inbox-attention-open' || el.dataset.action === 'chat-create-source-task' || el.dataset.action === 'task-view-source' || el.id === 'meeting-history-open')) {
+    if (el && !el.hidden && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.matches('details[data-om-disclosure]>summary') || el.id === 'om-add-file' || el.id === 'room-attachments-open' || el.id === 'handoff-queue-open' || el.dataset.action === 'inbox-open-handoff' || el.dataset.action === 'meeting-view-updates' || el.dataset.action === 'req-open-linked' || el.dataset.action === 'req-create-linked' || el.id === 'inbox-attention-open' || el.dataset.action === 'chat-create-source-task' || el.dataset.action === 'task-view-source' || el.id === 'meeting-history-open')) {
       try { el.focus({ preventScroll: true }); } catch { /* ignore */ }
       if (keepSel && typeof el.setSelectionRange === 'function') {
         try { el.setSelectionRange(...keepSel); } catch { /* ignore */ }
@@ -1175,18 +1176,23 @@ async function act(fn, { success, refresh = true, close = false, after } = {}) {
 }
 
 async function openSharedFile(id, revision, editing = false) {
-  const viewerKey = app.viewerKey;
+  const room=app.state?.room?.code,key=app.viewerKey,viewer=app.state?.viewer?.id,epoch=app.epoch;
+  if(!room||!viewer||!key||!Number.isSafeInteger(id)||id<1)return;
   openModal(modals.fileLoadingModal('File'), { wide: true, label: 'Shared file' });
+  const pending=app.modal;
+  const current=()=>app.modal===pending&&app.epoch===epoch&&app.viewerKey===key&&app.state?.room?.code===room&&app.state?.viewer?.id===viewer;
   try {
     const [res, history] = await Promise.all([
-      api(`/files/${id}${revision ? `?revision=${revision}` : ''}`),
-      api(`/files/${id}/revisions`),
+      api(`/files/${id}${revision ? `?revision=${revision}` : ''}`,{room,key,rejectRedirect:true}),
+      api(`/files/${id}/revisions`,{room,key,rejectRedirect:true}),
     ]);
-    if (app.viewerKey !== viewerKey || !app.modal) return;
+    if (!current()) return;
+    if(res?.file?.id!==id||(revision&&res.file.revision!==revision)||!Array.isArray(history?.revisions))throw new Error('The requested file could not be verified.');
     openModal(modals.fileModal(res.file, history.revisions, editing && res.file.can_edit), { wide: true, label: res.file.name });
   } catch (err) {
-    if (app.viewerKey !== viewerKey) return;
+    if (!current()) return;
     closeModal();
+    if(confirmedAuthLoss(err)){handleAuthLost(err);return;}
     toast(err.message || 'Could not open that file.', 'error');
   }
 }
@@ -2727,7 +2733,22 @@ async function viewTaskMeetingSource(task, focusId, handoff) {
 }
 
 // Binary attachment bodies stay outside the text-file API and are never rendered.
+function retireFileSuccessReceipts(){
+  document.querySelectorAll('#toast-root [data-file-success-receipt]').forEach(node=>node.remove());
+}
+function fileSuccessReceipt(text){
+  retireFileSuccessReceipts();toast(text);
+  const el=document.getElementById('toast-root')?.lastElementChild;
+  if(el?.textContent===text&&!el.classList.contains('toast--error'))el.setAttribute('data-file-success-receipt','');
+}
+
 const MAX_ROOM_ATTACHMENT = 512 * 1024;
+let roomAttachmentAttempt=null;
+function activeAttachmentAttempt(){
+  const a=roomAttachmentAttempt;
+  return a&&a.epoch===app.epoch&&a.key===app.viewerKey&&a.room===app.state?.room?.code&&a.viewer===app.state?.viewer?.id?a:null;
+}
+
 
 function sameAttachmentIdentity(view) {
   return app.viewerKey === view.key && app.state?.room?.code === view.room &&
@@ -2739,9 +2760,9 @@ function currentAttachments(view) {
 }
 
 function paintAttachments(view) {
-  openModal(modals.attachmentsModal(view), { wide: true, label: 'Binary attachments' });
+  openModal(modals.attachmentsModal({...view,upload:activeAttachmentAttempt()}), { wide: true, label: 'Binary attachments' });
   app.modal.attachments = view;
-  app.modal.returnFocus = () => document.getElementById(view.origin==='chat'?'moot-compose-attachment':'room-attachments-open');
+  app.modal.returnFocus = () => document.getElementById(view.origin==='chat'?'moot-compose-attachment':view.returnFocus||'room-attachments-open');
 }
 
 function attachmentRow(value) {
@@ -2822,10 +2843,10 @@ async function loadAttachments(view) {
   }
 }
 
-function openAttachments(origin='files') {
+function openAttachments(origin='files',returnFocus) {
   const viewer = app.state?.viewer, room = app.state?.room?.code, key = app.viewerKey;
   if (!['chat','files'].includes(origin)||app.tab!==origin||!viewer?.id||!room||!key) return;
-  void loadAttachments({ room, key, viewer: viewer.id, owner: viewer.role === 'owner', origin });
+  void loadAttachments({ room, key, viewer: viewer.id, owner: viewer.role === 'owner', origin, returnFocus });
 }
 
 function attachmentResponseUrl(view, path = '') {
@@ -2850,37 +2871,53 @@ async function binaryFetch(view, path = '', options = {}) {
 }
 
 async function uploadRoomAttachment(form) {
-  const view = app.modal?.attachments;
-  if (!view || !currentAttachments(view) || view.busy || view.loading) return;
-  const file = form.elements.file?.files?.[0];
-  if (!file || file.size < 1 || file.size > MAX_ROOM_ATTACHMENT) {
-    view.error = 'Choose a non-empty attachment no larger than 512 KiB.';
-    paintAttachments(view);
-    return;
+  const view=app.modal?.attachments;
+  if(!view||!currentAttachments(view)||view.busy||view.loading||activeAttachmentAttempt())return;
+  const file=form.elements.file?.files?.[0];
+  if(!file||file.size<1||file.size>MAX_ROOM_ATTACHMENT){
+    view.error='Choose a non-empty attachment no larger than 512 KiB.';paintAttachments(view);return;
   }
-  view.busy = true;
-  view.error = '';
-  paintAttachments(view);
-  try {
-    const response = await binaryFetch(view, '', {
-      method: 'POST', body: file,
-      headers: { 'Content-Type': 'application/octet-stream', 'X-OpenMoot-Attachment-Name': encodeURIComponent(file.name) },
-    });
-    if (response.status !== 201 || !attachmentRow((await response.json())?.attachment)) {
-      throw new Error('The server did not confirm that the attachment was saved.');
+  const attempt={epoch:app.epoch,room:view.room,key:view.key,viewer:view.viewer,name:file.name.trim(),size:file.size,phase:'uploading',checked:false};
+  retireFileSuccessReceipts();
+  roomAttachmentAttempt=attempt;view.busy=true;view.error='';paintAttachments(view);
+  const same=()=>activeAttachmentAttempt()===attempt;
+  const shown=()=>{const v=app.modal?.attachments;return currentAttachments(v||{})?v:null;};
+  try{
+    const response=await binaryFetch(view,'',{method:'POST',body:file,headers:{'Content-Type':'application/octet-stream','X-OpenMoot-Attachment-Name':encodeURIComponent(file.name)}});
+    const item=response.status===201?(await response.json())?.attachment:null;
+    if(!attachmentRow(item)||item.name!==attempt.name||item.size!==attempt.size||item.author_id!==attempt.viewer)throw new Error('Unconfirmed attachment');
+    if(!same())return;
+    roomAttachmentAttempt=null;view.busy=false;
+    if(app.tab==='files')void refreshFilesAttachmentBrowse(true);
+    const v=shown();if(v){v.busy=false;fileSuccessReceipt('Attachment uploaded.');void loadAttachments(v);}
+  }catch(err){
+    if(!same())return;
+    view.busy=false;
+    if(err instanceof ApiError&&err.status>=400&&err.status<500){
+      roomAttachmentAttempt=null;
+      if(err.status===401&&!app.demo){handleAuthLost(err);return;}
+      const v=shown();if(v){v.busy=false;v.error=err.message;paintAttachments(v);}return;
     }
-    invalidateFilesAttachmentsAfterWrite(view);
-    if (!currentAttachments(view)) return;
-    toast('Attachment uploaded.');
-    view.busy = false;
-    void loadAttachments(view);
-  } catch (err) {
-    if (!currentAttachments(view)) return;
-    if (err instanceof ApiError && err.status === 401 && !app.demo) { handleAuthLost(err); return; }
-    view.busy = false;
-    view.error = err.message || 'Could not upload the attachment.';
-    paintAttachments(view);
+    attempt.phase='unconfirmed';
+    const v=shown();if(v){v.busy=false;paintAttachments(v);}
   }
+}
+
+async function checkRoomAttachmentUpload(){
+  const attempt=activeAttachmentAttempt(),view=app.modal?.attachments;
+  if(!attempt||attempt.phase!=='unconfirmed'||!view||!currentAttachments(view)||view.busy||view.loading)return;
+  view.loading=true;view.error='';paintAttachments(view);
+  try{
+    const result=await api('/attachments',{room:view.room,key:view.key,rejectRedirect:true});
+    if(activeAttachmentAttempt()!==attempt||!currentAttachments(view))return;
+    if(!Array.isArray(result?.attachments)||!result.attachments.every(attachmentRow))throw new Error('Could not verify the attachment list.');
+    view.items=result.attachments;attempt.checked=true;
+    invalidateFilesAttachmentsAfterWrite(view);
+  }catch(err){
+    if(!currentAttachments(view))return;
+    if(confirmedAuthLoss(err)){handleAuthLost(err);return;}
+    view.error='Could not check the list. Nothing was uploaded again.';
+  }finally{if(currentAttachments(view)){view.loading=false;paintAttachments(view);}}
 }
 
 async function downloadRoomAttachment(button, fromBrowse=false) {
@@ -2966,7 +3003,7 @@ async function removeRoomAttachment() {
     invalidateFilesAttachmentsAfterWrite(view);
     if (!current()) return;
     view.error = '';
-    toast('Attachment removed.');
+    fileSuccessReceipt('Attachment removed.');
     void loadAttachments(view);
   } catch (err) {
     if (!current()) return;
@@ -3167,7 +3204,60 @@ function openAddBot() {
     try { await refreshState({inboxAfterWrite:true}); if (!app.modal) renderAll(); } catch { /* A successful key receipt stays open. */ }
   }});
 }
+function revealTextFileEditor(){
+  if(app.tab!=='files'||!app.state||app.busy)return;
+  if(app.modal)closeModal();
+  const panel=document.getElementById('om-text-file-editor');if(!panel)return;
+  panel.hidden=false;panel.open=true;
+  const form=panel.querySelector('form');
+  (form?.dataset.unconfirmed==='1'?form.querySelector('[data-action="file-create-check"]'):form?.elements.namedItem('name'))?.focus();
+  panel.scrollIntoView({block:'nearest'});
+}
+function resetTextFileEditor(form,focus=true){
+  if(!form?.isConnected)return;
+  const panel=form.closest('#om-text-file-editor');if(!panel)return;
+  form.reset();delete form.dataset.unconfirmed;form.removeAttribute('aria-busy');
+  for(const e of form.querySelectorAll('input,textarea,select,button')){e.disabled=false;if('readOnly' in e)e.readOnly=false;}
+  form.querySelector('.om-file-create-status').hidden=true;
+  form.querySelector('[data-action="file-create-check"]').hidden=true;
+  form.querySelector('[type=submit]').hidden=false;
+  panel.open=false;panel.hidden=true;
+  if(focus)document.getElementById('om-add-file')?.focus({preventScroll:true});
+}
 const ACTIONS = {
+  'file-new-text'(){if(app.modal?.addFileMenu)revealTextFileEditor();},
+  'file-new-upload'(){if(app.modal?.addFileMenu&&app.tab==='files'){closeModal();openAttachments('files','om-add-file');}},
+  'file-create-close'(el){
+    const form=el.form;if(app.busy||app.tab!=='files'||!form?.isConnected)return;
+    const draft=fileDraftForRefresh();
+    if(!draft){resetTextFileEditor(form);return;}
+    openModal(modals.confirmModal({title:'Discard text draft?',message:form.dataset.unconfirmed==='1'?'This closes the local draft. If the file was saved, it stays in the room.':'This unsaved text has not been shared. Keep editing or discard it.',form:'discard-local-text-file',submitLabel:'Discard draft'}),{label:'Discard text draft?'});
+    app.modal.fileComposerDraft=form;
+    app.modal.returnFocus=()=>form.querySelector('[data-action="file-create-close"]');
+    els.modalRoot.querySelector('form[data-form="discard-local-text-file"] button[data-action="close-modal"]')?.focus();
+  },
+  async 'file-create-check'(el){
+    const form=el.form;
+    if(app.busy||app.tab!=='files'||!form?.isConnected||form.dataset.unconfirmed!=='1')return;
+    const scope=autoRefreshView();
+    el.disabled=true;
+    const status=form.querySelector('.om-file-create-status');
+    try{
+      await refreshState();
+      if(!scope()||!form.isConnected)return;
+      const name=form.elements.namedItem('name').value.trim().replace(/[\\/]/g,'-');
+      app.workspaceSearch ||= {};
+      app.workspaceSearch.files={query:name,mime:'all'};
+      renderAll();
+      status.textContent='Files refreshed for this name. Review the matching entries before starting another file. Nothing was saved again.';
+      document.getElementById('files-search')?.focus({preventScroll:true});
+      els.main.querySelector('#om-files-browse')?.scrollIntoView({block:'start'});
+    }catch(error){
+      if(!scope()||!form.isConnected)return;
+      if(confirmedAuthLoss(error)){handleAuthLost(error);return;}
+      status.textContent='Could not refresh the files. Nothing was saved again. Try checking later.';
+    }finally{if(scope()&&form.isConnected)el.disabled=false;}
+  },
   async 'checkin-cancel'() {
     if(app.busy||app.tab!=='settings'||app.state?.viewer?.role!=='owner')return;
     const epoch=app.epoch;
@@ -3202,6 +3292,12 @@ const ACTIONS = {
     }finally{if(here()){view.checking=false;el.disabled=false;}}
   },
   'workspace-add'() {
+    if(app.tab==='files'&&app.state&&!app.modal&&!app.busy){
+      retireFileSuccessReceipts();
+      const draft=Boolean(fileDraftForRefresh());
+      openModal('<div class="modal-head"><h2>Add file</h2><button class="modal-close" type="button" data-action="close-modal" aria-label="Close">✕</button></div><p class="muted">Share with everyone in this room.</p><div class="om-file-add-choices"><button type="button" data-action="file-new-text"><strong>'+(draft?'Continue text draft':'New text file')+'</strong><span>Write or paste a document</span></button><button type="button" data-action="file-new-upload"><strong>Upload attachment</strong><span>Choose an existing file</span></button></div>',{label:'Add file'});
+      app.modal.addFileMenu=true;app.modal.returnFocus=()=>document.getElementById('om-add-file');return;
+    }
     if(app.tab==='tasks' && app.state && !app.modal){
       // A receipt for task A must not overlap a new task B or make an
       // uncertain write for B look successful. Leave other notices alone.
@@ -3249,6 +3345,12 @@ const ACTIONS = {
   'select-meeting-png'() { void selectMeetingPng(); },
   'clear-meeting-png'() { confirmMeetingPngClear(); },
   'room-attachments'() { openAttachments(); },
+  'check-room-attachment-upload'(){void checkRoomAttachmentUpload();},
+  'dismiss-room-attachment-upload'(){
+    const attempt=activeAttachmentAttempt(),view=app.modal?.attachments;
+    if(!attempt||attempt.phase!=='unconfirmed'||!attempt.checked||!view||!currentAttachments(view)||view.loading)return;
+    roomAttachmentAttempt=null;paintAttachments(view);
+  },
   'download-room-attachment'(el) { void downloadRoomAttachment(el); },
   'download-browse-attachment'(el) { void downloadRoomAttachment(el,true); },
   'refresh-files-attachments'() { void refreshFilesAttachmentBrowse(true); },
@@ -4019,14 +4121,67 @@ const FORMS = {
     switchTab(view.tab);
   },
 
+  'discard-local-text-file'(){
+    const form=app.modal?.fileComposerDraft;
+    if(app.tab!=='files'||app.busy||!form?.isConnected)return;
+    closeModal();resetTextFileEditor(form);
+  },
+
   'add-file'(form) {
-    const body = { name: val(form, 'name'), mime: val(form, 'mime') || 'text/plain', text: String(new FormData(form).get('text') ?? '') };
-    act(() => api('/files', { method: 'POST', body }), { success: (res) => `Saved ${res.file.name}.` });
+    if(app.tab!=='files'||app.busy||!app.state||!form.isConnected||form.dataset.unconfirmed==='1')return;
+    const sameView=autoRefreshView(),room=app.state.room.code,key=app.viewerKey,viewer=app.state.viewer.id;
+    const current=()=>sameView()&&form.isConnected;
+    const body={name:val(form,'name'),mime:val(form,'mime')||'text/plain',text:String(new FormData(form).get('text')??'')};
+    const name=body.name.replace(/[\\/]/g,'-'), size=new TextEncoder().encode(body.text).length;
+    const status=form.querySelector('.om-file-create-status'),submit=form.querySelector('[type=submit]');
+    const explain=text=>{status.hidden=false;status.textContent=text;};
+    if(!name||!size||size>200000){explain('Enter a file name and non-empty text up to 200 KB.');return;}
+    const unconfirmed=()=>{
+      form.dataset.unconfirmed='1';
+      explain('This file may already be saved. Check files before you start another. Your text stays here.');
+      for(const field of form.querySelectorAll('input,textarea'))field.readOnly=true;
+      form.elements.namedItem('mime').disabled=true;
+      submit.hidden=true;submit.disabled=true;
+      const check=form.querySelector('[data-action="file-create-check"]');check.hidden=false;check.focus();
+    };
+    void act(async()=>{
+      submit.disabled=true;form.setAttribute('aria-busy','true');status.hidden=true;
+      let saved;
+      try{
+        const result=await api('/files',{method:'POST',body,room,key,rejectRedirect:true});
+        if(!current())return;
+        saved=result?.file;
+        if(!Number.isSafeInteger(saved?.id)||saved.id<1||saved.name!==name||saved.mime!==body.mime||
+           saved.size!==size||saved.author_id!==viewer||saved.revision!==1){unconfirmed();return;}
+      }catch(error){
+        if(!current())return;
+        if(error instanceof ApiError&&error.status>=400&&error.status<500){
+          if(confirmedAuthLoss(error))throw error;
+          explain(error.message||'The room rejected this file. Review your details.');submit.disabled=false;return;
+        }
+        unconfirmed();return;
+      }finally{if(current())form.removeAttribute('aria-busy');}
+      try{await refreshState({inboxAfterWrite:true});}
+      catch(error){
+        if(!current())return;
+        if(confirmedAuthLoss(error))throw error;
+        resetTextFileEditor(form);toast('File saved. The list could not be refreshed.','error');return;
+      }
+      if(!current())return;
+      resetTextFileEditor(form,false);renderAll();
+      const id='om-file-text-'+saved.id;let target=document.getElementById(id);
+      if(!target||target.closest('[hidden]')){
+        app.workspaceSearch ||= {};app.workspaceSearch.files={query:'',mime:'all'};renderAll();target=document.getElementById(id);
+      }
+      (target||document.getElementById('om-add-file'))?.focus({preventScroll:true});
+      target?.scrollIntoView({block:'nearest'});fileSuccessReceipt('Saved '+saved.name+'.');
+    },{refresh:false});
   },
 
   'update-file'(form) {
     const scope = fileEditScope(form);
     if (!scope || form.dataset.fileConflict === '1' || app.busy) return;
+    retireFileSuccessReceipts();
     const {id, revision, current, room, key} = scope;
     const body = { expected_revision: revision, text: String(new FormData(form).get('text') ?? ''), note: val(form, 'note') };
     act(async () => {
@@ -4039,8 +4194,7 @@ const FORMS = {
         throw error;
       }
     }, {
-      after: (_data, res) => { renderAll(); if(current())openSharedFile(id, res.file.revision); },
-      success: (res) => `Saved revision ${res.file.revision}.`,
+      after: (_data, res) => { renderAll(); if(current())openSharedFile(id, res.file.revision); fileSuccessReceipt(`Saved revision ${res.file.revision}.`); },
     });
   },
 
@@ -4581,7 +4735,7 @@ function bindEvents() {
   });
   window.addEventListener('online', () => chatPreview.refreshChatPreview({reconnect:true}));
   window.addEventListener('beforeunload', e => {
-    if (!chatPreview.previewHasDraft()&&!classicHasDraft()&&!checkinSettings.hasUnsavedCheckins()) return;
+    if (!chatPreview.previewHasDraft()&&!classicHasDraft()&&!checkinSettings.hasUnsavedCheckins()&&!fileDraftForRefresh()) return;
     e.preventDefault();
     e.returnValue = '';
   });

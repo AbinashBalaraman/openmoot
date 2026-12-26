@@ -2,7 +2,9 @@
 
 ## Start and set up
 
-From a clean source checkout, run `./openmoot.sh`. With local Docker Engine 28+ and Compose v2 it locally builds and starts the container. With Cargo and a C compiler it builds and starts natively. Docker is optional. The first source build may take a few minutes.
+From a clean source checkout, run `./openmoot.sh`. With local Docker Engine 28+ and Compose v2 it locally builds and starts the container. With Cargo and a C compiler it builds and starts natively. Docker is optional. The first source build may take a few minutes. Once a backend can start, the launcher records the backend and, for native, the data-directory choice in the ignored, non-secret `.openmoot-backend` file in the checkout. It will not switch data stores if Docker starts or stops working. A Docker install with its daemon stopped should be restarted with Docker, not initialized as a new native room. Keep the original checkout and Compose project/context/volume. The launcher remembers a custom absolute native data directory across restarts and rejects a conflicting override. The marker is not a backup or migration. Use a separate checkout and an intentional migration to change backends. Direct Compose commands bypass this launcher safeguard.
+
+**Upgrading an existing unmarked checkout?** First rerun `./openmoot.sh native` or `./openmoot.sh docker` for the backend you actually used (with the same data/Compose settings). An existing default native data directory is recognized automatically. An older Docker volume cannot be identified while its daemon is unavailable. If Docker is installed but unreachable and there is no native directory, auto mode stops instead of opening a new native room. If Docker was uninstalled altogether, use your original Docker installation and settings, not auto detection.
 
 Open http://127.0.0.1:8787/ in a browser on the server machine. If the machine is remote, use an authorized SSH tunnel to that loopback port, rather than opening the backend port to the internet.
 

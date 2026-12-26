@@ -102,7 +102,7 @@ export function meetingClipPlaybackModal(kind = 'clip') {
 }
 
 export function attachmentsModal(view) {
-  const rows = view.items || [];
+  const rows = view.items || [], pending=view.upload;
   return head('Attachments', 'Shared with every room member') +
     '<div class="stack om-attachments-modal">' +
     '<p class="small" id="attachment-limit">Download-only files, up to 512 KiB each. Only open files you trust. Text files and their revision history stay separate.</p>' +
@@ -115,9 +115,13 @@ export function attachmentsModal(view) {
         (view.owner || view.viewer === item.author_id ? `<button type="button" class="btn btn-sm btn-ghost" data-action="remove-room-attachment" data-id="${item.id}"${view.busy ? ' disabled' : ''}>Remove attachment</button>` : '') +
         '</div></li>').join('') + '</ul>' :
       '<p>No binary attachments.</p>') +
-    '<form class="stack" data-form="upload-room-attachment">' +
-    `<div class="field"><label for="room-attachment-file">Choose attachment</label><input id="room-attachment-file" aria-describedby="attachment-limit" name="file" type="file" required${view.busy || view.loading ? ' disabled' : ''}></div>` +
-    `<div><button class="btn btn-primary" type="submit"${view.busy || view.loading ? ' disabled' : ''}>Upload attachment</button></div></form></div>`;
+    (pending?'<section class="om-file-upload-receipt" role="status">'+
+      (pending.phase==='uploading'?'<p>Uploading '+esc(pending.name)+'…</p>':
+       '<p>'+esc(pending.name)+' may already have been uploaded. Check the list before choosing another file.</p>'+
+       (pending.checked?'<p>List checked. No upload repeated.</p><button class="btn btn-soft" type="button" data-action="dismiss-room-attachment-upload">Done checking</button>':'<button class="btn btn-soft" type="button" data-action="check-room-attachment-upload"'+(view.loading?' disabled':'')+'>Check attachments</button>'))+'</section>':
+      '<form class="stack" data-form="upload-room-attachment">' +
+      `<div class="field"><label for="room-attachment-file">Choose attachment</label><input id="room-attachment-file" aria-describedby="attachment-limit" name="file" type="file" required${view.busy || view.loading ? ' disabled' : ''}></div>` +
+      `<div><button class="btn btn-primary" type="submit"${view.busy || view.loading ? ' disabled' : ''}>Upload attachment</button></div></form>`)+'</div>';
 }
 
 export function startMeetingModal() {

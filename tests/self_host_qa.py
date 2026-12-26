@@ -2,7 +2,7 @@
 """Exercise real protected bootstrap, native/GUI, concurrency and restart.
 Only disposable synthetic installations; no external services or real keys.
 """
-import argparse,concurrent.futures,hashlib,http.client,json,os,pathlib,socket,sqlite3,stat,subprocess,tempfile,time
+import argparse,concurrent.futures,hashlib,http.client,json,os,pathlib,shutil,socket,sqlite3,stat,subprocess,tempfile,time
 P=pathlib.Path
 ap=argparse.ArgumentParser()
 ap.add_argument("binary",type=P)
@@ -20,10 +20,11 @@ class Install:
         self.parent=P(parent);self.dir=self.parent/name
         self.log=self.parent/(name+".service.txt")
         self.proc=None
+        self.checkout=self.parent/(name+"-checkout")
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0));self.port=sock.getsockname()[1]
         self.origin=f"http://127.0.0.1:{self.port}"
-    def start(self,launcher=False,extra_args=()):
+    def start(self,launcher=False,extra_args=(),resume_without_override=False):
         assert self.proc is None
         command=[str(binary),"--private","--self-host-dir",str(self.dir),"--host","127.0.0.1","--port",str(self.port),"--no-open"]
         command.extend(extra_args)
@@ -31,8 +32,28 @@ class Install:
         env["OPENMOOT_SIGNUP_SYNTHETIC"]="loopback-test"
         env.pop("OPENROOM_PUBLIC",None)
         if launcher:
+            # The installer pins its storage backend to the checkout. Always run
+            # it from a disposable copy of the exact source manifest, never the
+            # caller's checkout (which may contain a real installation).
+            if not self.checkout.exists():
+                source=args.launcher.resolve().parent
+                assert args.launcher.resolve()==source/"openmoot.sh"
+                self.checkout.mkdir()
+                for line in (source/"SOURCE-MANIFEST.sha256").read_text().splitlines():
+                    digest,rel=line.split("  ",1);item=P(rel)
+                    assert not item.is_absolute() and ".." not in item.parts
+                    original=source/item
+                    assert original.is_file() and not original.is_symlink() and hashlib.sha256(original.read_bytes()).hexdigest()==digest
+                    dest=self.checkout/item;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(original,dest)
+                shutil.copy2(source/"SOURCE-MANIFEST.sha256",self.checkout/"SOURCE-MANIFEST.sha256")
             env.update(OPENMOOT_DATA_DIR=str(self.dir),OPENMOOT_PORT=str(self.port),OPENMOOT_OFFLINE="1")
-            command=[str(args.launcher.resolve()),"native"]
+            command=[str(self.checkout/"openmoot.sh")]
+            if resume_without_override:
+                env.pop("OPENMOOT_DATA_DIR",None)
+                fakebin=self.parent/(self.dir.name+"-new-docker-bin");fakebin.mkdir(exist_ok=True)
+                fake=fakebin/"docker";fake.write_text("#!/bin/sh\nprintf '%s\\n' invoked > \"$OPENMOOT_QA_DOCKER_TRACE\"\nexit 1\n");fake.chmod(0o700)
+                env["OPENMOOT_QA_DOCKER_TRACE"]=str(self.parent/"unexpected-docker-call")
+                env["PATH"]=str(fakebin)+os.pathsep+env["PATH"]
         with self.log.open("ab")as log:
             self.proc=subprocess.Popen(command,stdout=log,stderr=log,env=env)
         deadline=time.monotonic()+240
@@ -214,9 +235,35 @@ with tempfile.TemporaryDirectory(prefix="selfhost-accept-")as tmp:
         page.get_by_role("button",name="Close",exact=True).click()
         page.reload(wait_until="domcontentloaded");expect(page.get_by_role("heading",name="Chats",exact=True)).to_be_visible(timeout=20000)
         verify("browser session reconnects to same room after reload")
+        # Test the compact file manager through a populated, ordinary workspace.
+        owner=json.loads((b.dir/"owner-access.json").read_text());q="?room="+owner["room_code"]
+        for name in ("Sprint notes.md","QA plan.md","Tasks backlog.md","Message bridge.md","Mobile polish.md","Release notes.md","Phone checklist.md","Setup review.md"):
+            status,_,_=b.request("POST","/api/v1/files"+q,{"name":name,"mime":"text/markdown","text":"Synthetic note for "+name},owner["api_key"])
+            assert status==200
+        page.reload(wait_until="domcontentloaded");expect(page.get_by_role("heading",name="Chats",exact=True)).to_be_visible(timeout=20000)
+        page.locator('button[data-conversation="room"]:visible').click();expect(page.locator("#moot-compose")).to_have_attribute("data-conversation","room")
+        page.get_by_role("button",name="Open conversation details").click();page.get_by_role("dialog",name="Room information").get_by_role("button",name="Files",exact=True).click()
+        expect(page.locator("#app")).to_have_attribute("data-tab","files");expect(page.get_by_role("heading",name="Files",level=1,exact=True)).to_have_count(1)
+        visible=page.locator("#om-files-browse .file-name").evaluate_all("es=>es.filter(e=>{const b=e.getBoundingClientRect();return e.checkVisibility()&&b.top>=0&&b.bottom<=innerHeight}).length")
+        verify("compact native Files shows eight titles and one Add action",visible==8 and page.get_by_role("button",name="Add file",exact=True).count()==1 and not page.locator("#file-name").is_visible())
+        if args.screenshots:page.screenshot(path=str(args.screenshots/"files-mobile.png"))
+        page.get_by_role("button",name="Add file",exact=True).click();page.get_by_role("dialog",name="Add file",exact=True).get_by_role("button",name="New text file",exact=False).click()
+        expect(page.locator("#file-name")).to_be_focused();page.locator("#file-name").fill("Acceptance notes.md");page.locator("#file-mime").select_option("text/markdown");page.locator("#file-text").fill("First exact version.")
+        with page.expect_response(lambda r:r.request.method=="POST" and "/api/v1/files?" in r.url) as ack:
+            page.get_by_role("button",name="Save file",exact=True).click()
+        fid=ack.value.json()["file"]["id"];row=page.locator("#om-file-text-"+str(fid));expect(row).to_be_focused();row.click();expect(page.locator("#file-content")).to_have_text("First exact version.")
+        page.get_by_role("button",name="Edit latest").click();page.locator("#edit-file-body").fill("Second exact version.");page.get_by_role("button",name="Save new revision").click();expect(page.locator("#file-content")).to_have_text("Second exact version.")
+        page.get_by_role("button",name="Revision 1",exact=True).click();expect(page.locator("#file-content")).to_have_text("First exact version.")
+        st,_,raw=b.request("GET","/api/v1/files/"+str(fid)+q,key=owner["api_key"])
+        verify("native file creation, latest revision and exact pinned history",st==200 and json.loads(raw)["file"]["revision"]==2)
+        page.keyboard.press("Escape")
         verify("no browser errors or off-origin fetches",not errors and not outside)
         browser.close()
       creds=json.loads((b.dir/"owner-access.json").read_text());b.assert_log_private(code,creds["api_key"])
       verify("actual installer GUI did not leak owner or setup secret in logs")
+      if args.launcher:
+        b.stop();b.start(launcher=True,resume_without_override=True)
+        state=b.state(creds)
+        verify("launcher remembers its actual room after a newly visible Docker CLI",state["room"]["name"]=="Test studio" and state["viewer"]["name"]=="Asha" and not (b.parent/"unexpected-docker-call").exists() and not (b.checkout/"data").exists())
     finally:b.stop()
 print(f"{len(checks)} self-host acceptance checks passed")

@@ -401,3 +401,43 @@ html[data-om-design] #modal-root .modal:has(.om-task-create-form) .modal-close{w
 
 /* A styled action must still honor its conditional HTML state. */
 #modal-root .om-task-create-form [hidden]{display:none!important}
+
+/* Files: one compact, native list. The Add flow reveals only the requested
+   composer; binary names are browsing metadata, never trusted preview types. */
+html[data-om-design] #app[data-tab="files"] #main .om-files-page{gap:10px}
+html[data-om-design] #app[data-tab="files"] #main .om-file-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+html[data-om-design] #app[data-tab="files"] #main .om-file-toolbar p{margin:0;color:var(--om-muted);font-size:.875rem;line-height:1.35}
+html[data-om-design] #app[data-tab="files"] #main #om-add-file{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;min-height:44px;background:var(--om-accent);color:var(--om-on-accent);border:0;border-radius:12px;padding:8px 13px;font-weight:700}
+html[data-om-design] #app[data-tab="files"] #om-add-file svg{width:20px;height:20px}
+html[data-om-design] #app[data-tab="files"] #main .om-file-filters{gap:6px}
+html[data-om-design] #app[data-tab="files"] #main .om-file-filters .om-file-filter span{min-height:40px;padding-inline:12px}
+html[data-om-design] #app[data-tab="files"] #main .om-files-list-head{min-height:36px;display:flex;align-items:center;justify-content:space-between;color:var(--om-muted);font-size:.82rem;font-weight:650}
+html[data-om-design] #app[data-tab="files"] #main .om-file-refresh{display:grid;place-items:center;min-width:44px;min-height:44px;background:none;border:0;border-radius:10px;color:var(--om-accent-text)}
+html[data-om-design] #app[data-tab="files"] #main .om-file-refresh svg{height:19px;width:19px}
+html[data-om-design] #app[data-tab="files"] #main .file-card.om-file-row{display:block;padding:0;margin:0;min-width:0;border:0;border-bottom:1px solid var(--om-line);border-radius:0}
+html[data-om-design] #app[data-tab="files"] #main .om-file-row[hidden],
+html[data-om-design] #app[data-tab="files"] #main .om-file-editor[hidden],
+html[data-om-design] #app[data-tab="files"] #main .om-file-editor [hidden]{display:none!important}
+html[data-om-design] #app[data-tab="files"] #main .om-file-open{display:grid;grid-template-columns:42px minmax(0,1fr) 24px;align-items:center;text-align:start;width:100%;min-height:64px;gap:12px;background:none;border:0;border-radius:10px;padding:9px 5px;color:var(--om-ink);font:inherit;cursor:pointer}
+html[data-om-design] #app[data-tab="files"] #main .om-file-open:hover{background:var(--om-subtle)}
+html[data-om-design] #app[data-tab="files"] #main .om-file-open .visual-file-icon{grid-row:auto;width:42px;height:42px;border-radius:11px}
+html[data-om-design] #app[data-tab="files"] #main .om-file-open .visual-file-icon[data-kind="images"]{background:var(--om-review);color:var(--om-review-ink)}
+html[data-om-design] #app[data-tab="files"] #main .om-file-open .visual-file-icon[data-kind="other"]{background:var(--om-subtle);color:var(--om-muted)}
+html[data-om-design] #app[data-tab="files"] #main .om-file-copy{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;text-align:start;min-width:0;gap:4px}
+html[data-om-design] #app[data-tab="files"] #main .om-file-copy .file-name{grid-column:1;min-width:0;max-width:100%;font-family:var(--om-font);font-weight:650;font-size:.97rem;line-height:1.3;letter-spacing:normal;overflow-wrap:anywhere}
+html[data-om-design] #app[data-tab="files"] #main .om-file-copy .file-meta{grid-column:1;min-width:0;font-size:.8rem;line-height:1.25;color:var(--om-muted)}
+html[data-om-design] #app[data-tab="files"] #main .om-file-end{display:grid;place-items:center;color:var(--om-accent-text)}
+html[data-om-design] #app[data-tab="files"] #main .om-file-end svg{width:20px;height:20px}
+html[data-om-design] #app[data-tab="files"] #main .om-files-notice{margin:0 0 8px;padding:8px 0;color:var(--om-muted);font-size:.875rem;line-height:1.35}
+html[data-om-design] #app[data-tab="files"] #main .om-files-empty{padding:24px 12px;color:var(--om-muted);text-align:center}
+html[data-om-design] #app[data-tab="files"] #main .om-files-empty p{margin:6px 0}
+html[data-om-design] #app[data-tab="files"] #main .om-file-editor{background:var(--om-subtle);border:1px solid var(--om-line);border-radius:14px;padding:10px 14px;min-width:0}
+html[data-om-design] #app[data-tab="files"] #main .om-file-editor form{display:grid;gap:12px;min-width:0;margin:4px 0}
+html[data-om-design] #app[data-tab="files"] #main .om-file-editor :is(input,select,textarea){width:100%;min-width:0;background:var(--om-surface);color:var(--om-ink)}
+html[data-om-design] #app[data-tab="files"] #main .om-file-editor .field p{font-size:.78rem;margin:5px 0 0;line-height:1.35}
+html[data-om-design] #app[data-tab="files"] #main .om-file-editor-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+html[data-om-design] #app[data-tab="files"] #main .om-file-editor .om-file-create-status{padding:10px;margin:0;background:var(--om-surface);border:1px solid var(--om-control);border-radius:8px;font-size:.875rem;line-height:1.4}
+html[data-om-design] #modal-root .om-file-add-choices{display:grid;gap:8px}
+html[data-om-design] #modal-root .om-file-add-choices button{display:grid;gap:4px;text-align:start;padding:14px 12px;min-height:62px;background:var(--om-subtle);color:var(--om-ink);border:1px solid var(--om-line);border-radius:12px;font:inherit;cursor:pointer}
+html[data-om-design] #modal-root .om-file-add-choices button:hover{border-color:var(--om-focus)}
+html[data-om-design] #modal-root .om-file-add-choices button span{font-size:.85rem;color:var(--om-muted)}

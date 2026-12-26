@@ -10,7 +10,7 @@ Clone this public repository, then run one command from its directory:
 ./openmoot.sh
 ```
 
-With a local Docker Engine 28+ and Compose v2, this builds the local container from source and starts the private service. Otherwise it builds and runs natively using Rust/Cargo and a C compiler. No separate database, Node build, hosted account or published container image is needed.
+With a local Docker Engine 28+ and Compose v2, this builds the local container from source and starts the private service. Without Docker it builds and runs natively using Rust/Cargo and a C compiler. If Docker is installed but unavailable on an unmarked checkout, start it first or explicitly choose `./openmoot.sh native` for a native installation. The launcher remembers that choice for this checkout, so a Docker outage or a later Docker install will not silently open a different workspace. No separate database, Node build, hosted account or published container image is needed.
 
 Open **http://127.0.0.1:8787/** on the machine running the service. In the first-run GUI choose your workspace name, your name and timezone. Enter the one-time setup code from the private `data/setup-code` file (native), or retrieve it privately with `docker compose exec -T openmoot cat /data/setup-code` (Docker). This code works once and expires in 24 hours. Do not copy it into chat or public logs. The GUI opens Chats after setup.
 
@@ -37,9 +37,10 @@ cargo build --release --locked
 cargo test --release --locked
 ./target/release/openmoot smoke
 python3 tests/self_host_qa.py ./target/release/openmoot
+python3 tests/launcher_backend_qa.py
 ```
 
-Use the optional `--chromium /path/to/chromium` browser test argument with Python Playwright installed for the real GUI acceptance path. Tests create disposable fictional rooms, never your real data.
+Use the optional `--chromium /path/to/chromium` browser test argument with Python Playwright installed for the real GUI acceptance path. Tests create disposable fictional rooms, never your real data. Add `--launcher ./openmoot.sh` to exercise the actual installer in a disposable copy of the source manifest. The launcher backend suite uses tool doubles for Docker availability; it does not qualify a real Docker container runtime.
 
 ## License and attribution
 
