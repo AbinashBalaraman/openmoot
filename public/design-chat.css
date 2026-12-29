@@ -637,3 +637,8 @@ html[data-om-design] #app .moot-thread-header #moot-private-return:not([hidden])
   #modal-root .modal:has(.moot-group-overview) .modal-head h2,#modal-root .modal:has(#moot-rename-group-form) .modal-head h2{font-size:1rem;}
   .moot-group-overview p,.moot-rename-current,#moot-rename-status{font-size:.78rem;line-height:1.25;}
 }
+
+/* Membership changes identify the destination before listing contacts. */
+.moot-group-target,.moot-group-selected {overflow-wrap:anywhere;margin-block:4px;}
+#moot-group-editor .moot-contact-checks {max-height:min(240px,35dvh);}
+#moot-group-editor button[type=submit] {min-height:44px;}

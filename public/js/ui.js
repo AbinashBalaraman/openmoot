@@ -421,7 +421,7 @@ function renderChatAttachment(m, readOnly) {
     (a.preview_kind!=='none'?'<button type="button" class="btn btn-soft" data-chat-action="preview-chat-file" data-id="'+m.id+'" aria-label="Preview '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Preview</button>':'')+
     '<button type="button" class="btn btn-soft" data-chat-action="download-chat-file" data-id="'+m.id+'" aria-label="Download '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Download</button></div></div>';
 }
-export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowForward = true, allowPrivateReply = false, canModerate } = {}) {
+export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate } = {}) {
   const viewer = state.viewer || {};
   const you = m.author_id && m.author_id === viewer.id;
   const deleted = Boolean(m.deleted_at);
@@ -490,7 +490,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
         ? `<button type="button" class="msg-action" data-action="chat-linked-tasks" data-id="${m.id}">Linked tasks</button>` : '') +
       (allowTaskSource && viewer.role === 'owner' && eligibleChatTaskSource(m)
         ? `<button type="button" class="msg-action" id="${thread === 'search' ? 'search-' : ''}chat-task-source-${m.id}" data-action="chat-create-source-task" data-id="${m.id}">Create task from message</button>` : '') +
-      (you && m.kind !== 'meeting-summary' ? `<button type="button" class="msg-action" data-action="edit-msg" data-id="${m.id}">Edit</button>` : '') +
+      (allowEdit && you && m.kind !== 'meeting-summary' ? `<button type="button" class="msg-action" data-action="edit-msg" data-id="${m.id}">Edit</button>` : '') +
       (canDelete && m.kind !== 'meeting-summary' ? `<button type="button" class="msg-action" data-action="delete-msg" data-id="${m.id}">Delete</button>` : '') +
       `</div>${bubble ? '</details>' : ''}`;
   }

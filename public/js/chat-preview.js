@@ -415,6 +415,7 @@ async function refreshDirectory(v, more = false) {
     const g=await api('/chat-groups',{signal:controller.signal,rejectRedirect:true});
     if(!visible(v)||controller.signal.aborted)return;
     if(!Array.isArray(g.groups)||g.groups.some(x=>!isGroup(x?.id)||!['group','channel'].includes(x.kind)||typeof x.title!=='string'||!Array.isArray(x.member_ids)||!x.member_ids.includes(v.identity.viewer)))throw new Error('Unverified group directory.');
+    const previousPosting=v.selected&&groupFor(v,v.selected.id)?.can_post;
     v.groups=g.groups;
     for(const [id,entry] of v.voicePositions)if(isGroup(entry.conversation)&&!groupFor(v,entry.conversation))v.voicePositions.delete(id);
     if(v.selected?.privateReplyReturn&&!groupFor(v,v.selected.privateReplyReturn.group)){
@@ -423,7 +424,12 @@ async function refreshDirectory(v, more = false) {
       paintHeading(v);
     }
     if(v.selected&&isGroup(v.selected.id)&&!groupFor(v,v.selected.id)) closeRevokedGroup(v,v.selected);
-    else if(v.selected&&isGroup(v.selected.id))paintHeading(v);
+    else if(v.selected&&isGroup(v.selected.id)){
+      paintHeading(v);
+      if(previousPosting!==groupFor(v,v.selected.id)?.can_post&&active(v,v.selected)){
+        const t=v.selected;paintComposer(v,t);if(t.ready){rememberScroll(v,t);paintLog(v,t);}
+      }
+    }
     for(const map of [v.drafts,v.positions])if(map)for(const key of map.keys())if(isGroup(key)&&!groupFor(v,key))map.delete(key);
     v.directoryDepth = depth;
     v.next = cursor;
@@ -628,7 +634,7 @@ function paintComposer(v,t) {
   const mention=v.root.querySelector('#moot-compose-mention');
   mention.hidden=Boolean(t.peer)||!allowedToPost;mention.disabled=recording||offline||t.revoked||!t.ready;
   const emoji=v.root.querySelector('#moot-compose-emoji');
-  if(emoji)emoji.disabled=recording||Boolean(t.revoked||v.composition?.draft===d);
+  if(emoji){emoji.hidden=!allowedToPost;emoji.disabled=!allowedToPost||recording||Boolean(t.revoked||v.composition?.draft===d);}
   const retry=v.root.querySelector('#moot-retry-history');
   retry.hidden=t.ready||!t.historyError;
   retry.disabled=(offline&&!canTryLocalHistory())||Boolean(v.request);
@@ -721,7 +727,7 @@ function paintLog(v,t,{jump='preserve',id}={}) {
     const previousGap=previousMessage ? Date.parse(m.created_at)-Date.parse(previousMessage.created_at) : Infinity;
     const grouped=m.author_id && previousMessage?.author_id===m.author_id && previousGap>=0 && previousGap<=300000 &&
       ['chat','message','dm','reply',''].includes(m.kind||'') && ['chat','message','dm','reply',''].includes(previousMessage.kind||'');
-    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false});
+    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false});
     push('message:'+m.id,grouped ? html.replace('class="msg','class="msg moot-grouped') : html);
     previousMessage=m;
   }
@@ -2149,26 +2155,69 @@ async function inviteContact(v,kind,current=()=>visible(v)){
 }
 const contactChecks=(v,skip=[])=>members().filter(m=>m.id!==v.identity.viewer&&!skip.includes(m.id)).map(m=>`<label class="moot-contact-check">${peopleAvatar(m)}<span>${esc(m.name)}<small>${esc(role(m))}</small></span><input type="checkbox" name="contacts" value="${esc(m.id)}"></label>`).join('');
 async function groupEditor(v,kind,id=null){
-  const opener=app.modal;
+  const opener=app.modal,thread=v.selected;
   const loaded=await refreshRoster(v);
-  if(!visible(v)||app.modal!==opener)return;
+  if(!visible(v)||app.modal!==opener||id&&v.selected!==thread)return;
   if(!loaded){toast('Contacts could not refresh. Reconnect and try again.','error');return;}
-  const group=id&&groupFor(v,id);
-  if(!visible(v)||id&&!group?.can_manage)return;
-  const title=group?(kind==='channel'?'Add subscribers':'Add members'):'New '+kind;
-  showDialog(title,`<form id="moot-group-editor">${group?'':`<label for="moot-group-name">${kind==='group'?'Group':'Channel'} name</label><input name="title" id="moot-group-name" maxlength="80" required data-autofocus>`}<fieldset><legend>Add contacts</legend><div class="moot-contact-checks">${contactChecks(v,group?.member_ids)||'<p>No other contacts yet. You can add them later.</p>'}</div></fieldset><p>${kind==='channel'?'Only the creator posts in a channel.':'All members can send messages.'} Only invited members can read this conversation. New members can read its retained messages.</p><p role="status"></p><button class="btn btn-primary" type="submit">${group?(kind==='channel'?'Add subscribers':'Add members'):'Create '+kind}</button></form>`);
-  const f=document.getElementById('moot-group-editor');
-  f.addEventListener('submit',async e=>{
-    e.preventDefault();const submit=f.querySelector('[type=submit]'),status=f.querySelector('[role=status]');submit.disabled=true;
+  const canManage=g=>g?.id===id&&g.kind===kind&&typeof g.title==='string'&&canRenameGroup(v,g);
+  let group=id&&groupFor(v,id);
+  if(id){
     try{
-      const ids=[...new FormData(f).getAll('contacts')];
+      const r=await api('/chat-groups/'+id,{rejectRedirect:true});
+      if(!visible(v)||app.modal!==opener||v.selected!==thread)return;
+      if(!canManage(r.group)||!canManage(groupFor(v,id))||groupFor(v,id)?.title!==r.group.title){
+        toast('This conversation changed. Reopen details to check its current name and members.','error');void refreshDirectory(v);return;
+      }
+      group=r.group;
+    }catch(e){if(visible(v)&&app.modal===opener){toast('Could not check the current conversation. Reopen details and try again.','error');void refreshDirectory(v);}return;}
+  }
+  const title=group?(kind==='channel'?'Add subscribers':'Add members'):'New '+kind;
+  const noun=kind==='channel'?'subscribers':'members';
+  const names=new Map(members().map(m=>[m.id,m.name]));
+  showDialog(title,`<form id="moot-group-editor">${group?`<p class="moot-group-target">To <strong dir="auto">${esc(group.title)}</strong></p>`:`<label for="moot-group-name">${kind==='group'?'Group':'Channel'} name</label><input name="title" id="moot-group-name" maxlength="80" required data-autofocus>`}<p>${kind==='channel'?'Only the creator posts in a channel.':'All members can send messages.'} Only invited members can read this conversation. New ${noun} can read its retained messages.</p><fieldset><legend>Add contacts</legend><div class="moot-contact-checks">${contactChecks(v,group?.member_ids)||'<p>No other contacts yet. You can add them later.</p>'}</div></fieldset>${group?'<p class="moot-group-selected" aria-live="polite">No contacts selected</p>':''}<p role="status"></p><button class="btn btn-primary" type="submit"${group?' disabled':''}>${group?title:'Create '+kind}</button></form>`);
+  const f=document.getElementById('moot-group-editor'),modal=app.modal;
+  const submit=f.querySelector('[type=submit]'),status=f.querySelector('[role=status]'),selection=f.querySelector('.moot-group-selected');
+  const inputs=[...f.querySelectorAll('input[name=contacts]')];
+  const chosen=()=>inputs.filter(i=>i.checked).map(i=>i.value);
+  const current=()=>visible(v)&&app.modal===modal&&f.isConnected&&(!id||v.selected===thread);
+  let busy=false,blocked=false;
+  function paint(){
+    if(!group)return;
+    const ids=chosen();
+    selection.textContent=ids.length?ids.length+' selected: '+ids.map(i=>names.get(i)).join(', '):'No contacts selected';
+    submit.disabled=busy||blocked||!ids.length;
+    for(const i of inputs)i.disabled=busy||blocked;
+  }
+  f.addEventListener('change',paint);
+  f.addEventListener('submit',async e=>{
+    e.preventDefault();if(busy||blocked||!current())return;
+    const ids=chosen();if(group&&!ids.length)return;
+    busy=true;submit.disabled=true;paint();
+    try{
+      if(group){
+        status.textContent='Checking current conversation and contacts…';
+        const rosterOK=await refreshRoster(v);
+        if(!current())return;
+        const r=await api('/chat-groups/'+id,{rejectRedirect:true});
+        if(!current())return;
+        const g=r.group;
+        if(!rosterOK||!canManage(g)||!canManage(groupFor(v,id))||g.title!==group.title||groupFor(v,id)?.title!==group.title||
+           ids.some(i=>!member(i)||member(i).name!==names.get(i)||g.member_ids.includes(i))){
+          blocked=true;status.textContent='The conversation or selected contacts changed. Close and reopen to review before adding.';return;
+        }
+      }
+      status.textContent=group?'Adding contacts…':'Creating conversation…';
       const res=await api(id?'/chat-groups/'+id+'/members':'/chat-groups',{method:'POST',body:id?{member_ids:ids}:{kind,title:f.elements.title.value.trim(),member_ids:ids}});
-      if(!visible(v)||!f.isConnected)return;
-      if(!isGroup(res.group?.id))throw new Error('Group creation was not confirmed.');
+      if(!current())return;
+      if(!isGroup(res.group?.id)||id&&res.group.id!==id)throw new Error('Group creation was not confirmed.');
       if(!Array.isArray(res.group.member_ids)||!res.group.member_ids.includes(v.identity.viewer))throw new Error('Group membership not confirmed.');
       v.groups=v.groups.filter(g=>g.id!==res.group.id).concat(res.group);
       closeModal();paintList(v);void select(v,res.group.id,null,true,false,true);void refreshDirectory(v);
-    }catch(e){if(f.isConnected){status.textContent=e.message||'Could not save. Check your chats before trying again.';if(e.status>=400&&e.status<500)submit.disabled=false;}}
+    }catch(e){if(current()){
+      status.textContent=group?'Add not confirmed. Close and check current members before trying again.':e.message||'Could not save. Check your chats before trying again.';
+      blocked=group||!(e.status>=400&&e.status<500);
+      if(group)void refreshDirectory(v);
+    }}finally{busy=false;if(current()){if(group)paint();else submit.disabled=blocked;}}
   });
 }
 async function changeGroupMember(v,id,who){
@@ -2870,11 +2919,11 @@ export function chatPreviewAction(e){
       break;
     }
     case 'draft-emoji': {
-      if(!active(v,t)||t.revoked||v.composition?.draft===draft(v,t))break;
+      if(!active(v,t)||t.revoked||(isGroup(t.id)&&groupFor(v,t.id)?.can_post!==true)||v.composition?.draft===draft(v,t))break;
       const d=draft(v,t), rev=d.revision;
       showDialog('Insert emoji', '<p>Choose an emoji to insert into your unsent message.</p><div class="moot-emoji-picker" role="group" aria-label="Emoji">'+draftEmojis.map((emoji,i)=>`<button type="button" data-moot-draft-emoji="${i}" aria-label="Insert ${emoji}">${emoji}</button>`).join('')+'</div>');
       for(const choice of document.querySelectorAll('[data-moot-draft-emoji]'))choice.addEventListener('click',()=>{
-        if(!active(v,t)||d.revision!==rev||draft(v,t)!==d||t.revoked)return;
+        if(!active(v,t)||d.revision!==rev||draft(v,t)!==d||t.revoked||(isGroup(t.id)&&groupFor(v,t.id)?.can_post!==true))return;
         const glyph=draftEmojis[Number(choice.dataset.mootDraftEmoji)];
         if(!glyph)return;
         const field=v.root.querySelector('#moot-compose-text');
