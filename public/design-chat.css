@@ -572,3 +572,11 @@ html[data-om-design] #moot-link-list li > button {width:auto;min-width:84px;min-
   #moot-smaller-content img{max-height:75px;}
   #moot-smaller-status{font-size:.75rem;line-height:1.2;}
 }
+
+html[data-om-design] #app .moot-thread-header #moot-return-files:not([hidden]){font-size:.75rem;max-width:84px;padding:4px;line-height:1.2;min-height:44px;}
+.moot-catalog-help,#moot-catalog-status {margin:0;font-size:.85rem;color:var(--om-muted);}
+.moot-catalog-pages {display:flex;gap:6px;flex-wrap:wrap;}
+.moot-catalog-pages button {min-height:44px;flex:1 1 auto;}
+#moot-catalog-results button {min-height:64px;gap:8px;}
+.moot-catalog-icon {display:grid;place-items:center;width:36px;height:36px;flex:none;color:var(--om-accent-text);}
+#moot-catalog-results .moot-row-text {min-width:0;overflow-wrap:anywhere;}

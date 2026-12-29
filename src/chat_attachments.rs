@@ -261,6 +261,40 @@ impl Engine {
         Ok(result)
     }
 
+    /// Read-only file catalogue. The existing room quota bounds the candidate
+    /// set; only metadata is projected and every page rechecks current access.
+    pub fn list_chat_attachments(&self, room: &str, viewer: &str, conv: &str, limit: i64, before: Option<i64>) -> AResult<Value> {
+        qualified()?;
+        if conv.is_empty() || conv.len()>256 {return Err(unavailable());}
+        if !(1..=20).contains(&limit) || before.is_some_and(|n|n<=0) {return Err(bad("Invalid attachment page."));}
+        let tx=Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred).map_err(db_err)?;
+        let actual=self.validate_conversation(room,viewer,conv,None).map_err(|_| unavailable())?;
+        if actual!=conv {return Err(unavailable());}
+        let mut rows=Vec::new();
+        if schema_available(&tx).map_err(db_err)? {
+            {
+                let mut query=tx.prepare("SELECT a.message_id,a.name,a.size,a.preview_kind,m.author_name,m.created_at
+                    FROM chat_attachments a JOIN messages m ON m.id=a.message_id AND m.room_id=a.room_id
+                     AND m.conversation=a.conversation AND m.author_id=a.author_id
+                    WHERE a.room_id=?1 AND a.conversation=?2 AND m.kind='attachment' AND m.deleted_at IS NULL
+                     AND (?3 IS NULL OR a.message_id<?3) ORDER BY a.message_id DESC LIMIT ?4").map_err(db_err)?;
+                let mapped=query.query_map(params![room,conv,before,limit+1],|r|{
+                    Ok(json!({"id":r.get::<_,i64>(0)?,"kind":"attachment","conversation":conv,
+                      "author":r.get::<_,String>(4)?,"created_at":r.get::<_,String>(5)?,"attachment":metadata(r)?}))
+                }).map_err(db_err)?;
+                for row in mapped {rows.push(row.map_err(db_err)?);}
+            }
+        }
+        let more=rows.len()>limit as usize;rows.truncate(limit as usize);
+        for row in &mut rows {
+            let id=row["id"].as_i64().ok_or_else(unavailable)?;
+            crate::voice_notes::project(&tx,id,&mut row["attachment"])?;
+        }
+        let next=if more {rows.last().and_then(|v|v["id"].as_i64())}else{None};
+        tx.commit().map_err(db_err)?;
+        Ok(json!({"conversation":conv,"attachments":rows,"next_before":next}))
+    }
+
     // All errors that might disclose membership or an attachment ID are
     // collapsed to one 404 for guessed IDs, mismatching scopes or removed users.
     fn authorized_chat_attachment(&self, room: &str, viewer: &str, conv: &str, id: i64) -> AResult<(Value, Vec<u8>)> {

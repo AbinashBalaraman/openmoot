@@ -1,5 +1,5 @@
 import { app, api, ApiError, openModal, closeModal, toast } from './store.js';
-import { esc, dayKey, fmtDateLong, msgTime, leftLabel, avatarFor, renderMessage, CHAT_FILE_LIMIT, safeChatFileName, chatAttachment, chatFileSize, chatFileIcon, voiceDuration, notificationReadiness, notificationReadinessMarkup, agentJoinInstructions, agentProviders, agentProvider, agentProviderHint, agentOAuthForProvider, agentOAuthReadiness, chatgptWebSetupMarkup, agentProviderSetup } from './ui.js';
+import { esc, dayKey, fmtDateLong, fmtDateNum, msgTime, leftLabel, avatarFor, renderMessage, CHAT_FILE_LIMIT, safeChatFileName, chatAttachment, chatFileSize, chatFileIcon, voiceDuration, notificationReadiness, notificationReadinessMarkup, agentJoinInstructions, agentProviders, agentProvider, agentProviderHint, agentOAuthForProvider, agentOAuthReadiness, chatgptWebSetupMarkup, agentProviderSetup } from './ui.js';
 
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
@@ -145,7 +145,7 @@ export function mountChatPreview(root) {
         ${button('more','More conversations','id="moot-list-more" hidden')}
       </section><section class="moot-chat-thread" aria-label="Conversation">
         <header class="moot-thread-header">${button('back','<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>','class="moot-back" aria-label="Back to Chats"')}${button('meeting-reply-back','Back to Meetings','id="moot-meeting-reply-back" hidden')}<span id="moot-thread-avatar" aria-hidden="true"></span><div class="moot-thread-who"><h2 id="moot-thread-title" tabindex="-1">Choose a chat</h2><p id="moot-thread-scope"></p></div><div id="moot-thread-members" class="om-thread-members" hidden></div>
-          ${button('return-search','Back to search','id="moot-return-search" hidden')}${button('thread-search',searchIcon,'id="moot-thread-search" aria-label="Search" title="Search messages" hidden')}${button('details','<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>','id="moot-thread-info" aria-label="Open conversation details" title="Conversation details" aria-expanded="false" hidden')}</header>
+          ${button('return-files','Back to files','id="moot-return-files" hidden')}${button('return-search','Back to search','id="moot-return-search" hidden')}${button('thread-search',searchIcon,'id="moot-thread-search" aria-label="Search" title="Search messages" hidden')}${button('details','<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>','id="moot-thread-info" aria-label="Open conversation details" title="Conversation details" aria-expanded="false" hidden')}</header>
         <div id="moot-thread-tools"></div>
         <div class="moot-log" aria-label="Messages" tabindex="0">
           <div class="moot-history-controls">${button('older','Load earlier messages','id="moot-history-older" hidden')}</div>
@@ -442,6 +442,7 @@ function paintHeading(v) {
   const t=v.selected;
   if (!visible(v) || !t) return;
   v.root.querySelector('#moot-return-search').hidden=!t.returnSearch;
+  v.root.querySelector('#moot-return-files').hidden=!t.returnFiles;
   const meetingBack=t.id==='room'&&Boolean(v.meetingReplyReturn);
   v.root.querySelector('#moot-meeting-reply-back').hidden=!meetingBack;
   v.root.querySelector('.moot-back').hidden=meetingBack;
@@ -479,8 +480,9 @@ function paintSelection(v) {
   v.root.querySelector('.moot-log').hidden = !t;
   v.root.querySelector('#moot-history-older').hidden = !t?.older;
   paintHistoryControls(v,t);
-  if (!t) {const f=v.root.querySelector('#moot-file-draft');if(f){f.replaceChildren();f._mootMarkup='';f.hidden=true;}return;}
+  if (!t) {v.root.querySelector('#moot-return-files').hidden=true;const f=v.root.querySelector('#moot-file-draft');if(f){f.replaceChildren();f._mootMarkup='';f.hidden=true;}return;}
   v.root.querySelector('#moot-return-search').hidden=!t.returnSearch;
+  v.root.querySelector('#moot-return-files').hidden=!t.returnFiles;
   paintHeading(v);
   const composer = v.root.querySelector('#moot-compose');
   if(v.composition && v.composition.thread.id!==t.id) endDraftComposition(v);
@@ -557,6 +559,7 @@ function paintComposer(v,t) {
   if(v.voicePreview&&(!canAttach(v,t)||v.voicePreview.thread!==t||v.voicePreview.file!==draft(v,t).file))clearVoicePreview(v);
   if(v.picturePreview&&!currentDraftPicture(v,v.picturePreview))clearDraftPicture(v);
   if(v.picturePrep&&!currentPicturePrep(v,v.picturePrep))clearPicturePrep(v);
+  if(v.fileCatalog&&!currentFileCatalog(v,v.fileCatalog))clearFileCatalog(v);
   if(v.voice&&(!canAttach(v,t)||app.state?.voice_notes_available!==true))cancelVoice(v);
   const d=draft(v,t);
   const composer=v.root.querySelector('#moot-compose');
@@ -1237,7 +1240,7 @@ function exactFileInThread(v,t,id,expected=null) {
   return meta&&(!expected||sameFileMeta(meta,expected))?meta:null;
 }
 function clearFileRead(v){
-  clearVoicePreview(v);clearDraftPicture(v);clearPicturePrep(v);
+  clearVoicePreview(v);clearDraftPicture(v);clearPicturePrep(v);clearFileCatalog(v);
   const op=v.fileRead;
   if(!op)return;
   v.fileRead=null;
@@ -1938,22 +1941,24 @@ const canDock=()=>matchMedia('(min-width:900px)').matches;
 function detailBody(t) {
   const name=threadTitle(t);
   const appearance=button('goto','Appearance settings','data-tab="more"');
+  const files=app.state?.chat_attachments_available===true?button('file-catalog','Photos &amp; files'):'';
   const group=groupFor(view,t.id);
   if(group) return '<p>'+esc(group.kind==='channel'?'Channel':'Group')+' · '+group.member_ids.length+' members. Only members can read it in the app. Messages are stored on this server, not end-to-end encrypted.</p><ul class="moot-group-members">'+
     group.members.map(m=>'<li>'+peopleAvatar(m)+'<span>'+esc(m.name)+'</span>'+((group.can_manage&&m.id!==view.identity.viewer)?button('group-remove','Remove','data-id="'+esc(group.id)+'" data-member="'+esc(m.id)+'" aria-label="Remove '+esc(m.name)+'"'):'')+'</li>').join('')+'</ul>'+
     (group.can_manage?button('group-add','Add members','data-id="'+esc(group.id)+'"'):'')+
     (!group.can_manage?button('group-remove','Leave '+esc(group.kind),'data-id="'+esc(group.id)+'" data-member="'+esc(view.identity.viewer)+'"'):'')+
-    button('from-info-search','Search messages')+button('pinned','Pinned messages');
+    files+button('from-info-search','Search messages')+button('pinned','Pinned messages');
   if(t.peer){
     const peer=member(t.peer);
     return `<p>Other room members can’t open this DM in the app. It isn’t end-to-end encrypted. The person operating this server can access stored messages.</p>
       <p><strong>${esc(role(peer))}</strong>${peer?.app ? ' · '+esc(peer.app):''}</p>
       ${canReadAgentStatus(peer)?`<section class="om-notify-card" aria-label="Connection method"><h3>Connection method</h3><div class="moot-agent-connection-status" role="status" aria-live="polite">${agentConnectionSummary(view.agentConnections.get(peer.id),peer.id)}</div>${button('agent-connection-options','Check connection','data-member="'+esc(peer.id)+'" class="btn btn-soft"')}</section><section class="om-notify-card" aria-label="Notification readiness"><h3>Notification readiness</h3><div class="moot-notification-status" role="status" aria-live="polite">${notificationReadinessMarkup(agentStatus(peer.id))}</div>${button('agent-notification-status','Check readiness','data-member="'+esc(peer.id)+'" class="btn btn-soft"')}</section>`:''}
-      ${button('from-info-search','Search this direct message')}${button('pinned','Pinned messages')}${appearance}`;
+      ${files}${button('from-info-search','Search this direct message')}${button('pinned','Pinned messages')}${appearance}`;
   }
   const pins=app.state.pins||[];
   return `<p>Shared with everyone in ${esc(name)}.</p><div class="moot-quick-menu">
     ${button('goto','Contacts','data-tab="people"')}
+    ${files}
     ${button('from-info-search','Search messages')}
     ${button('pinned','Pinned messages')}
     ${button('room-work','Request work','data-mode="request"')}
@@ -2100,6 +2105,73 @@ async function checkAgentNotifications(v,t,el){
     paintHeading(v);
   }catch{render(null);}
   finally{if(el.isConnected)el.disabled=false;}
+}
+function currentFileCatalog(v,op){
+  const t=op.thread;
+  return v.fileCatalog===op&&app.modal===op.modal&&!op.session.aborted&&active(v,t)&&t.ready&&!t.revoked&&
+    app.state?.chat_attachments_available===true&&(!t.peer||Boolean(member(t.peer)))&&(!isGroup(t.id)||Boolean(groupFor(v,t.id)));
+}
+function clearFileCatalog(v){
+  const op=v.fileCatalog;if(!op)return;
+  if(app.modal===op.modal)closeModal();else op.dispose();
+}
+function fileCatalog(v,t,restoring=false){
+  if(!active(v,t)||!t.ready||t.revoked||app.state?.chat_attachments_available!==true)return;
+  clearFileRead(v);
+  const saved=restoring?t.returnFiles:null;
+  showDialog('Photos & files · '+threadTitle(t),'<p class="moot-catalog-help">Files shared here. Open a message to preview or download.</p><p id="moot-catalog-status" role="status"></p><div class="moot-catalog-pages"><button type="button" class="btn btn-soft" id="moot-catalog-newer" hidden>Newer files</button><button type="button" class="btn btn-soft" id="moot-catalog-older" hidden>Older files</button></div><ul id="moot-catalog-results" class="moot-rows"></ul>');
+  const op={thread:t,session:app.sessionAbort.signal,modal:app.modal,controller:null};
+  const status=document.getElementById('moot-catalog-status'),list=document.getElementById('moot-catalog-results'),
+    newer=document.getElementById('moot-catalog-newer'),older=document.getElementById('moot-catalog-older');
+  if(!op.modal||op.session.aborted)return;
+  v.fileCatalog=op;
+  let cursors=saved?.cursors||[null],next=null,loaded=false,busy=false;
+  const current=()=>currentFileCatalog(v,op)&&list.isConnected;
+  op.abort=()=>clearFileCatalog(v);
+  op.dispose=()=>{if(v.fileCatalog===op)v.fileCatalog=null;op.controller?.abort();op.session.removeEventListener('abort',op.abort);list.replaceChildren();};
+  op.modal.dispose=op.dispose;op.session.addEventListener('abort',op.abort,{once:true});
+  async function page(wanted,restoreId=null){
+    if(!current()||busy)return;
+    if(navigator.onLine===false){status.textContent='Reconnect to see files in this chat.';return;}
+    busy=true;older.disabled=newer.disabled=true;status.textContent='Loading files…';
+    const c=new AbortController();op.controller=c;
+    try{
+      const before=wanted.at(-1);
+      const r=await api('/chat-attachments?conversation='+encodeURIComponent(t.id)+'&limit=20'+(before?'&before='+before:''),{signal:c.signal,rejectRedirect:true});
+      if(!current()||c.signal.aborted)return;
+      if(r.conversation!==t.id||!Array.isArray(r.attachments)||r.attachments.length>20||
+        r.attachments.some((m,i)=>m.conversation!==t.id||!chatAttachment(m)||typeof m.author!=='string'||typeof m.created_at!=='string'||
+          (before&&m.id>=before)||(i&&m.id>=r.attachments[i-1].id)))throw Error('Unverified file catalogue');
+      const rows=r.attachments,n=r.next_before;
+      if(n!==null&&(!Number.isSafeInteger(n)||n!==rows.at(-1)?.id||rows.length!==20))throw Error('Invalid file page');
+      next=n;cursors=wanted;loaded=true;
+      const first=20*(cursors.length-1)+1;
+      status.textContent=rows.length?(cursors.length===1&&!next?rows.length+' shared '+(rows.length===1?'file':'files'):'Files '+first+'–'+(first+rows.length-1)):(cursors.length===1?'No files shared in this chat yet.':'No files remain on this page.');
+      list.replaceChildren();
+      add(list,rows.map(m=>{
+        const a=chatAttachment(m),kind=a.voice_note?'Voice message':a.preview_kind==='png'?'Picture':/\.jpe?g$/i.test(a.name)?'Picture · download only':'File';
+        return '<li>'+button('catalog-message', '<span class="moot-catalog-icon">'+chatFileIcon+'</span><span class="moot-row-text"><strong dir="auto">'+esc(a.voice_note?'Voice message':a.name)+'</strong><small>'+esc(kind+' · '+chatFileSize(a.size))+'</small><small title="'+esc(fmtDateLong(m.created_at))+'">'+esc(m.author+' · '+fmtDateNum(m.created_at))+'</small></span>'+arrowIcon,'data-id="'+m.id+'" aria-label="Open message for '+esc((a.voice_note?'Voice message':a.name)+', '+chatFileSize(a.size)+', '+m.author+', '+fmtDateLong(m.created_at))+'"')+'</li>';
+      }).join(''));
+      newer.hidden=cursors.length===1;older.hidden=next===null;
+      if(restoreId!==null){const row=[...list.querySelectorAll('button')].find(x=>Number(x.dataset.id)===restoreId);(row||status).focus({preventScroll:true});}
+    }catch(err){
+      if(!current()||c.signal.aborted)return;
+      handleError(err);
+      if([403,404].includes(err.status)){clearFileCatalog(v);toast('Files are no longer available in this chat.');return;}
+      status.textContent=loaded?'Could not load that page. Previous results remain.':'Could not load files. Close and try again.';
+    }finally{busy=false;older.disabled=newer.disabled=false;}
+  }
+  older.addEventListener('click',()=>{if(next!==null&&loaded)void page([...cursors,next]);});
+  newer.addEventListener('click',()=>{if(cursors.length>1&&loaded)void page(cursors.slice(0,-1));});
+  list.addEventListener('click',e=>{
+    const row=e.target.closest('[data-chat-action=catalog-message]');
+    if(!row||!current()||busy)return;
+    e.stopPropagation();
+    const id=Number(row.dataset.id);if(!Number.isSafeInteger(id)||id<1)return;
+    t.returnFiles={cursors:[...cursors],id};t.returnSearch=null;
+    closeModal();t.reviewingJump=true;paintHeading(v);void reload(v,t,id,false,false,false,true);
+  });
+  void page(cursors,saved?.id??null);
 }
 async function showPins(v,t) {
   if(!active(v,t))return;
@@ -2313,9 +2385,12 @@ export function chatPreviewAction(e){
     case 'manage-mcp-links': if(t)manageMcpLinks(v,t,el);break;
     case 'thread-search': if(t)searchDialog(v,t);break;
     case 'return-search': if(t)searchDialog(v,t,true);break;
+    case 'file-catalog': if(t)fileCatalog(v,t);break;
+    case 'return-files': if(t)fileCatalog(v,t,true);break;
     case 'search-hit':
       if(t) {
         const results=el.closest('#moot-results');
+        t.returnFiles=null;
         t.returnSearch={term:results?.dataset.query||'',cursors:JSON.parse(results?.dataset.cursors||'[null]'),id:Number(el.dataset.id)};
         closeModal();t.reviewingJump=true;paintHeading(v);void reload(v,t,Number(el.dataset.id));
       }

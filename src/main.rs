@@ -992,6 +992,7 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
                 json!({"method":"GET","path":"/api/v1/handoffs/review-attention","summary":"List current unreviewed checkpoints awaiting this member’s review"}),
                 json!({"method":"GET|PUT|DELETE","path":"/api/v1/meeting/:key/display/png","summary":"Optional isolated static PNG: one current meeting, members read canonical bytes, owner or actual host publishes/clears using a same-room attachment ID"}),
                 #[cfg(not(feature="sqlite-sqlcipher"))]
+                json!({"method":"GET","path":"/api/v1/chat-attachments","summary":"List bounded metadata only for shared files in one currently authorized conversation, newest first"}),
                 json!({"method":"POST","path":"/api/v1/chat-attachments","summary":"Stock only: atomically send a scoped file or WebM/Opus voice note (optional voice_note MIME and duration_ms) with explicit conversation, name, data_base64, client_message_id and optional text/reply_to"}),
                 #[cfg(not(feature="sqlite-sqlcipher"))]
                 json!({"method":"GET","path":"/api/v1/chat-attachments/:message_id/download","summary":"Download exact bytes only with current conversation access and explicit conversation query"}),
@@ -1694,6 +1695,11 @@ fn dispatch_api(
             ("POST", ["agent-notifications","receipt"]) => e.agent_notification_receipt(&room.id,&member.id,body),
             ("POST", ["agent-notifications","runtime"]) => e.agent_notification_runtime(&room.id,&member.id,body),
             ("GET", ["agent-notifications","status"]) => e.agent_notification_status(&room.id,&member.id,qget(query,"member_id").as_deref()),
+            ("GET", ["chat-attachments"]) => {
+                let conv=qget(query,"conversation").ok_or_else(||not_found("No visible attachment in this conversation."))?;
+                let number=|key:&str|qget(query,key).map(|v|v.parse::<i64>().map_err(|_|bad("Invalid attachment page."))).transpose();
+                e.list_chat_attachments(&room.id,&member.id,&conv,number("limit")?.unwrap_or(20),number("before")?)
+            },
             ("GET", ["chat-attachments",id,"preview"]) => match (id.parse::<i64>(), qget(query,"conversation")) {
                 (Ok(id),Some(conv)) if id>0 => e.chat_attachment_preview(&room.id,&member.id,&conv,id),
                 _ => Err(not_found("No visible attachment in this conversation.")),
