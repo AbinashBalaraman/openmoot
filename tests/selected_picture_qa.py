@@ -66,6 +66,7 @@ def main(a):
                 assert not uploads and not reads
                 report('selected PNG local exact bytes, no read/upload, visible short device preview/disclosure and keyboard close',width=width,close=r,image=ir,note=note)
                 choose('Too large.png',large);expect(p.locator('#moot-thread-status')).to_contain_text('512 KiB');expect(draft).to_contain_text('Original drawing.png')
+                p.get_by_role('dialog',name='Smaller picture copy').get_by_role('button',name='Close').tap()
                 # File-selection cancellation must not replace original.
                 with p.expect_file_chooser() as fc:p.get_by_role('button',name='Attach file',exact=True).tap()
                 fc.value.set_files([]);expect(draft).to_contain_text('Original drawing.png')

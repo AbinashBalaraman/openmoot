@@ -556,6 +556,7 @@ function paintComposer(v,t) {
   if (!active(v,t)) return;
   if(v.voicePreview&&(!canAttach(v,t)||v.voicePreview.thread!==t||v.voicePreview.file!==draft(v,t).file))clearVoicePreview(v);
   if(v.picturePreview&&!currentDraftPicture(v,v.picturePreview))clearDraftPicture(v);
+  if(v.picturePrep&&!currentPicturePrep(v,v.picturePrep))clearPicturePrep(v);
   if(v.voice&&(!canAttach(v,t)||app.state?.voice_notes_available!==true))cancelVoice(v);
   const d=draft(v,t);
   const composer=v.root.querySelector('#moot-compose');
@@ -1071,9 +1072,9 @@ function draftImageType(file){
   const name=file?.name||'';
   return /\.png$/i.test(name)?'image/png':/\.jpe?g$/i.test(name)?'image/jpeg':null;
 }
-function boundedDraftImage(bytes,type){
+function boundedDraftImage(bytes,type,maxSide=2048){
   const n=bytes.length,u16=i=>bytes[i]*256+bytes[i+1],u32=i=>u16(i)*65536+u16(i+2);
-  const dimensions=(w,h)=>w>0&&h>0&&w<=2048&&h<=2048;
+  const dimensions=(w,h)=>w>0&&h>0&&w<=maxSide&&h<=maxSide;
   if(type==='image/png'){
     if(n<33||![137,80,78,71,13,10,26,10].every((b,i)=>bytes[i]===b)||u32(8)!==13||
       String.fromCharCode(...bytes.subarray(12,16))!=='IHDR'||!dimensions(u32(16),u32(20)))return false;
@@ -1114,7 +1115,7 @@ async function previewDraftPicture(v,t){
   clearFileRead(v);
   const op={thread:t,draft:d,file,session:app.sessionAbort.signal};
   if(op.session.aborted)return;
-  showDialog('Unsent picture','<div class="moot-draft-picture-meta"><strong dir="auto">'+esc(file.name)+'</strong><small>'+chatFileSize(file.size)+' · '+esc(threadTitle(t))+'</small></div><p class="moot-draft-picture-note">Nothing sent. Original file and metadata stay unchanged. '+(type==='image/jpeg'?'Recipients can download it.':'Recipients can download it; supported PNGs also have a preview.')+'</p><p id="moot-draft-picture-status" role="status">Opening local picture…</p><div id="moot-draft-picture-content"></div>');
+  showDialog('Unsent picture','<div class="moot-draft-picture-meta"><strong dir="auto">'+esc(file.name)+'</strong><small>'+chatFileSize(file.size)+' · '+esc(threadTitle(t))+'</small></div><p class="moot-draft-picture-note">Nothing sent. '+(file.preparedCopy?'Prepared copy; original photo metadata was not copied. ':'Original file and metadata stay unchanged. ')+(type==='image/jpeg'?'Recipients can download it.':'Recipients can download it; supported PNGs also have a preview.')+'</p><p id="moot-draft-picture-status" role="status">Opening local picture…</p><div id="moot-draft-picture-content"></div>');
   op.modal=app.modal;
   const host=document.getElementById('moot-draft-picture-content'),status=document.getElementById('moot-draft-picture-status');
   if(!op.modal||!host)return;
@@ -1141,6 +1142,92 @@ async function previewDraftPicture(v,t){
     host.append(img);img.src='data:'+type+';base64,'+btoa(data);
   }catch{fail();}
 }
+const PICTURE_PREP_MAX=12*1024*1024,PICTURE_PREP_SIDE=4096;
+function currentPicturePrep(v,op){
+  return v.picturePrep===op&&app.modal===op.modal&&!op.session.aborted&&canAttach(v,op.thread)&&
+    v.drafts.get(op.thread.id)===op.draft&&op.draft.file===op.prior&&
+    op.draft.revision===op.revision&&!op.draft.pending&&!v.voice;
+}
+function clearPicturePrep(v){
+  const op=v.picturePrep;if(!op)return;
+  if(app.modal===op.modal)closeModal();else op.dispose();
+}
+function offerSmallerPicture(v,t,d,chosen,name){
+  const type=draftImageType({name});
+  if(!type||chosen.size>PICTURE_PREP_MAX)return;
+  clearFileRead(v);
+  const op={thread:t,draft:d,prior:d.file,revision:d.revision,session:app.sessionAbort.signal};
+  if(op.session.aborted)return;
+  showDialog('Smaller picture copy','<div class="moot-draft-picture-meta"><strong dir="auto">'+esc(name)+'</strong><small>'+chatFileSize(chosen.size)+' · '+esc(threadTitle(t))+'</small></div><p class="moot-draft-picture-note">Over 512 KiB. Prepare a smaller '+(type==='image/png'?'PNG':'JPEG')+' copy here. Original file stays unchanged. Nothing sent.</p><p id="moot-smaller-status" role="status"></p><div id="moot-smaller-content"></div><div id="moot-smaller-actions"><button type="button" class="btn btn-primary" id="moot-prepare-copy">Prepare smaller copy</button><button type="button" class="btn btn-primary" id="moot-use-copy" hidden disabled>'+ (op.prior?'Replace with copy':'Use smaller copy')+'</button></div>');
+  op.modal=app.modal;if(!op.modal)return;
+  const host=document.getElementById('moot-smaller-content'),status=document.getElementById('moot-smaller-status'),prepare=document.getElementById('moot-prepare-copy'),use=document.getElementById('moot-use-copy');
+  v.picturePrep=op;
+  let source=null,image=null,canvas=null,copy=null;
+  const current=()=>currentPicturePrep(v,op)&&host.isConnected;
+  op.abort=()=>clearPicturePrep(v);
+  op.dispose=()=>{
+    if(v.picturePrep===op)v.picturePrep=null;
+    op.session.removeEventListener('abort',op.abort);
+    source?.removeAttribute('src');image?.removeAttribute('src');source=image=null;host.replaceChildren();
+    if(canvas){canvas.width=canvas.height=1;canvas=null;}
+    copy=null;
+  };
+  op.modal.dispose=op.dispose;op.session.addEventListener('abort',op.abort,{once:true});
+  const fail=()=>{if(current()){status.textContent='Could not prepare a bounded static PNG or JPEG copy. Your previous draft is unchanged.';prepare.hidden=true;use.hidden=true;use.disabled=true;}};
+  const dataUrl=(blob)=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob);});
+  prepare.addEventListener('click',async()=>{
+    if(!current()||prepare.disabled)return;
+    prepare.disabled=true;status.textContent='Preparing locally…';
+    try{
+      const bytes=new Uint8Array(await chosen.arrayBuffer());
+      if(!current())return;
+      if(bytes.length!==chosen.size||!boundedDraftImage(bytes,type,PICTURE_PREP_SIDE)){fail();return;}
+      const url=await dataUrl(new Blob([bytes],{type}));
+      if(!current())return;
+      source=new Image();source.src=url;await source.decode();
+      if(!current())return;
+      const w=source.naturalWidth,h=source.naturalHeight;
+      if(!w||!h||w>PICTURE_PREP_SIDE||h>PICTURE_PREP_SIDE){fail();return;}
+      canvas=document.createElement('canvas');
+      let blob=null,ow=0,oh=0;
+      // Preserve PNG transparency and JPEG format. Browser canvas applies
+      // ordinary image orientation and writes a fresh encoding, not source metadata.
+      for(const side of [1600,1200,900,675,500,375,280,210]){
+        if(!current())return;
+        const scale=Math.min(1,side/Math.max(w,h));
+        const cw=Math.max(1,Math.round(w*scale)),ch=Math.max(1,Math.round(h*scale));
+        if(cw===ow&&ch===oh)continue;
+        ow=cw;oh=ch;canvas.width=ow;canvas.height=oh;
+        const ctx=canvas.getContext('2d');if(!ctx)throw Error('Canvas unavailable');
+        ctx.drawImage(source,0,0,ow,oh);
+        blob=await new Promise(resolve=>canvas.toBlob(resolve,type,.82));
+        if(!current())return;
+        if(blob?.type===type&&blob.size>0&&blob.size<=CHAT_FILE_LIMIT)break;
+        blob=null;
+      }
+      if(!blob){fail();return;}
+      const extension=type==='image/png'?'.png':'.jpg';
+      let copyName='Smaller '+Array.from(name.replace(/\.[^.]+$/,'')).slice(0,90).join('')+extension;
+      if(!safeChatFileName(copyName))copyName='Smaller picture'+extension;
+      copy=new File([blob],copyName,{type});
+      const preview=await dataUrl(copy);if(!current())return;
+      image=document.createElement('img');image.alt='Prepared smaller picture';image.src=preview;await image.decode();
+      if(!current())return;
+      if(image.naturalWidth!==ow||image.naturalHeight!==oh){fail();return;}
+      host.append(image);
+      source.removeAttribute('src');source=null;canvas.width=canvas.height=1;canvas=null;
+      const note=document.querySelector('#moot-smaller-content').parentElement.querySelector('.moot-draft-picture-note');
+      note.textContent='Nothing sent. Original unchanged. Original photo metadata was not copied. '+(type==='image/png'?'PNG keeps transparency; supported PNGs can preview.':'JPEG is download-only for recipients.');
+      status.textContent=ow+' × '+oh+' · '+chatFileSize(copy.size)+' · '+(type==='image/png'?'PNG':'JPEG');
+      prepare.hidden=true;use.hidden=false;use.disabled=false;use.focus({preventScroll:true});
+    }catch{fail();}
+  });
+  use.addEventListener('click',()=>{
+    if(!current()||!copy||use.disabled)return;
+    d.file={file:copy,name:copy.name,size:copy.size,preparedCopy:true};d.revision++;d.syncRevision=null;d.status='';
+    closeModal();paintList(v);paintComposer(v,t);
+  });
+}
 function sameFileMeta(a,b) {
   return a?.message_id===b?.message_id&&a?.name===b?.name&&a?.size===b?.size&&a?.preview_kind===b?.preview_kind&&a?.voice_note?.mime_type===b?.voice_note?.mime_type&&a?.voice_note?.duration_ms===b?.voice_note?.duration_ms;
 }
@@ -1150,7 +1237,7 @@ function exactFileInThread(v,t,id,expected=null) {
   return meta&&(!expected||sameFileMeta(meta,expected))?meta:null;
 }
 function clearFileRead(v){
-  clearVoicePreview(v);clearDraftPicture(v);
+  clearVoicePreview(v);clearDraftPicture(v);clearPicturePrep(v);
   const op=v.fileRead;
   if(!op)return;
   v.fileRead=null;
@@ -1414,7 +1501,7 @@ function bindRoot(v){
     if(!chosen||v.voice||!active(v,t)||t.revoked||opening.draft!==draft(v,t)||opening.draft.pending||opening.draft.file?.voice_note||!canAttach(v,t))return;
     const d=opening.draft,name=chosen.name.trim();
     if(!safeChatFileName(name)){d.status='Choose a file with a plain safe name (1–120 characters).';paintComposer(v,t);return;}
-    if(!Number.isSafeInteger(chosen.size)||chosen.size<1||chosen.size>CHAT_FILE_LIMIT){d.status='Choose a nonempty file up to 512 KiB (524,288 bytes).';paintComposer(v,t);return;}
+    if(!Number.isSafeInteger(chosen.size)||chosen.size<1||chosen.size>CHAT_FILE_LIMIT){d.status='Choose a nonempty file up to 512 KiB (524,288 bytes).';paintComposer(v,t);if(chosen.size>CHAT_FILE_LIMIT)offerSmallerPicture(v,t,d,chosen,name);return;}
     d.file={file:chosen,name,size:chosen.size};d.revision++;d.syncRevision=null;d.status='';
     paintList(v);paintComposer(v,t);
   });

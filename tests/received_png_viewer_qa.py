@@ -160,6 +160,7 @@ def main(a):
                 with p.expect_file_chooser() as fc:p.get_by_role('button',name='Attach file',exact=True).tap()
                 fc.value.set_files({'name':'Large.png','mimeType':'image/png','buffer':large})
                 expect(p.locator('#moot-thread-status')).to_contain_text('512 KiB');expect(draft).to_contain_text('Local.png');expect(p.locator('#moot-compose-text')).to_have_value('Local caption');assert not uploads
+                p.get_by_role('dialog',name='Smaller picture copy').get_by_role('button',name='Close').tap()
                 check('escaped text preview, JPEG download-only exact bytes and existing unsent photo/size behavior unchanged',width=width)
                 open_image();full.tap();p.evaluate("window.fixtureImage=document.querySelector('#moot-file-preview-content img')")
                 before=len(previews)

@@ -559,3 +559,16 @@ html[data-om-design] #moot-link-list li > button {width:auto;min-width:84px;min-
   .moot-draft-picture-note,#moot-draft-picture-status {font-size:.76rem;}
   #moot-draft-picture-content img {max-height:100px;}
 }
+
+#moot-smaller-content img {display:block;max-width:100%;max-height:40dvh;object-fit:contain;margin:auto;}
+#moot-smaller-status {font-size:.8rem;color:var(--om-muted);margin:0;}
+#moot-smaller-actions button {min-height:44px;width:100%;}
+@media(max-height:430px){
+  #modal-root .modal:has(#moot-smaller-content) {max-height:calc(100dvh - 24px);padding:10px 12px;}
+  #modal-root .modal:has(#moot-smaller-content) .modal-head {margin-bottom:4px;gap:6px;}
+  #modal-root .modal:has(#moot-smaller-content) .modal-head h2{font-size:1rem;}
+  #modal-root .modal:has(#moot-smaller-content) .moot-draft-picture-note{font-size:.75rem;line-height:1.25;}
+  #modal-root .modal:has(#moot-smaller-content) .moot-draft-picture-meta{font-size:.8rem;line-height:1.2;}
+  #moot-smaller-content img{max-height:75px;}
+  #moot-smaller-status{font-size:.75rem;line-height:1.2;}
+}
