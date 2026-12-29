@@ -1125,13 +1125,22 @@ async function showFilePreview(v,t,id){
   showDialog('Attachment preview', '<div class="moot-file-preview-heading"><strong dir="auto">'+esc(op.meta.name)+'</strong><small>'+chatFileSize(op.meta.size)+'</small></div><p id="moot-file-preview-status" role="status">Loading preview…</p><div id="moot-file-preview-content" class="moot-file-preview-content"></div>');
   op.modal=app.modal;
   if(!op.modal){clearFileRead(v);return;}
+  const host=document.getElementById('moot-file-preview-content'),status=document.getElementById('moot-file-preview-status');
+  let image=null,sizeTools=null;
+  const clearDecodedImage=()=>{
+    image?.removeAttribute('src');image=null;
+    sizeTools?.remove();sizeTools=null;
+    host?.classList.remove('moot-native-image');host?.removeAttribute('tabindex');
+    host?.removeAttribute('role');host?.removeAttribute('aria-label');
+    host?.replaceChildren();
+  };
   op.modal.dispose=()=>{
     if(v.fileRead===op)v.fileRead=null;
     op.controller.abort();op.session.removeEventListener('abort',op.onSessionAbort);
+    clearDecodedImage();
   };
-  const host=document.getElementById('moot-file-preview-content'),status=document.getElementById('moot-file-preview-status');
   const current=()=>currentFileRead(v,op)&&app.modal===op.modal&&host?.isConnected;
-  const fail=()=>{if(current()){host.replaceChildren();status.textContent='Preview unavailable. Close this dialog and download the original file instead.';}};
+  const fail=()=>{if(current()){clearDecodedImage();status.textContent='Preview unavailable. Close this dialog and download the original file instead.';}};
   try {
     const data=await api(chatFilePath(op,'preview'),{room:op.room,key:op.key,rejectRedirect:true,signal:op.controller.signal});
     if(!current())return;
@@ -1140,8 +1149,34 @@ async function showFilePreview(v,t,id){
       op.meta.size<=65536&&new TextEncoder().encode(data.text).length===op.meta.size){
       const pre=document.createElement('pre');pre.textContent=data.text;host.append(pre);status.textContent='Original plain text';
     }else if(op.meta.preview_kind==='png'&&data.media_type==='image/png'&&validPngPreview(data.data_base64,op.meta.size)){
-      const img=document.createElement('img');img.alt='Preview of '+op.meta.name;
-      img.addEventListener('load',()=>{if(current())status.textContent='PNG image preview';},{once:true});
+      const img=image=document.createElement('img');img.alt='Preview of '+op.meta.name;
+      img.addEventListener('load',()=>{
+        if(!current()||image!==img||!img.naturalWidth||!img.naturalHeight)return;
+        // Native dimensions of the already decoded PNG are available locally.
+        // Changing size must never retrieve or decode a different payload.
+        sizeTools=document.createElement('div');sizeTools.className='moot-png-size';
+        const dimensions=document.createElement('small');dimensions.textContent=img.naturalWidth+' × '+img.naturalHeight;
+        const group=document.createElement('div');group.className='moot-png-modes';
+        group.setAttribute('role','group');group.setAttribute('aria-label','Image size');
+        const fit=document.createElement('button'),full=document.createElement('button');
+        for(const [control,label] of [[fit,'Fit'],[full,'Full size']]){
+          control.className='btn';control.type='button';control.textContent=label;group.append(control);
+        }
+        sizeTools.append(dimensions,group);host.before(sizeTools);
+        const mode=native=>{
+          if(!current()||image!==img)return;
+          fit.setAttribute('aria-pressed',String(!native));full.setAttribute('aria-pressed',String(native));
+          host.classList.toggle('moot-native-image',native);
+          if(native){
+            host.tabIndex=0;host.setAttribute('role','region');host.setAttribute('aria-label','Full-size image; scroll to inspect');
+          }else{
+            host.removeAttribute('tabindex');host.removeAttribute('role');host.removeAttribute('aria-label');
+          }
+          host.scrollTop=0;host.scrollLeft=0;
+          status.textContent=native?'Full-size PNG · scroll to inspect':'PNG image preview';
+        };
+        fit.addEventListener('click',()=>mode(false));full.addEventListener('click',()=>mode(true));mode(false);
+      },{once:true});
       img.addEventListener('error',fail,{once:true});
       host.append(img);
       // This is the explicitly chosen, bounded and scoped PNG response, not

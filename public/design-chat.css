@@ -450,6 +450,29 @@ html[data-om-design] #app[data-thread-shell="1"] .moot-log .msg .moot-message-me
 .moot-file-preview-content {min-width:0;max-width:100%;overflow:auto;}
 .moot-file-preview-content img {display:block;max-width:100%;height:auto;max-height:60dvh;object-fit:contain;margin:auto;}
 .moot-file-preview-content pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:60dvh;overflow:auto;padding:12px;border-radius:10px;background:var(--om-subtle);color:var(--om-ink);font:inherit;}
+/* Full-size inspection is local to an explicitly opened, already decoded PNG. */
+.moot-png-size {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:4px 0;}
+.moot-png-size small {color:var(--om-muted);font-size:.78rem;white-space:nowrap;}
+.moot-png-modes {display:flex;gap:4px;flex-wrap:wrap;}
+.moot-png-modes button {min-height:44px;min-width:54px;padding:6px 10px;}
+#modal-root .moot-png-modes button[aria-pressed="true"] {background:var(--om-accent);color:var(--om-on-accent);border-color:var(--om-accent);}
+#modal-root .moot-png-modes button[aria-pressed="false"] {background:var(--om-subtle);color:var(--om-ink);border-color:var(--om-line);}
+#modal-root .moot-png-modes button[aria-pressed="false"]:hover {border-color:var(--om-control);}
+.moot-file-preview-content.moot-native-image {height:min(55dvh,500px);overflow:auto;overscroll-behavior:contain;touch-action:pan-x pan-y;}
+.moot-file-preview-content.moot-native-image:focus-visible {outline:2px solid var(--om-focus);outline-offset:-2px;}
+.moot-file-preview-content.moot-native-image img {width:auto;height:auto;max-width:none;max-height:none;margin:0;object-fit:fill;}
+@media(max-height:450px){
+  #modal-root .modal:has(.moot-png-size){max-height:calc(100dvh - 24px);padding:10px 12px;}
+  #modal-root .modal:has(.moot-png-size) .modal-head{margin-bottom:4px;gap:6px;}
+  #modal-root .modal:has(.moot-png-size) .modal-head h2{font-size:1rem;}
+  #modal-root .modal:has(.moot-png-size) .moot-file-preview-heading{flex-direction:row;align-items:baseline;gap:6px;}
+  #modal-root .modal:has(.moot-png-size) .moot-file-preview-heading strong{min-width:0;font-size:.85rem;}
+  #modal-root .modal:has(.moot-png-size) .moot-file-preview-heading small{white-space:nowrap;}
+  #modal-root .modal:has(.moot-png-size) #moot-file-preview-status{margin:0;font-size:.77rem;}
+  #modal-root .modal:has(.moot-png-size) .moot-file-preview-content:not(.moot-native-image) img{max-height:105px;}
+  #modal-root .modal:has(.moot-png-size) .moot-file-preview-content.moot-native-image{height:105px;}
+}
+
 
 /* An illustrated agent keeps its own relative fingerprint internally, but
    the avatar itself must occupy the same absolute gutter as human senders.
