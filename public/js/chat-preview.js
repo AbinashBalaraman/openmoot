@@ -2872,6 +2872,7 @@ export function chatPreviewAction(e){
     case 'return-search': if(t)searchDialog(v,t,true);break;
     case 'file-catalog': if(t)fileCatalog(v,t);break;
     case 'return-files': if(t)fileCatalog(v,t,true);break;
+    case 'close-poll': if(t)closePollDialog(v,t,Number(el.dataset.id));break;
     case 'check-poll-vote': if(t)void checkPollVote(v,t,Number(el.dataset.id));break;
     case 'reply-private': if(t)privateReplyDialog(v,t,Number(el.dataset.id));break;
     case 'return-private-group': if(t)returnPrivateGroup(v,t);break;
@@ -3045,6 +3046,61 @@ export function previewReply(id) {
   paintComposer(v,t);
   return true;
 }
+function closePollDialog(v,t,id){
+  const original=t.messages.find(m=>m.id===id&&!m.deleted_at&&m.poll&&m.author_id===v.identity.viewer);
+  if(!active(v,t)||!original||original.poll.closed||navigator.onLine===false||v.pollActions.has(id))return;
+  const question=original.poll.question;
+  if(typeof question!=='string')return;
+  showDialog('Close poll?',`<p class="moot-close-poll-question" dir="auto"><strong>${esc(question)}</strong></p><p>In <strong dir="auto">${esc(threadTitle(t))}</strong>. Existing votes stay. No one can change their vote after closing, and the poll cannot reopen.</p><p id="moot-close-poll-status" role="status">Checking current poll…</p><button type="button" id="moot-confirm-poll-close" class="btn btn-primary" disabled>Close poll</button><button type="button" id="moot-check-poll-close" class="btn btn-soft" hidden>Check current poll</button>`);
+  const modal=app.modal,session=app.sessionAbort.signal,c=new AbortController(),
+    confirm=document.getElementById('moot-confirm-poll-close'),check=document.getElementById('moot-check-poll-close'),status=document.getElementById('moot-close-poll-status');
+  if(!modal||!confirm||session.aborted)return;
+  let phase='loading',attempted=false;
+  const current=()=>app.modal===modal&&!c.signal.aborted&&!session.aborted&&active(v,t)&&confirm.isConnected;
+  const abort=()=>{c.abort();if(app.modal===modal)closeModal();};
+  modal.dispose=()=>{c.abort();session.removeEventListener('abort',abort);if(attempted&&['saving','checking'].includes(phase)&&still(v))toast('Poll close not confirmed. Open the poll to check its current status.');};
+  session.addEventListener('abort',abort,{once:true});
+  const buttons=()=>{confirm.disabled=phase!=='ready';check.hidden=phase!=='blocked';};
+  function blocked(text){if(!current())return;phase='blocked';status.textContent=text;buttons();}
+  async function read(){
+    if(!current())return;
+    if(navigator.onLine===false){blocked('Check current poll when connected.');return;}
+    phase='checking';status.textContent='Checking current poll…';buttons();
+    try{
+      const r=await api('/messages/'+id,{signal:c.signal,rejectRedirect:true});
+      if(!current())return;
+      const m=r.message;
+      if(!m||m.id!==id||m.conversation!==t.id||m.author_id!==v.identity.viewer)throw new Error('Unverified current poll.');
+      if(m.deleted_at||!m.poll){merge(t,[m]);paintPollStatus(v,t);phase='done';status.textContent='This poll is no longer available.';buttons();return;}
+      if(m.poll.question!==question){blocked('The poll changed. Close this dialog and reopen the current poll.');return;}
+      // Do not apply a stale read that would reopen a locally known closed poll.
+      const known=t.messages.find(x=>x.id===id&&!x.deleted_at&&x.poll);
+      if(!known){phase='done';status.textContent='This poll is no longer in the current conversation view.';buttons();return;}
+      if(known.poll.closed&&!m.poll.closed){blocked('The poll changed while checking. Check current poll again.');return;}
+      if(v.request?.reconcile)v.request.abort();
+      merge(t,[m]);paintPollStatus(v,t);
+      if(m.poll.closed){phase='done';status.textContent='Poll closed. Existing votes are kept.';}
+      else{phase='ready';status.textContent=attempted?'Poll is still open. Review before closing again.':'';}
+      buttons();
+    }catch(e){
+      if(!current())return;handleError(e);if(!current())return;
+      if(e.status===404){phase='done';status.textContent='This poll is no longer available.';buttons();return;}
+      blocked(attempted?'Close not confirmed. Check current poll before trying again.':'Could not check current poll. Check before closing.');
+    }
+  }
+  check.onclick=()=>{if(phase==='blocked')void read();};
+  confirm.onclick=async()=>{
+    if(!current()||phase!=='ready'||navigator.onLine===false)return;
+    const known=t.messages.find(m=>m.id===id&&!m.deleted_at&&m.author_id===v.identity.viewer&&m.poll?.question===question);
+    if(!known||known.poll.closed){blocked('The poll changed. Check current poll before closing.');return;}
+    attempted=true;phase='saving';status.textContent='Closing poll…';buttons();
+    try{await api('/messages/'+id+'/poll-close',{method:'POST',body:{expected_question:question},signal:c.signal,rejectRedirect:true});}
+    catch(e){if(current())handleError(e);}
+    finally{if(current())await read();}
+  };
+  void read();
+}
+
 // One in-flight vote per exact authorized poll. If transport loses the
 // acknowledgement, only a fresh GET can unlock choices. A repeated/stale
 // native desired-state request cannot invert the original selection.

@@ -674,3 +674,9 @@ html[data-om-design] #app .moot-thread-header #moot-private-return:not([hidden])
   .app[data-om-design] .moot-file-draft button:not([data-chat-action="remove-chat-file"]) {grid-column:1 / 3;justify-self:start;}
   .app[data-om-design] #moot-compose textarea {max-block-size:clamp(44px,26dvh,8rem);overflow-y:auto;}
 }
+
+/* An author closes a named poll in a separate, explicitly confirmed action. */
+.moot-poll-close {margin-block-start:6px;max-inline-size:100%;white-space:normal;}
+.moot-close-poll-question {overflow-wrap:anywhere;}
+#modal-root .modal:has(#moot-confirm-poll-close) #moot-confirm-poll-close,
+#modal-root .modal:has(#moot-confirm-poll-close) #moot-check-poll-close {min-block-size:44px;}

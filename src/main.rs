@@ -1603,6 +1603,9 @@ fn dispatch_api(
             ("POST", ["messages", id, "unpin"]) => {
                 Ok(json!({"message": e.pin_message(&room.id, &member.id, id_num(id)?, false)?}))
             }
+            ("POST", ["messages", id, "poll-close"]) => Ok(
+                json!({"message":e.close_poll(&room.id,&member.id,id_num(id)?,&body)?}),
+            ),
             ("POST", ["messages", id, "vote-state"]) => Ok(
                 json!({"message":e.vote_state(&room.id,&member.id,id_num(id)?,&body)?}),
             ),

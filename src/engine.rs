@@ -2809,6 +2809,37 @@ impl Engine {
         tx.commit().map_err(db_err)?;
         Ok(out)
     }
+    /// A poll author may deliberately end their own visible poll. Closing
+    /// uses the existing latch, serialized with both kinds of vote. It never
+    /// changes options, votes, scheduled time, or grants moderator authority.
+    pub fn close_poll(&self,room_id:&str,member_id:&str,id:i64,body:&Value)->AResult<Value>{
+        let expected=body.as_object().filter(|o|o.len()==1)
+            .and_then(|o|o.get("expected_question")).and_then(Value::as_str)
+            .ok_or_else(||bad("Confirm the displayed poll question."))?;
+        let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Immediate).map_err(db_err)?;
+        self.ensure_member(room_id,member_id)?;
+        let row=self.visible_message_row(room_id,member_id,id)?;
+        if row.deleted_at.is_some(){return Err(not_found("That message was deleted."));}
+        if row.author_id.as_deref()!=Some(member_id){return Err(forbidden("Only the poll author can close it."));}
+        let pj=row.poll_json.as_deref().ok_or_else(||bad("That message has no poll."))?;
+        let mut poll:Value=serde_json::from_str(pj).map_err(|_|bad("That message has no poll."))?;
+        if poll.get("question").and_then(Value::as_str)!=Some(expected){
+            return Err(conflict("The poll question changed. Reopen it before closing."));
+        }
+        let closed=poll.get("closed").and_then(Value::as_bool).unwrap_or(false);
+        let timed=poll.get("closes_at").and_then(Value::as_str).and_then(parse_iso).is_some_and(|c|c<=self.now());
+        // The explicit author action latches closure even if the scheduled
+        // deadline just passed (same durable latch as a late vote attempt).
+        if !closed {
+            poll["closed"]=json!(true);
+            self.conn.execute("UPDATE messages SET poll_json = ? WHERE id = ?",params![poll.to_string(),row.id]).map_err(db_err)?;
+        }
+        let change=if closed||timed{"already_closed"}else{"closed"};
+        let mut out=self.format_message(&self.get_message(row.id)?.unwrap(),Some(member_id))?;
+        out["change"]=json!(change);
+        tx.commit().map_err(db_err)?;
+        Ok(out)
+    }
     // Browser forwarding confirms an immutable audience and the exact verified text.
     // No automatic replay: after a lost response users reconcile at the destination.
     pub fn forward_confirmed(&self, room_id: &str, member_id: &str, id: i64, body: &Value) -> AResult<Value> {
@@ -4288,6 +4319,43 @@ mod tests {
         assert_eq!(mode(&existing), 0o640);
         assert_eq!(mode(&work.0), 0o755);
         drop(later);
+    }
+
+    #[test]
+    fn explicit_poll_close_latches_after_deadline_across_restart_and_backward_clock() {
+        struct Work(std::path::PathBuf);
+        impl Drop for Work {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let work=Work(std::env::temp_dir().join(format!("openmoot-poll-close-{}",random_hex(12))));
+        let path=work.0.join("room.db");
+        let anchor=parse_iso("2026-12-18T04:00:00Z").unwrap();
+        let offset=(anchor-Utc::now()).num_milliseconds();
+        let e=Engine::new(path.to_str().unwrap(),offset).unwrap();
+        let (r,author)=e.create_room(None,"Fixture","UTC","Author").unwrap();
+        let reader=e.add_member(&r.id,"Reader","agent","","","",None).unwrap();
+        let deadline="2026-12-18T04:10:00Z";
+        let stored_deadline=iso(parse_iso(deadline).unwrap());
+        let mid=e.post_message(&r.id,&author.id,&json!({"poll":{"question":"Release day?","options":["Yes","No"],"closes_at":deadline}})).unwrap()["id"].as_i64().unwrap();
+        e.vote_state(&r.id,&reader.id,mid,&json!({"expected_option":null,"option":1})).unwrap();
+        assert_eq!(e.close_poll(&r.id,&reader.id,mid,&json!({"expected_question":"Release day?"})).unwrap_err().status,403);
+        drop(e);
+        let e=Engine::new(path.to_str().unwrap(),offset+20*60*1000).unwrap();
+        let late=e.close_poll(&r.id,&author.id,mid,&json!({"expected_question":"Release day?"})).unwrap();
+        assert_eq!(late["change"],"already_closed");
+        assert_eq!(late["poll"]["closes_at"],stored_deadline);
+        let raw=e.get_message(mid).unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(raw.poll_json.as_deref().unwrap()).unwrap()["closed"],true);
+        drop(e);
+        let e=Engine::new(path.to_str().unwrap(),offset-60*1000).unwrap();
+        let restored=e.format_message(&e.get_message(mid).unwrap().unwrap(),Some(&reader.id)).unwrap();
+        assert_eq!(restored["poll"]["closed"],true);
+        assert_eq!(restored["poll"]["my_vote"],1);
+        assert_eq!(restored["poll"]["options"][1]["votes"],1);
+        assert_eq!(restored["poll"]["closes_at"],stored_deadline);
+        assert_eq!(e.vote(&r.id,&reader.id,mid,1).unwrap_err().status,409);
+        assert_eq!(e.vote_state(&r.id,&reader.id,mid,&json!({"expected_option":1,"option":null})).unwrap_err().status,409);
+        assert_eq!(e.close_poll(&r.id,&author.id,mid,&json!({"expected_question":"Release day?"})).unwrap()["change"],"already_closed");
     }
 
     #[test]
