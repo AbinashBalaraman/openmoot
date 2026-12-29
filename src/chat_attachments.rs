@@ -295,6 +295,51 @@ impl Engine {
         Ok(json!({"conversation":conv,"attachments":rows,"next_before":next}))
     }
 
+    /// Cross-chat search over only currently authorized ordinary file metadata.
+    /// Never select payload bytes, inspect content, activate schema, or expose
+    /// the generated internal filename of a voice note.
+    pub fn search_all_chat_attachments(&self,room:&str,viewer:&str,q:&str,limit:i64,before:Option<i64>)->AResult<Value>{
+        qualified()?;
+        if !(1..=20).contains(&limit)||before.is_some_and(|n|n<=0){return Err(bad("Invalid attachment search page."));}
+        let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
+        self.ensure_member(room,viewer)?;
+        let term=crate::engine::require_text(Some(&json!(q)),"A search term",1,120)?;
+        let literal=term.replace('\\',"\\\\").replace('%',"\\%").replace('_',"\\_");
+        let mut hits=Vec::new();
+        if schema_available(&tx).map_err(db_err)?{
+            let scope=crate::chat::search_scope_sql(&tx)?;
+            let (voice_join,visible_name)=if crate::voice_notes::schema_available(&tx).map_err(db_err)? {
+                (" LEFT JOIN chat_voice_notes vn ON vn.message_id=f.message_id",
+                 "CASE WHEN vn.message_id IS NOT NULL THEN 'Voice message' ELSE f.name END")
+            }else{("","f.name")};
+            let sql=format!("{scope} SELECT m.id,m.conversation,a.kind,a.title,a.peer_id,m.author_name,m.created_at,m.text,
+                {visible_name},f.size
+                FROM allowed a JOIN messages m ON m.room_id=?1 AND m.conversation=a.conv
+                JOIN chat_attachments f ON f.message_id=m.id AND f.room_id=m.room_id AND f.conversation=m.conversation AND f.author_id=m.author_id
+                {voice_join}
+                WHERE m.kind='attachment' AND m.deleted_at IS NULL AND (?3 IS NULL OR m.id<?3)
+                 AND (({visible_name}) LIKE ?4 ESCAPE '\\' OR m.text LIKE ?4 ESCAPE '\\')
+                ORDER BY m.id DESC LIMIT ?5");
+            {
+                let mut st=tx.prepare(&sql).map_err(db_err)?;
+                let rows=st.query_map(params![room,viewer,before,format!("%{}%",literal),limit+1],|r|Ok(json!({
+                    "id":r.get::<_,i64>(0)?,"conversation":r.get::<_,String>(1)?,
+                    "kind":r.get::<_,String>(2)?,"title":r.get::<_,String>(3)?,"peer_id":r.get::<_,Option<String>>(4)?,
+                    "author":r.get::<_,String>(5)?,"created_at":r.get::<_,String>(6)?,"text":r.get::<_,String>(7)?,
+                    "file_name":r.get::<_,String>(8)?,"file_size":r.get::<_,i64>(9)?
+                }))).map_err(db_err)?;
+                hits=rows.collect::<rusqlite::Result<_>>().map_err(db_err)?;
+            }
+        }
+        for h in &hits{
+            self.validate_conversation(room,viewer,h["conversation"].as_str().unwrap_or(""),None)?;
+            safe_name(h["file_name"].as_str().ok_or_else(unavailable)?)?;
+        }
+        let next=if hits.len()>limit as usize{hits.pop();hits.last().and_then(|h|h["id"].as_i64())}else{None};
+        tx.commit().map_err(db_err)?;
+        Ok(json!({"room_id":room,"viewer_id":viewer,"query":term,"hits":hits,"next_before":next}))
+    }
+
     // All errors that might disclose membership or an attachment ID are
     // collapsed to one 404 for guessed IDs, mismatching scopes or removed users.
     fn authorized_chat_attachment(&self, room: &str, viewer: &str, conv: &str, id: i64) -> AResult<(Value, Vec<u8>)> {
@@ -354,6 +399,27 @@ mod tests {
         json!({"conversation":conv,"name":name,"data_base64":encode_base64(raw),"client_message_id":cid})
     }
     fn mid(out: &Value) -> i64 { out["message"]["id"].as_i64().unwrap() }
+
+    #[test]
+    fn all_file_search_empty_does_not_activate_attachment_or_group_schema(){
+        let e=Engine::new(":memory:",0).unwrap();
+        let(r,o)=e.create_room(None,"Fixture","UTC","Owner").unwrap();
+        e.post_message(&r.id,&o.id,&json!({"text":"ordinary needle"})).unwrap();
+        let initial=e.search_all_chat_attachments(&r.id,&o.id,"needle",20,None).unwrap();
+        assert_eq!(initial["hits"],json!([]));assert!(initial["next_before"].is_null());
+        assert!(!schema_available(&e.conn).unwrap());assert!(!crate::chat_groups::schema_available(&e.conn).unwrap());
+        let mut input=body("room","File 10%_ தமிழ்.txt",b"payload-only marker","exact");
+        input["text"]=json!("Separate caption");
+        let id=mid(&e.send_chat_attachment(&r.id,&o.id,&input).unwrap());
+        for term in ["10%_ தமிழ்","Separate caption"] {
+            let h=e.search_all_chat_attachments(&r.id,&o.id,term,20,None).unwrap();
+            assert_eq!(h["hits"][0]["id"],id);assert_eq!(h["hits"][0]["file_name"],"File 10%_ தமிழ்.txt");
+            assert_eq!(h["hits"][0]["text"],"Separate caption");assert!(!h.to_string().contains("payload-only marker"));
+        }
+        assert_eq!(e.search_all_chat_attachments(&r.id,&o.id,"payload-only marker",20,None).unwrap()["hits"],json!([]));
+        assert!(!crate::voice_notes::schema_available(&e.conn).unwrap());
+        assert_eq!(e.conn.query_row("SELECT count(*) FROM conversation_reads",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
 
     #[test]
     fn exact_private_attachment_send_read_replay_and_delete() {

@@ -698,3 +698,9 @@ html[data-om-design] #app .moot-chat-list .om-directory-search-row .moot-search-
 #app #moot-global-return-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;padding-inline:12px;min-block-size:44px;}
 #app #moot-global-source-name {min-inline-size:0;overflow-wrap:anywhere;font-size:.85rem;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
 #app #moot-return-global-search {min-block-size:44px;min-inline-size:44px;font-size:.85rem;padding-inline:8px;}
+
+#modal-root .om-global-search-modes {display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;}
+#modal-root .om-global-search-modes button {min-block-size:44px;border:1px solid var(--om-control,var(--line));border-radius:10px;font-weight:600;background:transparent;color:inherit;}
+#modal-root .om-global-search-modes button[aria-pressed="true"] {background:var(--om-selected,var(--moot-out));border-color:var(--om-accent,var(--moot-focus));color:var(--om-ink,currentColor);}
+#modal-root .om-global-results .om-global-file-name {display:block;overflow-wrap:anywhere;font-weight:650;line-height:1.4;}
+#modal-root .om-global-results .om-global-file-size {display:block;color:var(--om-muted,currentColor);font-size:.8rem;}

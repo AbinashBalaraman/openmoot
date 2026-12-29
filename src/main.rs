@@ -994,6 +994,8 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
                 json!({"method":"GET|PUT|DELETE","path":"/api/v1/meeting/:key/display/png","summary":"Optional isolated static PNG: one current meeting, members read canonical bytes, owner or actual host publishes/clears using a same-room attachment ID"}),
                 #[cfg(not(feature="sqlite-sqlcipher"))]
                 json!({"method":"GET","path":"/api/v1/chat-attachments","summary":"List bounded metadata only for shared files in one currently authorized conversation, newest first"}),
+                #[cfg(not(feature="sqlite-sqlcipher"))]
+                json!({"method":"GET","path":"/api/v1/search/all-files","summary":"Search literal visible filename or caption across currently authorized shared chat files, bounded metadata only"}),
                 json!({"method":"POST","path":"/api/v1/chat-attachments","summary":"Stock only: atomically send a scoped file or WebM/Opus voice note (optional voice_note MIME and duration_ms) with explicit conversation, name, data_base64, client_message_id and optional text/reply_to"}),
                 #[cfg(not(feature="sqlite-sqlcipher"))]
                 json!({"method":"GET","path":"/api/v1/chat-attachments/:message_id/download","summary":"Download exact bytes only with current conversation access and explicit conversation query"}),
@@ -1636,6 +1638,11 @@ fn dispatch_api(
                 };
                 Ok(json!({"message":message}))
             },
+            ("GET", ["search", "all-files"]) => e.search_all_chat_attachments(
+                &room.id,&member.id,&qget(query,"q").unwrap_or_default(),
+                qget(query,"limit").map(|s|s.parse::<i64>().map_err(|_|bad("Invalid attachment search page."))).transpose()?.unwrap_or(20),
+                qget(query,"before").map(|s|s.parse::<i64>().map_err(|_|bad("Invalid attachment search page."))).transpose()?,
+            ),
             ("GET", ["search", "all"]) => e.search_all_messages(
                 &room.id,&member.id,&qget(query,"q").unwrap_or_default(),
                 qget(query,"limit").and_then(|s|s.parse().ok()).unwrap_or(20),

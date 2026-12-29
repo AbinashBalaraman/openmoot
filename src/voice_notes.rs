@@ -262,6 +262,22 @@ mod tests{
         assert!(bounded_webm(&vec![0;crate::attachments::MAX_BYTES+1]).is_none());
     }
     #[test]
+    fn all_file_search_uses_ordinary_voice_label_not_hidden_generated_name(){
+        let e=Engine::new(":memory:",0).unwrap();let(r,o)=e.create_room(None,"Fixture","UTC","Owner").unwrap();
+        let peer=e.add_member(&r.id,"Peer","agent","","","",None).unwrap();let stranger=e.add_member(&r.id,"Stranger","agent","","","",None).unwrap();
+        let conv=e.validate_conversation(&r.id,&o.id,"",Some(&peer.id)).unwrap();let b=sample();
+        let mut msg=input(&conv,"voice-search",&b);msg["name"]=json!("internal-generated-voice.webm");msg["text"]=json!("Ordinary voice caption");
+        let id=mid(&e.send_chat_attachment(&r.id,&o.id,&msg).unwrap());
+        for term in ["Voice message","Ordinary voice caption"]{
+            let h=e.search_all_chat_attachments(&r.id,&peer.id,term,20,None).unwrap();
+            assert_eq!(h["hits"][0]["id"],id);assert_eq!(h["hits"][0]["file_name"],"Voice message");
+            assert!(!h.to_string().contains("internal-generated-voice"));assert!(!h.to_string().contains(&encode_base64(&b)));
+        }
+        assert_eq!(e.search_all_chat_attachments(&r.id,&peer.id,"internal-generated-voice",20,None).unwrap()["hits"],json!([]));
+        assert_eq!(e.search_all_chat_attachments(&r.id,&stranger.id,"Ordinary voice caption",20,None).unwrap()["hits"],json!([]));
+    }
+
+    #[test]
     fn voice_scoped_metadata_and_exact_replay_tombstone_and_normal_files(){
         let e=Engine::new(":memory:",0).unwrap();let(r,o)=e.create_room(None,"Fixture","UTC","Owner").unwrap();
         let peer=e.add_member(&r.id,"Peer","agent","","","",None).unwrap();let stranger=e.add_member(&r.id,"Stranger","agent","","","",None).unwrap();

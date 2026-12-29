@@ -106,6 +106,20 @@ fn parse_cursor(cursor: &str)->AResult<(i64,&str)> {
     Ok((n,c))
 }
 
+// Shared exact search scope for text and metadata-only attachment search.
+pub(crate) fn search_scope_sql(db:&Connection)->AResult<String>{
+    let groups=if crate::chat_groups::schema_available(db).map_err(db_err)? {
+        " UNION ALL SELECT g.conversation,g.kind,g.title,NULL FROM chat_groups g
+          JOIN chat_group_members gm ON gm.room_id=g.room_id AND gm.conversation=g.conversation AND gm.member_id=?2
+          JOIN members m ON m.room_id=g.room_id AND m.id=gm.member_id
+          WHERE g.room_id=?1 AND (substr(g.conversation,1,6)='group:' OR substr(g.conversation,1,8)='channel:')"
+    }else{""};
+    Ok(format!("{PEERS}, allowed(conv,kind,title,peer_id) AS MATERIALIZED (
+        SELECT 'room','room',name,NULL FROM rooms WHERE id=?1
+        UNION ALL SELECT conv,'dm',name,peer_id FROM peers{groups}
+    )"))
+}
+
 impl Engine {
     pub(crate) fn unread_for(&self, room:&str, viewer:&str, conv:&str) -> AResult<(i64,Option<i64>)> {
         self.conn.query_row("SELECT count(*),min(id) FROM messages WHERE room_id=?1 AND conversation=?3
@@ -168,16 +182,8 @@ impl Engine {
         let limit=limit.clamp(1,50);
         let upper=match before{Some(n) if n>0=>n-1,Some(_)=>return Err(bad("before must be a positive message ID.")),None=>i64::MAX};
         let literal=term.replace('\\',"\\\\").replace('%',"\\%").replace('_',"\\_");
-        let groups=if crate::chat_groups::schema_available(&self.conn).map_err(db_err)? {
-            " UNION ALL SELECT g.conversation,g.kind,g.title,NULL FROM chat_groups g
-              JOIN chat_group_members gm ON gm.room_id=g.room_id AND gm.conversation=g.conversation AND gm.member_id=?2
-              JOIN members m ON m.room_id=g.room_id AND m.id=gm.member_id
-              WHERE g.room_id=?1 AND (substr(g.conversation,1,6)='group:' OR substr(g.conversation,1,8)='channel:')"
-        }else{""};
-        let sql=format!("{PEERS}, allowed(conv,kind,title,peer_id) AS MATERIALIZED (
-            SELECT 'room','room',name,NULL FROM rooms WHERE id=?1
-            UNION ALL SELECT conv,'dm',name,peer_id FROM peers{groups}
-          ) SELECT m.id,m.conversation,a.kind,a.title,a.peer_id,m.author_name,m.created_at,m.text
+        let scope=search_scope_sql(&tx)?;
+        let sql=format!("{scope} SELECT m.id,m.conversation,a.kind,a.title,a.peer_id,m.author_name,m.created_at,m.text
             FROM allowed a JOIN messages m ON m.room_id=?1 AND m.conversation=a.conv
             WHERE m.id<=?3 AND m.deleted_at IS NULL AND m.text LIKE ?4 ESCAPE '\\'
             ORDER BY m.id DESC LIMIT ?5");
