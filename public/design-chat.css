@@ -710,3 +710,6 @@ html[data-om-design] #app .moot-chat-list .om-directory-search-row .moot-search-
    bubbles; the underline and focus ring distinguish activation. */
 .msg-text .om-message-link {color:inherit;text-decoration:underline;text-decoration-thickness:max(1px,.08em);text-underline-offset:.16em;overflow-wrap:anywhere;}
 .msg-text .om-message-link:focus-visible {outline:2px solid currentColor;outline-offset:2px;border-radius:3px;}
+
+/* Shared link rows open their original message, not the external site. */
+#moot-catalog-results [data-chat-action="catalog-link"] .moot-row-text strong {white-space:normal;overflow-wrap:anywhere;}

@@ -1,5 +1,5 @@
 import { app, api, ApiError, openModal, closeModal, toast } from './store.js';
-import { esc, dayKey, fmtDateLong, fmtDateNum, msgTime, leftLabel, avatarFor, renderMessage, CHAT_FILE_LIMIT, safeChatFileName, chatAttachment, chatFileSize, chatFileIcon, voiceDuration, notificationReadiness, notificationReadinessMarkup, agentJoinInstructions, agentProviders, agentProvider, agentProviderHint, agentOAuthForProvider, agentOAuthReadiness, chatgptWebSetupMarkup, agentProviderSetup } from './ui.js';
+import { esc, dayKey, fmtDateLong, fmtDateNum, msgTime, leftLabel, avatarFor, renderMessage, messageLinkParts, CHAT_FILE_LIMIT, safeChatFileName, chatAttachment, chatFileSize, chatFileIcon, voiceDuration, notificationReadiness, notificationReadinessMarkup, agentJoinInstructions, agentProviders, agentProvider, agentProviderHint, agentOAuthForProvider, agentOAuthReadiness, chatgptWebSetupMarkup, agentProviderSetup } from './ui.js';
 
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
@@ -460,6 +460,7 @@ function paintHeading(v) {
   v.root.querySelector('#moot-return-search').hidden=!t.returnSearch;
   v.root.querySelector('#moot-global-return-row').hidden=!t.returnGlobalSearch;
   v.root.querySelector('#moot-return-files').hidden=!t.returnFiles;
+  v.root.querySelector('#moot-return-files').textContent=t.returnFiles?.kind==='links'?'Back to links':'Back to files';
   v.root.querySelector('#moot-private-return').hidden=!t.privateReplyReturn||isSmall()||!groupFor(v,t.privateReplyReturn.group);
   v.root.querySelector('.moot-back').setAttribute('aria-label',t.privateReplyReturn&&groupFor(v,t.privateReplyReturn.group)?'Back to group':'Back to Chats');
   const meetingBack=t.id==='room'&&Boolean(v.meetingReplyReturn);
@@ -503,6 +504,7 @@ function paintSelection(v) {
   if (!t) {v.root.querySelector('#moot-global-return-row').hidden=true;v.root.querySelector('#moot-global-source-name').textContent='';v.root.querySelector('#moot-global-source-name').title='';v.root.querySelector('#moot-batch-draft').hidden=true;v.root.querySelector('#moot-private-return').hidden=true;v.root.querySelector('#moot-return-files').hidden=true;const f=v.root.querySelector('#moot-file-draft');if(f){f.replaceChildren();f._mootMarkup='';f.hidden=true;}return;}
   v.root.querySelector('#moot-return-search').hidden=!t.returnSearch;
   v.root.querySelector('#moot-return-files').hidden=!t.returnFiles;
+  v.root.querySelector('#moot-return-files').textContent=t.returnFiles?.kind==='links'?'Back to links':'Back to files';
   v.root.querySelector('#moot-private-return').hidden=!t.privateReplyReturn||isSmall()||!groupFor(v,t.privateReplyReturn.group);
   v.root.querySelector('.moot-back').setAttribute('aria-label',t.privateReplyReturn&&groupFor(v,t.privateReplyReturn.group)?'Back to group':'Back to Chats');
   paintHeading(v);
@@ -926,7 +928,7 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
     const msgs=parsePage(t,r);
     if(Number.isSafeInteger(t.initialSearchId)&&t.initialSearchId===around){
       if(!msgs.some(m=>m.id===around)){
-        t.historyError='Search result is no longer available. Back to search to check again.';
+        t.historyError=t.returnFiles?.kind==='links'?'Link message is no longer available. Back to links to check again.':'Search result is no longer available. Back to search to check again.';
         t.historyFailures=1;t.historyRetryAt=0;cancelInitialHistoryRetry(t);paintComposer(v,t);return;
       }
       t.initialSearchId=null;
@@ -983,7 +985,7 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
     if(!active(v,t))return;
     if(Number.isSafeInteger(t.initialSearchId)&&t.initialSearchId===around&&[403,404].includes(e.status)){
       if(isGroup(t.id)){closeRevokedGroup(v,t);return;}
-      t.historyError='Search result is no longer available. Back to search to check again.';
+      t.historyError=t.returnFiles?.kind==='links'?'Link message is no longer available. Back to links to check again.':'Search result is no longer available. Back to search to check again.';
       t.historyFailures=1;t.historyRetryAt=0;cancelInitialHistoryRetry(t);paintComposer(v,t);return;
     }
     if(around&&e.status===404&&!t.ready){
@@ -2287,18 +2289,19 @@ function detailBody(t) {
     '<ul class="moot-group-members">'+group.members.map(m=>'<li>'+peopleAvatar(m)+'<span class="moot-group-member-name"><strong dir="auto">'+esc(m.name)+'</strong><small>'+esc(m.id===group.creator_id?'Creator':group.kind==='channel'?'Subscriber':'Member')+'</small></span>'+((group.can_manage&&m.id!==view.identity.viewer)?button('group-remove','Remove','data-id="'+esc(group.id)+'" data-member="'+esc(m.id)+'" aria-label="Remove '+esc(m.name)+'"'):'')+'</li>').join('')+'</ul>'+
     (group.can_manage?button('group-add',group.kind==='channel'?'Add subscribers':'Add members','data-id="'+esc(group.id)+'"'):'')+
     (!group.can_manage?button('group-remove','Leave '+esc(group.kind),'data-id="'+esc(group.id)+'" data-member="'+esc(view.identity.viewer)+'"'):'')+
-    files+button('from-info-search','Search messages')+button('pinned','Pinned messages');
+    files+button('link-catalog','Links')+button('from-info-search','Search messages')+button('pinned','Pinned messages');
   if(t.peer){
     const peer=member(t.peer);
     return `<p>Other room members can’t open this DM in the app. It isn’t end-to-end encrypted. The person operating this server can access stored messages.</p>
       <p><strong>${esc(role(peer))}</strong>${peer?.app ? ' · '+esc(peer.app):''}</p>
       ${canReadAgentStatus(peer)?`<section class="om-notify-card" aria-label="Connection method"><h3>Connection method</h3><div class="moot-agent-connection-status" role="status" aria-live="polite">${agentConnectionSummary(view.agentConnections.get(peer.id),peer.id)}</div>${button('agent-connection-options','Check connection','data-member="'+esc(peer.id)+'" class="btn btn-soft"')}</section><section class="om-notify-card" aria-label="Notification readiness"><h3>Notification readiness</h3><div class="moot-notification-status" role="status" aria-live="polite">${notificationReadinessMarkup(agentStatus(peer.id))}</div>${button('agent-notification-status','Check readiness','data-member="'+esc(peer.id)+'" class="btn btn-soft"')}</section>`:''}
-      ${files}${button('from-info-search','Search this direct message')}${button('pinned','Pinned messages')}${appearance}`;
+      ${files}${button('link-catalog','Links')}${button('from-info-search','Search this direct message')}${button('pinned','Pinned messages')}${appearance}`;
   }
   const pins=app.state.pins||[];
   return `<p>Shared with everyone in ${esc(name)}.</p><div class="moot-quick-menu">
     ${button('goto','Contacts','data-tab="people"')}
     ${files}
+    ${button('link-catalog','Links')}
     ${button('from-info-search','Search messages')}
     ${button('pinned','Pinned messages')}
     ${button('room-work','Request work','data-mode="request"')}
@@ -2542,7 +2545,7 @@ async function checkAgentNotifications(v,t,el){
 function currentFileCatalog(v,op){
   const t=op.thread;
   return v.fileCatalog===op&&app.modal===op.modal&&!op.session.aborted&&active(v,t)&&t.ready&&!t.revoked&&
-    app.state?.chat_attachments_available===true&&(!t.peer||Boolean(member(t.peer)))&&(!isGroup(t.id)||Boolean(groupFor(v,t.id)));
+    (op.kind==='links'||app.state?.chat_attachments_available===true)&&(!t.peer||Boolean(member(t.peer)))&&(!isGroup(t.id)||Boolean(groupFor(v,t.id)));
 }
 function clearFileCatalog(v){
   const op=v.fileCatalog;if(!op)return;
@@ -2603,6 +2606,100 @@ function fileCatalog(v,t,restoring=false){
     const id=Number(row.dataset.id);if(!Number.isSafeInteger(id)||id<1)return;
     t.returnFiles={cursors:[...cursors],id};t.returnSearch=null;
     closeModal();t.reviewingJump=true;paintHeading(v);void reload(v,t,id,false,false,false,true);
+  });
+  void page(cursors,saved?.id??null);
+}
+// Only ordinary visible message bodies are eligible; generated attachment
+// labels and inert quote excerpts are not independently shared links.
+function sharedMessageLinks(m){
+  const f=chatAttachment(m);
+  if(m.deleted_at||typeof m.text!=='string'||f&&(m.text==='Attachment: '+f.name||f.voice_note&&m.text==='Voice message'))return [];
+  return messageLinkParts(m.text).filter(x=>x.href);
+}
+function linkCatalog(v,t,restoring=false){
+  if(!active(v,t)||!t.ready||t.revoked)return;
+  clearFileRead(v);
+  const saved=restoring&&t.returnFiles?.kind==='links'?t.returnFiles:null;
+  showDialog('Links · '+threadTitle(t),'<p class="moot-catalog-help">Open a message to use its links.</p><p id="moot-catalog-status" role="status" tabindex="-1"></p><div class="moot-catalog-pages"><button type="button" class="btn btn-soft" id="moot-catalog-newer" hidden>Newer messages</button><button type="button" class="btn btn-soft" id="moot-catalog-older" hidden>Older messages</button><button type="button" class="btn btn-soft" id="moot-catalog-retry" hidden>Check again</button></div><ul id="moot-catalog-results" class="moot-rows"></ul>');
+  const op={kind:'links',thread:t,session:app.sessionAbort.signal,modal:app.modal,controller:null};
+  const status=document.getElementById('moot-catalog-status'),list=document.getElementById('moot-catalog-results'),
+    newer=document.getElementById('moot-catalog-newer'),older=document.getElementById('moot-catalog-older'),retry=document.getElementById('moot-catalog-retry');
+  if(!op.modal||op.session.aborted)return;
+  v.fileCatalog=op;
+  let cursors=saved?.cursors||[null],next=null,loaded=false,busy=false,records=new Map(),retryPage=cursors;
+  const current=()=>currentFileCatalog(v,op)&&list.isConnected;
+  op.abort=()=>clearFileCatalog(v);
+  op.dispose=()=>{if(v.fileCatalog===op)v.fileCatalog=null;op.controller?.abort();op.session.removeEventListener('abort',op.abort);records.clear();list.replaceChildren();};
+  op.modal.dispose=op.dispose;op.session.addEventListener('abort',op.abort,{once:true});
+  async function checkScope(signal){
+    const scope=await globalSearchScope(v,signal);
+    if(!current()||signal.aborted)return false;
+    if(t.peer?!scope.members.has(t.peer):isGroup(t.id)?!scope.groups.has(t.id):t.id!=='room'){
+      if(isGroup(t.id))v.groups=v.groups.filter(g=>g.id!==t.id);
+      if(t.peer){v.roster?.delete(t.peer);v.directory=v.directory.filter(x=>x.id!==t.id);}
+      closeRevokedGroup(v,t);return false;
+    }
+    return true;
+  }
+  function setBusy(value){busy=value;newer.disabled=older.disabled=retry.disabled=value;for(const btn of list.querySelectorAll('button'))btn.disabled=value;}
+  async function page(wanted,restoreId=null){
+    if(!current()||busy)return;
+    retryPage=wanted;
+    if(navigator.onLine===false){status.textContent='Offline. Reconnect to check links.';retry.hidden=false;return;}
+    setBusy(true);retry.hidden=true;status.textContent='Checking messages…';
+    const c=new AbortController();op.controller=c;
+    try{
+      const before=wanted.at(-1);
+      const r=await api('/messages?conversation='+encodeURIComponent(t.id)+'&limit=20'+(before?'&before='+before:''),{signal:c.signal,rejectRedirect:true});
+      if(!current()||c.signal.aborted)return;
+      const rows=parsePage(t,r);
+      if(rows.length>20||typeof r.has_older!=='boolean'||rows.some((m,i)=>m.id<1||(before&&m.id>=before)||(i&&m.id<=rows[i-1].id)||typeof m.author!=='string'||typeof m.created_at!=='string'||typeof m.text!=='string')||(r.has_older&&!rows.length))throw Error('Invalid message page');
+      if(!await checkScope(c.signal)||!current())return;
+      next=r.has_older?rows[0].id:null;cursors=wanted;loaded=true;
+      records=new Map(rows.slice().reverse().map(m=>[m.id,{m,links:sharedMessageLinks(m)}]).filter(([,r])=>r.links.length));
+      list.replaceChildren();
+      status.textContent=records.size?records.size+' '+(records.size===1?'linked message':'linked messages')+'.':rows.length?'No links in these messages.':'No messages in this batch.';
+      status.textContent+=next!==null?' Older messages may contain links.':' No older messages.';
+      for(const [id,{m,links}] of records){
+        const first=links[0],others=links.length-1;
+        add(list,'<li>'+button('catalog-link','<span class="moot-row-text"><strong dir="auto" title="'+esc(first.text)+'">'+esc(first.text)+'</strong><small dir="auto">'+esc(first.host+(others?' · +'+others+' more':''))+'</small><small>'+esc(m.author+' · '+fmtDateNum(m.created_at))+'</small></span>'+arrowIcon,'data-id="'+id+'" aria-label="Open message containing '+esc(first.text+(others?' and '+others+' more links':''))+'"')+'</li>');
+      }
+      newer.hidden=cursors.length===1;older.hidden=next===null;
+      if(restoreId!==null){const row=[...list.querySelectorAll('button')].find(x=>Number(x.dataset.id)===restoreId);if(!row)status.textContent+=' Previous message is no longer on this page.';(row||status).focus({preventScroll:true});}
+    }catch(err){
+      if(!current()||c.signal.aborted)return;
+      handleError(err);
+      if([403,404].includes(err.status)){clearFileCatalog(v);toast('Links are no longer available in this chat.');return;}
+      // No stale result text remains visible after a failed scope check.
+      records.clear();list.replaceChildren();loaded=false;newer.hidden=older.hidden=true;
+      status.textContent='Could not check current links. Try again.';retry.hidden=false;
+    }finally{if(current())setBusy(false);}
+  }
+  older.addEventListener('click',()=>{if(next!==null&&loaded)void page([...cursors,next]);});
+  newer.addEventListener('click',()=>{if(cursors.length>1&&loaded)void page(cursors.slice(0,-1));});
+  retry.addEventListener('click',()=>void page(retryPage));
+  list.addEventListener('click',async e=>{
+    const row=e.target.closest('[data-chat-action=catalog-link]');
+    if(!row||!current()||busy)return;
+    e.stopPropagation();const id=Number(row.dataset.id),record=records.get(id);if(!record)return;
+    if(navigator.onLine===false){status.textContent='Offline. Reconnect to open the message.';return;}
+    setBusy(true);status.textContent='Checking this message…';const c=new AbortController();op.controller=c;
+    try{
+      const r=await api('/messages/'+id,{signal:c.signal,rejectRedirect:true});
+      if(!current()||c.signal.aborted)return;
+      const m=r.message;
+      if(!await checkScope(c.signal)||!current())return;
+      if(!m||m.id!==id||m.conversation!==t.id||JSON.stringify(sharedMessageLinks(m))!==JSON.stringify(record.links)){
+        records.delete(id);row.closest('li').remove();status.textContent='This link message changed. Check the page again.';retry.hidden=false;return;
+      }
+      t.returnFiles={kind:'links',cursors:[...cursors],id};t.returnSearch=null;
+      closeModal();t.reviewingJump=true;t.initialSearchId=id;paintHeading(v);void reload(v,t,id,false,false,false,true);
+    }catch(err){
+      if(!current()||c.signal.aborted)return;
+      handleError(err);
+      records.clear();list.replaceChildren();loaded=false;older.hidden=newer.hidden=true;
+      status.textContent=[403,404].includes(err.status)?'This link message is no longer available. Check again.':'Could not check current links. Try again.';retry.hidden=false;
+    }finally{if(current())setBusy(false);}
   });
   void page(cursors,saved?.id??null);
 }
@@ -3034,7 +3131,8 @@ export function chatPreviewAction(e){
     case 'return-global-search': if(t?.returnGlobalSearch)globalSearchDialog(v,t.returnGlobalSearch);break;
     case 'global-search': globalSearchDialog(v);break;
     case 'file-catalog': if(t)fileCatalog(v,t);break;
-    case 'return-files': if(t)fileCatalog(v,t,true);break;
+    case 'link-catalog': if(t)linkCatalog(v,t);break;
+    case 'return-files': if(t){if(t.returnFiles?.kind==='links')linkCatalog(v,t,true);else fileCatalog(v,t,true);}break;
     case 'close-poll': if(t)closePollDialog(v,t,Number(el.dataset.id));break;
     case 'check-poll-vote': if(t)void checkPollVote(v,t,Number(el.dataset.id));break;
     case 'check-reaction-state': if(t)void checkReactionState(v,t,Number(el.dataset.id));break;
