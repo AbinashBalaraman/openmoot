@@ -642,3 +642,35 @@ html[data-om-design] #app .moot-thread-header #moot-private-return:not([hidden])
 .moot-group-target,.moot-group-selected {overflow-wrap:anywhere;margin-block:4px;}
 #moot-group-editor .moot-contact-checks {max-height:min(240px,35dvh);}
 #moot-group-editor button[type=submit] {min-height:44px;}
+
+/* Keep the actual editor reachable when user text settings, long names or
+   the keyboard leave little room. Context can scroll independently of the
+   Send row; no draft text, filename or recovery action is discarded. */
+.moot-compose-context {display:contents;}
+@media (max-width:759px) {
+  .app[data-om-design] .moot-chat-thread>footer {
+    grid-template-rows:minmax(0,1fr) auto;
+    max-block-size:min(75dvh,calc(100dvh - 112px));
+    position:relative;z-index:1;
+    min-block-size:0;
+  }
+  .app[data-om-design] .moot-compose-context {
+    display:grid;gap:inherit;min-inline-size:0;min-block-size:0;
+    overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+    scrollbar-color:var(--om-line) transparent;
+    align-content:start;
+  }
+  .app[data-om-design] .moot-compose-context:focus-visible {outline:2px solid var(--om-accent);outline-offset:-2px;}
+  html[data-om-design] #app #moot-reply .moot-reply-quote>strong {
+    min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .app[data-om-design] .moot-file-draft {
+    display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+    gap:4px 8px;margin-block-end:0;align-items:center;
+  }
+  .app[data-om-design] .moot-file-draft .moot-file-info {grid-column:2 / 4;}
+  .app[data-om-design] .moot-file-draft button {grid-row:2;}
+  .app[data-om-design] .moot-file-draft button[data-chat-action="remove-chat-file"] {grid-column:3;justify-self:end;}
+  .app[data-om-design] .moot-file-draft button:not([data-chat-action="remove-chat-file"]) {grid-column:1 / 3;justify-self:start;}
+  .app[data-om-design] #moot-compose textarea {max-block-size:clamp(44px,26dvh,8rem);overflow-y:auto;}
+}

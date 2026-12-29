@@ -152,7 +152,7 @@ export function mountChatPreview(root) {
           <div class="moot-log-records" role="log" aria-live="off" aria-labelledby="moot-thread-title"></div>
           <div class="moot-history-controls">${button('newer','Load newer messages','id="moot-history-forward" hidden')}</div>
         </div>
-        <footer><div class="moot-thread-status" id="moot-thread-status" role="status" aria-live="polite"></div><div class="visually-hidden" id="moot-live-messages" role="status" aria-live="polite" aria-atomic="true"></div>
+        <footer><div class="moot-compose-context" role="group" aria-label="Draft context and actions"><div class="moot-thread-status" id="moot-thread-status" role="status" aria-live="polite"></div><div class="visually-hidden" id="moot-live-messages" role="status" aria-live="polite" aria-atomic="true"></div>
           ${button('latest','Jump to latest','id="moot-jump" hidden')}
           ${button('resume-unread','Read from first unread','id="moot-resume-unread" hidden')}
           <div id="moot-reply" hidden></div>
@@ -168,7 +168,7 @@ export function mountChatPreview(root) {
             ${button('room-work','Private help','data-mode="help" aria-haspopup="dialog"')}
             <span id="moot-work-pending" role="status" hidden></span>
           </div>
-          <form id="moot-compose" hidden>
+          </div><form id="moot-compose" hidden>
             <label class="visually-hidden" for="moot-compose-text">Message</label>
             ${button('choose-chat-file',paperclipIcon,'id="moot-compose-attachment" class="moot-compose-icon" aria-label="Attach file" title="Attach one to five files (max 512 KiB each)" hidden')}
             <input id="moot-compose-file-input" type="file" multiple tabindex="-1" hidden aria-label="Choose attachment file">
@@ -644,7 +644,7 @@ function paintComposer(v,t) {
   v.root.querySelector('#moot-discard-pending-send').hidden=!expired;
   const reply=v.root.querySelector('#moot-reply');
   const parent=t.messages.find(m=>m.id===d.reply&&!m.deleted_at);
-  const html = d.reply ? `<span class="moot-reply-quote"><strong>${esc(parent?.author||'Original message')}</strong><small>${esc(parent?Array.from(parent.text||'').slice(0,110).join(''):'Reply to this message')}</small></span>${button('cancel-reply',closeIcon,'aria-label="Cancel reply"')}` : '';
+  const html = d.reply ? `<span class="moot-reply-quote"><strong dir="auto">${esc(parent?.author||'Original message')}</strong><small dir="auto">${esc(parent?Array.from(parent.text||'').slice(0,110).join(''):'Reply to this message')}</small></span>${button('cancel-reply',closeIcon,'aria-label="Cancel reply"')}` : '';
   if (reply._mootMarkup!==html) { reply.innerHTML=html; reply._mootMarkup=html; }
   reply.hidden=!d.reply;
   v.root.querySelector('#moot-copy-draft').hidden=!(offline && d.text);
