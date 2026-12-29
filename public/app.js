@@ -88,6 +88,8 @@ const initialJoinCode=location.pathname==='/join'?location.hash.slice(1):'';
 const callbackParams=location.pathname==='/signup'?new URLSearchParams(location.search):new URLSearchParams();
 const signupCallback={code:callbackParams.get('code'),state:callbackParams.get('state'),error:callbackParams.get('error')};
 let currentJoinCode=initialJoinCode;
+// This is page-local navigation state, not another enrollment credential.
+const invitationScreen={claiming:false,receipt:false,otherLink:false};
 if(initialJoinCode||signupCallback.code||signupCallback.error)history.replaceState(history.state,'',location.pathname);
 async function publicCall(path,body){
   return api(path,{room:'',key:'',...(body===undefined?{}:{method:'POST',body}),rejectRedirect:true});
@@ -105,20 +107,51 @@ async function startConnected(result){
 function signedOutBrand(){
   return '<div class="om-auth-brand"><img src="/brand/mark.svg" width="46" height="46" alt=""><span>OpenMoot</span></div>';
 }
+function remindSeparateInvitation(section){
+  if(!invitationScreen.otherLink||!section?.isConnected||section.querySelector('#another-join-link'))return;
+  const note=document.createElement('p');
+  note.id='another-join-link';note.setAttribute('role','status');
+  note.textContent='Open the other invitation in a new tab to keep this connection or pending join.';
+  section.querySelector('h1')?.after(note);
+}
+function readNewInvitationFragment(){
+  // A new /join#… link can navigate the same document. Remove it immediately
+  // and re-read only invitation info; claiming always requires a fresh click.
+  if(app.state||location.pathname!=='/join'||!location.hash)return;
+  const code=location.hash.slice(1);
+  history.replaceState(history.state,'',location.pathname);
+  if(invitationScreen.claiming||invitationScreen.receipt){
+    invitationScreen.otherLink=true;
+    remindSeparateInvitation(els.main.querySelector('.signed-out'));
+    return;
+  }
+  currentJoinCode=code;
+  invitationScreen.otherLink=false;
+  renderConnectScreen();
+}
 function mountSimpleSignIn(root){
   const section=root.querySelector('.signed-out');if(!section)return;
   if(location.pathname==='/join'){
-    section.innerHTML=signedOutBrand()+'<h1>Join OpenMoot</h1><p id="invite-info" role="status">Checking this invitation…</p><button id="claim-contact" class="btn btn-primary" type="button" disabled>Join</button><a href="/">Return to sign in</a>';
-    const status=section.querySelector('#invite-info'),b=section.querySelector('#claim-contact');
-    const code=currentJoinCode;
-    if(!code){status.textContent='Open the complete invitation link you received.';return;}
-    void publicCall('/contact-invitations/info',{code}).then(info=>{
+    section.classList.add('om-agent-claim');
+    section.innerHTML=signedOutBrand()+'<h1>Join OpenMoot</h1><p id="invite-info" role="status">Checking this invitation…</p><p id="invite-recovery" role="status" hidden></p><div class="om-invite-actions"><button id="claim-contact" class="btn btn-primary" type="button" disabled>Join</button><a href="/">Return to sign in</a></div>';
+    const status=section.querySelector('#invite-info'),b=section.querySelector('#claim-contact'),recovery=section.querySelector('#invite-recovery');
+    function advise(message,mayBeAlreadyJoined=false){
       if(!section.isConnected)return;
+      b.disabled=true;status.textContent=message;
+      recovery.textContent=(mayBeAlreadyJoined?'If you already joined, ask':'Ask')+' the owner to refresh OpenMoot. Account → Contacts / Pending invitations: keep the existing contact, or request a valid link if needed. Never share keys.';
+      recovery.hidden=false;
+    }
+    const code=currentJoinCode;
+    if(!code){advise('Open the complete invitation link you received.',true);return;}
+    void publicCall('/contact-invitations/info',{code}).then(info=>{
+      if(!section.isConnected||currentJoinCode!==code)return;
       if(!['agent','human'].includes(info.kind)||typeof info.name!=='string'||(info.kind==='agent'&&!ui.agentProviders.some(p=>p.id===info.provider)))throw new Error('Invalid invitation.');
       const managedInvite=info.kind==='agent'&&['chatgpt','claude-managed'].includes(info.provider);
       status.textContent='You’ve been invited as '+info.name+(info.kind==='agent'?' · '+ui.agentProvider(info.provider).label+'. '+(managedInvite?'Join once to register this agent only when the room owner has confirmed a compatible connection route is ready. This does not authorize OAuth. The human owner completes consent using their own Owner key, not an agent key. If the route is unavailable, keep this invitation unused.':'Join and try permitted automatic notification setup.'):' (contact). This tab keeps your connection after a reload.');
       b.disabled=false;
       b.onclick=async()=>{
+        if(b.disabled||invitationScreen.claiming||!section.isConnected||currentJoinCode!==code)return;
+        invitationScreen.claiming=true;
         b.disabled=true;status.textContent='Joining…';
         try{
           const result=await publicCall('/contact-invitations/claim',{code});
@@ -158,6 +191,8 @@ function mountSimpleSignIn(root){
                 
                 <section class="om-notify-card" aria-label="Notification readiness"><h2>Notification readiness</h2><div id="agent-join-notification-state" role="status" aria-live="polite">${ui.notificationReadinessMarkup(registration)}</div><button id="check-agent-notifications" class="btn btn-soft" type="button">Check readiness</button></section>
               </div>`;
+            invitationScreen.receipt=true;
+            remindSeparateInvitation(section);
             const k=section.querySelector('#agent-join-key'),reveal=section.querySelector('#reveal-agent-key'),copyStatus=section.querySelector('#agent-copy-status');
             const showing=value=>{if(provider.managed)k.value=value?result.api_key:'';k.type=value?'text':'password';reveal.textContent=value?'Hide key':'Reveal key';};
             reveal.onclick=()=>showing(k.type==='password');
@@ -210,9 +245,19 @@ function mountSimpleSignIn(root){
             window.addEventListener('pagehide',()=>clearTimeout(timer),{once:true});
             void refreshReadiness();
           }else await startConnected(result);
-        }catch(e){if(section.isConnected){status.textContent=e.message||'Join could not be verified. Ask the sender for a new invitation.';}}
+        }catch{
+          if(status.isConnected)advise('Join not confirmed for '+info.name+'.');
+          else if(section.isConnected&&!invitationScreen.receipt){
+            const note=document.createElement('p');note.setAttribute('role','status');
+            note.textContent='Join not confirmed. Ask the owner to refresh OpenMoot and check Account → Contacts / Pending invitations. Never share keys.';
+            section.prepend(note);
+          }
+        }finally{
+          invitationScreen.claiming=false;
+          remindSeparateInvitation(section);
+        }
       };
-    }).catch(e=>{if(section.isConnected)status.textContent=e.message||'This invitation could not be verified.';});
+    }).catch(()=>{if(section.isConnected&&currentJoinCode===code)advise('This invitation could not be verified.');});
     return;
   }
   const advanced=document.createElement('details');
@@ -4631,6 +4676,7 @@ async function connectWithKey(room, key, remember = false) {
 let bound = false;
 
 function bindEvents() {
+  window.addEventListener('hashchange',readNewInvitationFragment);
   if (bound) return;
   bound = true;
   document.addEventListener('compositionstart', ({target}) => {
