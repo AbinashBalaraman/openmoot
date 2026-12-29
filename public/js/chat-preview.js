@@ -2771,15 +2771,15 @@ function globalSearchTitle(v,scope,h){
 function globalSearchDialog(v,restore=null){
   if(!visible(v))return;
   const filesAvailable=app.state?.chat_attachments_available===true;
-  const modes=filesAvailable?`<div class="om-global-search-modes" role="group" aria-label="Search type"><button type="button" data-search-mode="messages" aria-pressed="true">Messages</button><button type="button" data-search-mode="files" aria-pressed="false">Photos &amp; files</button></div>`:'';
-  showDialog('Search all chats',`${modes}<form id="moot-search-form"><label for="moot-query">Search messages in your chats</label><input id="moot-query" name="q" type="search" maxlength="120" required data-autofocus><button type="submit">Search</button></form><p id="moot-search-status" role="status" tabindex="-1"></p><div id="moot-search-pages" aria-label="Search result pages" role="group" hidden><button type="button" id="moot-search-newer" hidden>Show newer matches</button><button type="button" id="moot-search-older" hidden>Show older matches</button></div><ul id="moot-results" class="moot-rows om-global-results"></ul>`);
-  const form=document.getElementById('moot-search-form'),status=document.getElementById('moot-search-status'),results=document.getElementById('moot-results'),pages=document.getElementById('moot-search-pages'),newer=document.getElementById('moot-search-newer'),older=document.getElementById('moot-search-older'),modal=app.modal;
+  const modes=`<div class="om-global-search-modes" role="group" aria-label="Search type"><button type="button" data-search-mode="messages" aria-pressed="true">Messages</button>${filesAvailable?'<button type="button" data-search-mode="files" aria-pressed="false">Photos &amp; files</button>':''}<button type="button" data-search-mode="links" aria-pressed="false">Links</button></div>`;
+  showDialog('Search all chats',`${modes}<form id="moot-search-form"><label for="moot-query">Search messages in your chats</label><input id="moot-query" name="q" type="search" maxlength="120" required data-autofocus><button type="submit">Search</button></form><p id="moot-search-status" role="status" tabindex="-1"></p><div id="moot-search-pages" aria-label="Search result pages" role="group" hidden><button type="button" id="moot-search-newer" hidden>Show newer matches</button><button type="button" id="moot-search-older" hidden>Show older matches</button><button type="button" class="btn btn-soft" id="moot-global-links-refresh" aria-label="Refresh links" hidden>Refresh</button></div><ul id="moot-results" class="moot-rows om-global-results"></ul>`);
+  const form=document.getElementById('moot-search-form'),status=document.getElementById('moot-search-status'),results=document.getElementById('moot-results'),pages=document.getElementById('moot-search-pages'),newer=document.getElementById('moot-search-newer'),older=document.getElementById('moot-search-older'),modal=app.modal,refreshLinks=document.getElementById('moot-global-links-refresh');
   const current=()=>visible(v)&&app.modal===modal&&form.isConnected;
-  let displayed=null,nextBefore=null,controller=null,opening=false,mode=filesAvailable&&restore?.mode==='files'?'files':'messages';
+  let displayed=null,nextBefore=null,controller=null,opening=false,mode=restore?.mode==='links'?'links':filesAvailable&&restore?.mode==='files'?'files':'messages';
   const modeControls=[...form.closest('.moot-modal').querySelectorAll('[data-search-mode]')];
-  const paintMode=()=>{for(const b of modeControls)b.setAttribute('aria-pressed',String(b.dataset.searchMode===mode));form.querySelector('label').textContent=mode==='files'?'Search file names and captions':'Search messages in your chats';};
+  const paintMode=()=>{for(const b of modeControls)b.setAttribute('aria-pressed',String(b.dataset.searchMode===mode));form.hidden=mode==='links';refreshLinks.hidden=mode!=='links';form.querySelector('label').textContent=mode==='files'?'Search file names and captions':'Search messages in your chats';older.textContent=mode==='links'?'Older messages':'Show older matches';newer.textContent=mode==='links'?'Newer messages':'Show newer matches';};
   paintMode();
-  form.elements.q.value=restore?.term||v.query||'';
+  form.elements.q.value=(restore?.mode==='links'?'':restore?.term)||v.query||'';
   const clear=()=>{results.replaceChildren();pages.hidden=true;displayed=null;nextBefore=null;};
   modal.dispose=()=>{controller?.abort();if(v.globalSearchDialog?.form===form)v.globalSearchDialog=null;};
   v.globalSearchDialog={form,prune(kind,ids){
@@ -2795,12 +2795,16 @@ function globalSearchDialog(v,restore=null){
     if(!current()||!term||opening)return;
     controller?.abort();const c=new AbortController();controller=c;v.search=c;
     const before=cursors.at(-1),wantedMode=mode;
-    status.textContent='Searching…';older.disabled=newer.disabled=true;
+    // Every explicit renderer-supported HTTP(S) link includes ASCII http. Existing
+    // literal scoped search bounds this conservative candidate superset; only
+    // the exact browser classifier selects visible links. Never auto-scan pages.
+    if(wantedMode==='links')term='http';
+    status.textContent=wantedMode==='links'?'Checking messages…':'Searching…';older.disabled=newer.disabled=refreshLinks.disabled=true;
     if(!paging)clear();
     try{
       const r=await api((wantedMode==='files'?'/search/all-files':'/search/all')+'?limit=20&q='+encodeURIComponent(term)+(before?'&before='+before:''),{signal:c.signal,rejectRedirect:true});
       if(!current()||c.signal.aborted||mode!==wantedMode)return;
-      if((app.state.room.id&&r.room_id!==app.state.room.id)||r.viewer_id!==v.identity.viewer||typeof r.query!=='string'||!r.query||!Array.isArray(r.hits)||r.hits.length>20||
+      if((app.state.room.id&&r.room_id!==app.state.room.id)||r.viewer_id!==v.identity.viewer||typeof r.query!=='string'||!r.query||(wantedMode==='links'&&r.query!=='http')||!Array.isArray(r.hits)||r.hits.length>20||
           r.hits.some((h,i)=>!Number.isSafeInteger(h?.id)||h.id<1||(before&&h.id>=before)||(i>0&&h.id>=r.hits[i-1].id)||
             typeof h.conversation!=='string'||typeof h.kind!=='string'||typeof h.title!=='string'||typeof h.author!=='string'||typeof h.text!=='string'||typeof h.created_at!=='string'||(wantedMode==='files'&&(!safeChatFileName(h.file_name)||!Number.isSafeInteger(h.file_size)||h.file_size<1||h.file_size>CHAT_FILE_LIMIT))))
         throw new Error('Unverified search results.');
@@ -2808,12 +2812,14 @@ function globalSearchDialog(v,restore=null){
       if(next!==null&&(!Number.isSafeInteger(next)||next!==r.hits.at(-1)?.id||(before&&next>=before)))throw new Error('Unverified search cursor.');
       const scope=await globalSearchScope(v,c.signal);
       if(!current()||c.signal.aborted||mode!==wantedMode)return;
-      const hits=r.hits.map(h=>({h,title:globalSearchTitle(v,scope,h)})).filter(x=>typeof x.title==='string');
+      const scoped=r.hits.map(h=>({h,title:globalSearchTitle(v,scope,h)})).filter(x=>typeof x.title==='string');
+      const hits=wantedMode==='links'?scoped.map(x=>({...x,links:messageLinkParts(x.h.text).filter(p=>p.href)})).filter(x=>x.links.length):scoped;
       displayed={term:r.query,cursors,mode:wantedMode};nextBefore=next;
       status.textContent=hits.length?`${hits.length} ${hits.length===1?'match':'matches'} on this page for “${r.query}”`:wantedMode==='files'?'No matching files on this page.':'No matching messages on this page.';
-      if(hits.length!==r.hits.length)status.textContent+=' Some matches are no longer available.';
+      if(wantedMode==='links')status.textContent=(hits.length?hits.length+' linked '+(hits.length===1?'message':'messages')+' on this page.':'No links in this batch.')+(next!==null?' Older messages may contain links.':' No older link candidates.');
+      if(scoped.length!==r.hits.length)status.textContent+=' Some matches are no longer available.';
       results.replaceChildren();
-      for(const {h,title} of hits){
+      for(const {h,title,links} of hits){
         const li=document.createElement('li'),btn=document.createElement('button');
         btn.type='button';btn.dataset.id=String(h.id);btn.dataset.conversation=h.conversation;btn.dataset.kind=h.kind;btn.dataset.peer=h.peer_id||'';
         const meta='<span class="om-global-hit-chat"><strong>'+esc(title)+'</strong><span>'+esc(h.kind==='dm'?'Direct chat':h.kind==='room'?'Room':h.kind==='channel'?'Channel':'Group')+'</span></span><span class="moot-hit-meta"><strong>'+esc(h.author)+'</strong><time datetime="'+esc(h.created_at)+'">'+esc(msgTime(h.created_at))+'</time></span>';
@@ -2821,25 +2827,32 @@ function globalSearchDialog(v,restore=null){
           btn.dataset.fileName=h.file_name;btn.dataset.fileSize=String(h.file_size);
           const caption=h.text===('Attachment: '+h.file_name)||h.file_name==='Voice message'&&h.text==='Voice message'?'':h.text;
           btn.innerHTML=meta+'<span class="om-global-file-name" dir="auto">'+searchFileName(h.file_name,r.query)+'</span><span class="om-global-file-size">'+esc(chatFileSize(h.file_size))+'</span>'+(caption?'<span class="moot-hit-excerpt">'+searchExcerpt(caption,r.query)+'</span>':'');
+        }else if(wantedMode==='links'){
+          // A generated attachment label cannot contain HTTP(S): valid ordinary
+          // filenames reject both colon and slash; generated voice label is fixed.
+          btn.dataset.links=JSON.stringify(links);
+          btn.innerHTML=meta+'<span class="om-global-file-name" dir="auto">'+esc(links[0].text)+'</span><span class="om-global-file-size">'+esc(links[0].host+(links.length>1?' · +'+(links.length-1)+' more':''))+'</span>';
         }else btn.innerHTML=meta+'<span class="moot-hit-excerpt">'+searchExcerpt(h.text,r.query)+'</span>';
         btn.addEventListener('click',()=>void openHit(btn));li.append(btn);results.append(li);
       }
-      newer.hidden=cursors.length===1;older.hidden=next===null;pages.hidden=newer.hidden&&older.hidden;
+      newer.hidden=cursors.length===1;older.hidden=next===null;
+      refreshLinks.hidden=wantedMode!=='links'||(!newer.hidden&&!older.hidden);pages.hidden=newer.hidden&&older.hidden&&refreshLinks.hidden;
       const focus=restoreId!==null?[...results.querySelectorAll('button')].find(el=>Number(el.dataset.id)===restoreId):paging?results.querySelector('button'):null;
       if(restoreId!==null&&!focus)status.textContent+=' The previous result is no longer on this page.';
       if(paging||restoreId!==null)(focus||status).focus();
     }catch(error){
       if(current()&&!c.signal.aborted){
         handleError(error);
-        if(current()){clear();status.textContent='Could not search current chats. Reconnect and search again.';}
+        if(current()){clear();if(wantedMode==='links'){older.hidden=newer.hidden=true;refreshLinks.hidden=false;pages.hidden=false;}status.textContent='Could not search current chats. Reconnect and try again.';}
       }
-    }finally{if(current()&&!c.signal.aborted)older.disabled=newer.disabled=false;}
+    }finally{if(current()&&!c.signal.aborted)older.disabled=newer.disabled=refreshLinks.disabled=false;}
   }
   async function openHit(btn){
     if(!displayed||opening||!current()||!btn.isConnected)return;
     if(navigator.onLine===false){status.textContent='Offline. Reconnect before opening a result.';return;}
     const record={id:Number(btn.dataset.id),conversation:btn.dataset.conversation,kind:btn.dataset.kind,peer_id:btn.dataset.peer||null};
     const context={term:displayed.term,cursors:[...displayed.cursors],id:record.id,mode:displayed.mode};
+    if(context.mode==='links')record.links=btn.dataset.links;
     if(context.mode==='files'){record.fileName=btn.dataset.fileName;record.fileSize=Number(btn.dataset.fileSize);}
     opening=true;controller?.abort();const c=new AbortController();controller=c;v.search=c;
     for(const b of results.querySelectorAll('button'))b.disabled=true;
@@ -2855,6 +2868,8 @@ function globalSearchDialog(v,restore=null){
         const file=chatAttachment(m),name=file?.voice_note?'Voice message':file?.name;
         if(!file||name!==record.fileName||file.size!==record.fileSize||(!matchedCaption&&!fold(name).includes(fold(context.term))))
           throw Object.assign(new Error('Search result changed.'),{unavailable:true});
+      }else if(context.mode==='links'){
+        if(JSON.stringify(sharedMessageLinks(m))!==record.links)throw Object.assign(new Error('Search result changed.'),{unavailable:true});
       }else if(!matchedCaption)throw Object.assign(new Error('Search result changed.'),{unavailable:true});
       const scope=await globalSearchScope(v,c.signal);
       if(!current()||c.signal.aborted)return;
@@ -2879,13 +2894,14 @@ function globalSearchDialog(v,restore=null){
   for(const b of modeControls)b.addEventListener('click',()=>{
     if(!current()||b.dataset.searchMode===mode)return;
     controller?.abort();opening=false;mode=b.dataset.searchMode;clear();paintMode();status.textContent='';
-    if(form.elements.q.value.trim())void run(form.elements.q.value.trim(),[null]);
+    if(mode==='links')void run('http',[null]);else if(form.elements.q.value.trim())void run(form.elements.q.value.trim(),[null]);
   });
   form.elements.q.addEventListener('input',()=>{controller?.abort();opening=false;clear();status.textContent='';});
-  form.addEventListener('submit',e=>{e.preventDefault();void run(form.elements.q.value.trim(),[null]);});
+  form.addEventListener('submit',e=>{e.preventDefault();if(mode!=='links')void run(form.elements.q.value.trim(),[null]);});
+  refreshLinks.addEventListener('click',()=>{if(mode==='links')void run('http',[null]);});
   older.addEventListener('click',()=>{if(displayed&&nextBefore)void run(displayed.term,[...displayed.cursors,nextBefore],null,true);});
   newer.addEventListener('click',()=>{if(displayed&&displayed.cursors.length>1)void run(displayed.term,displayed.cursors.slice(0,-1),null,true);});
-  if(restore)void run(restore.term,restore.cursors||[null],restore.id);
+  if(restore)void run(restore.mode==='links'?'http':restore.term,restore.cursors||[null],restore.id);
   else if(form.elements.q.value.trim())void run(form.elements.q.value.trim(),[null]);
 }
 function searchDialog(v,t,restore=false){

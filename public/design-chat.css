@@ -699,7 +699,7 @@ html[data-om-design] #app .moot-chat-list .om-directory-search-row .moot-search-
 #app #moot-global-source-name {min-inline-size:0;overflow-wrap:anywhere;font-size:.85rem;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
 #app #moot-return-global-search {min-block-size:44px;min-inline-size:44px;font-size:.85rem;padding-inline:8px;}
 
-#modal-root .om-global-search-modes {display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;}
+#modal-root .om-global-search-modes {display:grid;grid-template-columns:repeat(auto-fit,minmax(70px,1fr));gap:6px;margin-bottom:8px;}
 #modal-root .om-global-search-modes button {min-block-size:44px;border:1px solid var(--om-control,var(--line));border-radius:10px;font-weight:600;background:transparent;color:inherit;}
 #modal-root .om-global-search-modes button[aria-pressed="true"] {background:var(--om-selected,var(--moot-out));border-color:var(--om-accent,var(--moot-focus));color:var(--om-ink,currentColor);}
 #modal-root .om-global-results .om-global-file-name {display:block;overflow-wrap:anywhere;font-weight:650;line-height:1.4;}
@@ -713,3 +713,5 @@ html[data-om-design] #app .moot-chat-list .om-directory-search-row .moot-search-
 
 /* Shared link rows open their original message, not the external site. */
 #moot-catalog-results [data-chat-action="catalog-link"] .moot-row-text strong {white-space:normal;overflow-wrap:anywhere;}
+
+#modal-root #moot-global-links-refresh:not([hidden]) {min-height:44px;}
