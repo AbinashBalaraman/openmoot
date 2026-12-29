@@ -389,7 +389,7 @@ export function renderNowCard(state, nowMs) {
       `<div class="now-actions">` +
       (mine
         ? `<button type="button" class="btn btn-soft btn-sm" disabled>Checked in ✓</button>`
-        : `<button type="button" class="btn btn-primary btn-sm" data-action="checkin">Check in</button>`) +
+        : `<button type="button" class="btn btn-primary btn-sm" data-action="checkin" data-session="${esc(open.key)}">Check in</button>`) +
       `<button type="button" class="btn btn-ghost btn-sm" data-action="focus-update">Post an update</button>` +
       `</div>` +
       `</div></section>`
@@ -475,20 +475,27 @@ export function renderContext(state, nowMs) {
   const presenceNames = actualNames(Array.isArray(t.here_now)?t.here_now.map(h=>h.name):null);
   const presence = participantRow('Here in room',presenceNames,'Nobody is marked here right now.','Room presence unavailable.');
 
-  // Post update
+  // A draft belongs to the session shown when it was written. A changed
+  // run never silently receives it, even when two sessions share a name.
   let updateBody = '';
-  if (open) {
-    const ups = open.updates || [];
+  const draft=String(app.updateDraft||''),target=app.updateDraftTarget;
+  const stale=Boolean(draft.trim()&&(!target||target.key!==open?.key));
+  if (open || draft) {
+    const ups = open?.updates || [];
+    const currentName=open?String(open.name||'Check-in'):'';
+    const currentLabel=open?`${currentName} · ${t.day||''} · ${open.opens||''}–${open.closes||''} (${t.zone_name||t.timezone||state.room?.timezone||''})`:'';
+    const targetLabel=target?`${target.name} · ${target.day} · ${target.opens}–${target.closes} (${target.zone})`:'an unassigned session';
+    const review=stale?`<div class="om-update-target-review" role="status"><p>Draft for <strong>${esc(targetLabel)}</strong>.</p><p>${open?'The current session is '+esc(currentLabel)+'.':'No session is currently open.'} Your draft is unchanged.</p>${open?`<button type="button" class="btn btn-soft" data-action="review-update-target" data-session="${esc(open.key)}">Review for current session</button>`:''}</div>`:'';
     updateBody =
-      `<form class="update-form" data-form="update">` +
-      `<div class="field"><label class="visually-hidden" for="update-input">Post an update</label>` +
-      `<textarea id="update-input" name="text" maxlength="2000" placeholder="What are you working on?" data-bind="update-draft" required>${esc(app.updateDraft || '')}</textarea></div>` +
-      `<button type="submit" class="btn btn-primary btn-sm">Post</button>` +
+      `<form class="update-form" data-form="update" data-session="${esc(open?.key||'')}" data-session-name="${esc(currentName)}" data-session-day="${esc(t.day||'')}" data-session-opens="${esc(open?.opens||'')}" data-session-closes="${esc(open?.closes||'')}" data-session-zone="${esc(t.zone_name||t.timezone||state.room?.timezone||'')}">` +
+      `<div class="field"><label class="visually-hidden" for="update-input">Post an update</label><textarea id="update-input" name="text" maxlength="2000" placeholder="What are you working on?" data-bind="update-draft" required>${esc(draft)}</textarea></div>` +
+      review+
+      `<button type="submit" class="btn btn-primary btn-sm"${!open||stale?' disabled':''}>Post</button>` +
       `</form>` +
       (ups.length
         ? `<div class="update-list">` + ups.slice(-6).reverse().map((u) =>
           `<div class="update-item"><div class="update-head"><strong>${esc(u.author)}</strong><time datetime="${esc(u.at)}">${esc(fmtTime(u.at))}</time></div><p>${esc(u.body)}</p></div>`).join('') + `</div>`
-        : `<p class="ctx-empty update-empty">No updates yet. Say what you're on.</p>`);
+        : open?`<p class="ctx-empty update-empty">No updates yet. Say what you're on.</p>`:'');
   } else {
     updateBody = `<p class="ctx-empty">Updates open while a meeting or check-in is running.</p>`;
   }

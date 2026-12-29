@@ -1526,6 +1526,10 @@ fn dispatch_api(
             ("GET", ["check-in"]) | ("GET", ["checkins"]) => {
                 Ok(json!({"checkins": e.get_checkins_state(&room.id, now, None)?}))
             }
+            ("POST", ["check-in", "bound"]) => {
+                let session=body.as_object().filter(|o|o.len()==1).and_then(|o|o.get("session")).and_then(Value::as_str).ok_or_else(||bad("Supply the exact current check-in key."))?;
+                e.check_in_bound(&room.id,&member.id,session)
+            }
             ("POST", ["check-in"]) | ("POST", ["checkins"]) => {
                 e.check_in(&room.id, &member.id, &jstr(body, "note"))
             }
@@ -1535,6 +1539,11 @@ fn dispatch_api(
             ("POST", ["meeting", "end"]) => e.end_meeting(&room.id, &member.id, body),
             ("PUT", ["meeting", key, "display"]) => {
                 Ok(json!({"display": e.set_meeting_display(&room.id, &member.id, key, body.get("text"))?}))
+            }
+            ("POST", ["meeting", "update-bound"]) => {
+                let data=body.as_object().filter(|o|o.len()==2&&o.contains_key("session")&&o.contains_key("text")).ok_or_else(||bad("Supply the exact current session and update text."))?;
+                let session=data.get("session").and_then(Value::as_str).ok_or_else(||bad("Supply the exact current session key."))?;
+                Ok(json!({"update":e.post_update_bound(&room.id,&member.id,data.get("text"),session)?}))
             }
             ("POST", ["meeting", "update"]) | ("POST", ["meeting"]) => {
                 let meet = jopt(body, "meeting").or_else(|| jopt(body, "key"));

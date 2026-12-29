@@ -779,7 +779,7 @@ function resetSession({ keepDemo = false } = {}) {
   Object.assign(app, {
     tab: 'chat', workspaceSearch: {}, busy: false, chat: { mode: 'room', dmWith: '', dmMessages: [], results: null, query: '', selected: null },
     composer: blankClassicRoom(),
-    dmText: '', updateDraft: '', agendaDraft: '', taskFilter: 'all', reqFilter: 'all',
+    dmText: '', updateDraft: '', updateDraftTarget:null, agendaDraft: '', taskFilter: 'all', reqFilter: 'all',
     settingsDraft: null, connectError: '', connectRoom: '', connectRemember: false,
   });
   els.main.replaceChildren();
@@ -978,7 +978,7 @@ function renderAll() {
     const update = els.context.querySelector('section[aria-label="Post update"]');
     const agenda = els.context.querySelector('section[aria-label="Agenda"]');
     if (meetingPage) {
-      if (state.today?.open && update) meetingPage.append(update);
+      if ((state.today?.open || app.updateDraft) && update) meetingPage.append(update);
       if (agenda) meetingPage.append(agenda);
     }
   }
@@ -3506,6 +3506,28 @@ async function checkFileCreate(form,check){
     status.textContent='Could not verify the saved originals. Nothing was saved again. Your draft stays here; check again.';
   }finally{attempt.checking=false;if(here())check.disabled=false;}
 }
+function currentUpdateSession(){
+  const t=app.state?.today,open=t?.open;
+  if(!open||typeof open.key!=='string'||!/^[arc][1-9][0-9]*$/.test(open.key))return null;
+  return {key:open.key,name:open.name||'Check-in',day:t.day||'',opens:open.opens||'',closes:open.closes||'',zone:t.zone_name||t.timezone||app.state?.room?.timezone||''};
+}
+function updateSessionLabel(s){return s?`${s.name} · ${s.day} · ${s.opens}–${s.closes} (${s.zone})`:'unassigned session';}
+async function reviewUpdateTarget(el){
+  if(app.busy||!app.updateDraft?.trim()||app.tab!=='today')return;
+  const same=autoRefreshView(),expected=el.dataset.session,old=app.updateDraftTarget;
+  el.disabled=true;
+  try{
+    await refreshState();
+    if(!same())return;
+    const next=currentUpdateSession();
+    renderAll();
+    if(!next||next.key!==expected){toast('The current session changed. Review the draft again.','error');return;}
+    if(app.updateDraftTarget?.key!==old?.key||!app.updateDraft?.trim())return;
+    openModal(modals.confirmModal({title:'Use this draft for the current session?',message:'Draft for '+updateSessionLabel(old)+'. New target: '+updateSessionLabel(next)+'. The update is not posted until you press Post.',form:'retarget-update-draft',submitLabel:'Use current session',eyebrow:''}),{label:'Review update target'});
+    app.modal.updateRetarget={same,old,next};
+  }catch(error){if(same()){if(confirmedAuthLoss(error))handleAuthLost(error);else toast('Could not check the current session. Your draft stays here.','error');}}
+  finally{if(el.isConnected)el.disabled=false;}
+}
 const ACTIONS = {
   'file-new-text'(){if(app.modal?.addFileMenu)revealTextFileEditor();},
   'file-new-upload'(){if(app.modal?.addFileMenu&&app.tab==='files'){closeModal();openAttachments('files','om-add-file');}},
@@ -3811,11 +3833,21 @@ const ACTIONS = {
   'focus-agenda'() {
     if (!focusEl('agenda-input')) { app.tab = 'today'; renderAll(); focusEl('agenda-input'); }
   },
-  checkin() {
-    act(() => api('/check-in', { method: 'POST', body: {} }), {
-      success: (res) => res.message || "You're checked in.",
-      after: (data) => { renderAll(); focusEl('update-input'); },
-    });
+  'review-update-target'(el){void reviewUpdateTarget(el);},
+  checkin(el) {
+    const session=el.dataset.session,same=autoRefreshView();
+    if(!/^c[1-9][0-9]*$/.test(session||''))return;
+    if(currentUpdateSession()?.key!==session){renderAll();toast('The check-in changed. Review the current session.','error');return;}
+    act(async()=>{
+      try{
+        const r=await api('/check-in/bound',{method:'POST',body:{session},rejectRedirect:true});
+        if(!same()||'c'+r?.run_id!==session)throw new Error('Could not confirm check-in for the displayed session.');
+        return r;
+      }catch(error){
+        if(same()&&error instanceof ApiError&&error.status===409)try{await refreshState();if(same())renderAll();}catch{}
+        throw error;
+      }
+    },{success:res=>res.message||"You're checked in.",after:()=>{if(same())renderAll();}});
   },
   'meeting-history-open': openMeetingHistory,
   'meeting-update-create-task'(el) {
@@ -4548,13 +4580,50 @@ const FORMS = {
     });
   },
 
+  async 'retarget-update-draft'(form){
+    const view=app.modal?.updateRetarget,modal=app.modal;
+    if(!view?.same()||app.busy||app.updateDraftTarget?.key!==view.old?.key||!app.updateDraft?.trim())return;
+    const button=form.querySelector('[type=submit]');button.disabled=true;
+    try{
+      await refreshState();if(!view.same()||app.modal!==modal)return;
+      const next=currentUpdateSession();
+      closeModal();
+      if(!next||next.key!==view.next.key){renderAll();toast('The session changed again. Your draft stays here.','error');return;}
+      app.updateDraftTarget=next;renderAll();focusEl('update-input');
+    }catch(error){if(view.same()&&app.modal===modal){if(confirmedAuthLoss(error))handleAuthLost(error);else toast('Could not verify the current session. Your draft stays here.','error');}}
+    finally{if(button.isConnected)button.disabled=false;}
+  },
   update(form) {
-    const text = val(form, 'text');
-    if (!text) { toast('Write an update first.', 'error'); return; }
-    act(() => api('/meeting/update', { method: 'POST', body: { text } }), {
-      success: 'Update posted.',
-      after: () => { app.updateDraft = ''; renderAll(); },
-    });
+    const text=val(form,'text'),snapshot=String(form.elements.namedItem('text')?.value??''),target=app.updateDraftTarget,same=autoRefreshView();
+    if(!text){toast('Write an update first.','error');return;}
+    const session=form.dataset.session;
+    if(!target||target.key!==session||currentUpdateSession()?.key!==session){renderAll();return;}
+    act(async()=>{
+      let res;
+      try{
+        res=await api('/meeting/update-bound',{method:'POST',body:{text,session},rejectRedirect:true});
+        if(!same())return;
+        if(res?.update?.key!==session)throw new Error('Could not confirm the update for the displayed session.');
+      }catch(error){
+        if(same()&&error instanceof ApiError&&error.status===409){
+          try{
+            await refreshState();
+            if(same()){
+              renderAll();
+              if(document.querySelector('.om-update-target-review')?.checkVisibility())return;
+            }
+          }catch(refreshError){if(confirmedAuthLoss(refreshError))throw refreshError;}
+        }
+        throw error;
+      }
+      let refreshed=true;
+      try{await refreshState();}
+      catch(error){if(confirmedAuthLoss(error))throw error;refreshed=false;if(same())toast('Update posted. Session could not be refreshed.','error');}
+      if(!same())return;
+      if(app.updateDraft===snapshot&&app.updateDraftTarget?.key===session){app.updateDraft='';app.updateDraftTarget=null;}
+      renderAll();
+      if(refreshed&&!document.querySelector('.om-update-target-review')?.checkVisibility())toast('Update posted.');
+    },{refresh:false});
   },
 
   'agenda-add'(form) {
@@ -4592,7 +4661,7 @@ const FORMS = {
     act(() => api('/meeting/start', { method: 'POST', body }), {
       close: true,
       success: (res) => `${res.meeting.name} started.`,
-      after: () => { app.tab = 'today'; app.updateDraft = ''; renderAll(); focusEl('update-input'); },
+      after: () => { app.tab = 'today'; if(!app.updateDraft)app.updateDraftTarget=null; renderAll(); focusEl('update-input'); },
     });
   },
 
@@ -4898,7 +4967,7 @@ async function connectWithKey(room, key, remember = false) {
     saveConnection({ room, key }, { remember });
     app.connectRemember = false;
     app.tab = 'chat';
-    app.updateDraft = '';
+    app.updateDraft = '';app.updateDraftTarget=null;
     app.agendaDraft = '';
     renderAll();
     startTimers();
@@ -5014,7 +5083,19 @@ function bindEvents() {
       case 'poll-q': if(app.composer.pollQ!==v){app.composer.pollQ=v;touchClassic();} break;
       case 'poll-opt': if(app.composer.pollOpts[Number(el.dataset.index)]!==v){app.composer.pollOpts[Number(el.dataset.index)]=v;touchClassic();} break;
       case 'dm-text': if(app.dmText!==v){app.dmText=v;if(app.chat.dmWith){classicDmDrafts.set(app.chat.dmWith,v);touchClassic('dm:'+app.chat.dmWith);}} break;
-      case 'update-draft': app.updateDraft = v; break;
+      case 'update-draft': {
+        const form=el.closest('form[data-form="update"]');
+        app.updateDraft=v;
+        if(!v.trim()){app.updateDraftTarget=null;form?.querySelector('.om-update-target-review')?.remove();}
+        else if(!app.updateDraftTarget&&form?.dataset.session){
+          app.updateDraftTarget={key:form.dataset.session,name:form.dataset.sessionName,day:form.dataset.sessionDay,opens:form.dataset.sessionOpens,closes:form.dataset.sessionCloses,zone:form.dataset.sessionZone};
+        }
+        if(form){
+          const submit=form.querySelector('[type=submit]');
+          if(submit)submit.disabled=!form.dataset.session||Boolean(v.trim()&&app.updateDraftTarget?.key!==form.dataset.session);
+        }
+        break;
+      }
       case 'agenda-draft': app.agendaDraft = v; break;
       case 'search-q': app.chat.query = v; break;
       default: break;

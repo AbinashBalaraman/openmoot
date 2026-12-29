@@ -1884,10 +1884,33 @@ pub fn db_err(e: rusqlite::Error) -> AppError {
 
 // ---------- actions: check-in, meetings, agenda, chat, tasks, requests, files ----------
 impl Engine {
+    fn bound_session_key(key:&str)->AResult<(char,i64)>{
+        let mut chars=key.chars();let prefix=chars.next().unwrap_or(' ');
+        let rest=chars.as_str();
+        let id=rest.parse::<i64>().ok().filter(|n|*n>0&&n.to_string()==rest)
+            .ok_or_else(||bad("Supply the exact current session key."))?;
+        if !matches!(prefix,'a'|'r'|'c'){return Err(bad("Supply the exact current session key."));}
+        Ok((prefix,id))
+    }
+    pub fn check_in_bound(&self,room_id:&str,member_id:&str,session:&str)->AResult<Value>{
+        let (prefix,_)=Self::bound_session_key(session)?;
+        if prefix!='c'{return Err(bad("Supply the exact current check-in key."));}
+        self.check_in_impl(room_id,member_id,"",Some(session))
+    }
     pub fn check_in(&self, room_id: &str, member_id: &str, note: &str) -> AResult<Value> {
-        let member = self.ensure_member(room_id, member_id)?;
+        self.check_in_impl(room_id,member_id,note,None)
+    }
+    fn check_in_impl(&self,room_id:&str,member_id:&str,note:&str,bound:Option<&str>)->AResult<Value>{
+        self.ensure_member(room_id, member_id)?;
         let now = self.now();
         self.tick(now, true)?;
+        let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Immediate).map_err(db_err)?;
+        let member=self.ensure_member(room_id,member_id)?;
+        if let Some(key)=bound {
+            if self.get_meeting_state(room_id,now)?["open"]["key"].as_str()!=Some(key){
+                return Err(conflict("That check-in is no longer the current open session. Review the current session."));
+            }
+        }
         let clean_note: String = note.trim().chars().take(200).collect();
         let run: Option<(i64, String, String, String)> = self.conn.query_row("SELECT id, day, opens_label, closes_label FROM checkin_runs WHERE room_id = ? AND status = 'open' ORDER BY opens_at DESC LIMIT 1", params![room_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(db_err)?;
         let run = match run {
@@ -1902,6 +1925,9 @@ impl Engine {
                 return Err(conflict(format!("No check-in is open right now.{}", hint)));
             }
         };
+        if bound.is_some_and(|key|key!=format!("c{}",run.0)){
+            return Err(conflict("That check-in is no longer the current open session. Review the current session."));
+        }
         let existing: Option<String> = self
             .conn
             .query_row(
@@ -1928,6 +1954,7 @@ impl Engine {
                 params![now_iso, now_iso, member_id],
             )
             .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
         self.tick(now, true)?;
         let mut st = self.conn.prepare("SELECT m.name FROM checkin_presence p JOIN members m ON m.id = p.member_id WHERE p.run_id = ? ORDER BY p.came_at").map_err(db_err)?;
         let came: Vec<String> = st
@@ -1993,9 +2020,25 @@ impl Engine {
         text: Option<&Value>,
         meeting: Option<&str>,
     ) -> AResult<Value> {
-        let member = self.ensure_member(room_id, member_id)?;
+        // Existing unkeyed clients and noncanonical legacy check-in aliases
+        // retain their behavior. A real canonical c<ID> can never be an
+        // alias for a different run.
+        let exact_checkin=meeting.is_some_and(|key|matches!(Self::bound_session_key(key),Ok(('c',_))));
+        self.post_update_impl(room_id,member_id,text,meeting,exact_checkin)
+    }
+    pub fn post_update_bound(&self,room_id:&str,member_id:&str,text:Option<&Value>,session:&str)->AResult<Value>{
+        Self::bound_session_key(session)?;
+        self.post_update_impl(room_id,member_id,text,Some(session),true)
+    }
+    fn post_update_impl(&self,room_id:&str,member_id:&str,text:Option<&Value>,meeting:Option<&str>,bound:bool)->AResult<Value>{
+        self.ensure_member(room_id, member_id)?;
         let now = self.now();
         self.tick(now, true)?;
+        let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Immediate).map_err(db_err)?;
+        let member=self.ensure_member(room_id,member_id)?;
+        if bound&&self.get_meeting_state(room_id,now)?["open"]["key"].as_str()!=meeting {
+            return Err(conflict("That session is no longer the current open session. Review the current session before posting."));
+        }
         let body = require_text(text, "An update", 1, 2000)?;
         let mut run_id = 0i64;
         let mut run_name = String::new();
@@ -2003,7 +2046,12 @@ impl Engine {
         let mut run_status = "open".to_string();
         if let Some(m) = meeting.filter(|m| !m.is_empty()) {
             if m.to_lowercase().starts_with('c') {
-                let r: Option<(i64, String)> = self.conn.query_row("SELECT id, status FROM checkin_runs WHERE room_id = ? AND status = 'open' ORDER BY opens_at DESC LIMIT 1", params![room_id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?;
+                let r: Option<(i64, String)> = if bound {
+                    let (_,id)=Self::bound_session_key(m)?;
+                    self.conn.query_row("SELECT id,status FROM checkin_runs WHERE room_id=? AND id=? AND status='open'",params![room_id,id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_err)?
+                } else {
+                    self.conn.query_row("SELECT id, status FROM checkin_runs WHERE room_id = ? AND status = 'open' ORDER BY opens_at DESC LIMIT 1", params![room_id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db_err)?
+                };
                 let (id, _st) = r.ok_or_else(|| conflict("No check-in is open right now."))?;
                 run_id = id;
                 run_name = "Check-in".into();
@@ -2081,6 +2129,7 @@ impl Engine {
         } else {
             format!("a{}", run_id)
         };
+        tx.commit().map_err(db_err)?;
         Ok(
             json!({"id": id, "author": member.name, "author_id": member_id, "body": body, "at": now_iso, "kind": run_kind, "run_id": run_id, "key": key, "name": run_name}),
         )
@@ -4356,6 +4405,39 @@ mod tests {
         assert_eq!(e.vote(&r.id,&reader.id,mid,1).unwrap_err().status,409);
         assert_eq!(e.vote_state(&r.id,&reader.id,mid,&json!({"expected_option":1,"option":null})).unwrap_err().status,409);
         assert_eq!(e.close_poll(&r.id,&author.id,mid,&json!({"expected_question":"Release day?"})).unwrap()["change"],"already_closed");
+    }
+
+    #[test]
+    fn exact_checkin_rollover_rejects_stale_c_id_preserves_legacy_aliases() {
+        let anchor=parse_iso("2026-12-18T08:00:00Z").unwrap();
+        let mut e=Engine::new(":memory:",(anchor-Utc::now()).num_milliseconds()).unwrap();
+        let (room,_)=e.create_room(None,"Fixture","UTC","Owner").unwrap();
+        let guest=e.add_member(&room.id,"Guest","agent","","","",None).unwrap();
+        e.update_settings(&room.id,&json!({"meetings":[],"checkins":{"on":true,"first":"09:00","last":"09:30","every":0.5,"minutes":10,"days":[5]}})).unwrap();
+        let first=parse_iso("2026-12-18T09:04:00Z").unwrap();
+        e.offset_ms=(first-Utc::now()).num_milliseconds();e.tick(first,true).unwrap();
+        let c1=e.get_checkins_state(&room.id,first,None).unwrap()["open"]["key"].as_str().unwrap().to_string();
+        let accepted=e.post_update_bound(&room.id,&guest.id,Some(&json!("Current first")), &c1).unwrap();
+        assert_eq!(accepted["key"],c1);
+        let later=parse_iso("2026-12-18T09:34:00Z").unwrap();
+        e.offset_ms=(later-Utc::now()).num_milliseconds();e.tick(later,true).unwrap();
+        let c2=e.get_checkins_state(&room.id,later,None).unwrap()["open"]["key"].as_str().unwrap().to_string();
+        assert_ne!(c1,c2);
+        assert_eq!(e.post_update(&room.id,&guest.id,Some(&json!("Stale legacy canonical")),Some(&c1)).unwrap_err().status,409);
+        assert_eq!(e.post_update_bound(&room.id,&guest.id,Some(&json!("Stale bound")), &c1).unwrap_err().status,409);
+        assert_eq!(e.check_in_bound(&room.id,&guest.id,&c1).unwrap_err().status,409);
+        assert_eq!(e.post_update_bound(&room.id,&guest.id,Some(&json!("Noncanonical")), "c01").unwrap_err().status,400);
+        let id=c2[1..].parse::<i64>().unwrap();
+        assert!(e.run_updates("checkin",id).unwrap().is_empty());
+        let presence:i64=e.conn.query_row("SELECT COUNT(*) FROM checkin_presence WHERE run_id=? AND member_id=?",params![id,guest.id],|r|r.get(0)).unwrap();
+        assert_eq!(presence,0);
+        assert_eq!(e.post_update_bound(&room.id,&guest.id,Some(&json!("Current bound")), &c2).unwrap()["key"],c2);
+        assert_eq!(e.post_update(&room.id,&guest.id,Some(&json!("Current canonical")),Some(&c2)).unwrap()["key"],c2);
+        assert_eq!(e.post_update(&room.id,&guest.id,Some(&json!("Legacy alias")),Some("checkin")).unwrap()["key"],c2);
+        assert_eq!(e.post_update(&room.id,&guest.id,Some(&json!("Unkeyed legacy")),None).unwrap()["key"],c2);
+        assert_eq!(e.check_in_bound(&room.id,&guest.id,&c2).unwrap()["run_id"],id);
+        assert_eq!(e.check_in(&room.id,&guest.id,"Legacy").unwrap()["run_id"],id);
+        assert_eq!(e.run_updates("checkin",id).unwrap().len(),4);
     }
 
     #[test]
