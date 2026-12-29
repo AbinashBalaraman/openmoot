@@ -423,7 +423,7 @@ function renderChatAttachment(m, readOnly) {
     (a.preview_kind!=='none'?'<button type="button" class="btn btn-soft" data-chat-action="preview-chat-file" data-id="'+m.id+'" aria-label="Preview '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Preview</button>':'')+
     '<button type="button" class="btn btn-soft" data-chat-action="download-chat-file" data-id="'+m.id+'" aria-label="Download '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Download</button></div></div>';
 }
-export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null } = {}) {
+export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null, reactionStatus = null } = {}) {
   const viewer = state.viewer || {};
   const you = m.author_id && m.author_id === viewer.id;
   const deleted = Boolean(m.deleted_at);
@@ -465,15 +465,17 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
   const poll = deleted ? '' : renderPoll(state, m, nowMs, readOnly, voteStatus, bubble&&Boolean(you));
   const reactions = deleted ? '' : (m.reactions || []).map((r) => {
     const mine = (m.your_reactions || []).includes(r.emoji);
-    return `<button type="button" class="reaction-chip${mine ? ' is-mine' : ''}" data-action="react" data-id="${m.id}" data-emoji="${esc(r.emoji)}"${readOnly ? ' disabled' : ''} aria-pressed="${mine}" title="${esc((r.members || []).join(', '))}">${esc(r.emoji)} <span class="rc-count">${r.count}</span></button>`;
+    return `<button type="button" class="reaction-chip${mine ? ' is-mine' : ''}" data-action="react" data-id="${m.id}" data-emoji="${esc(r.emoji)}" data-reaction-expected="${mine}"${readOnly||reactionStatus?.blocked ? ' disabled' : ''} aria-pressed="${mine}" aria-label="${mine?'Remove reaction':'React'} ${esc(r.emoji)}, ${plural(r.count,'reaction')}" title="${esc((r.members || []).join(', '))}">${esc(r.emoji)} <span class="rc-count">${r.count}</span></button>`;
   }).join('');
 
   let actions = '';
   if (!deleted && readOnly) {
     if (bubble) actions = `<details class="moot-message-menu"><summary aria-label="Message actions">⋯</summary><div class="msg-actions"><button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${file?'Copy text':'Copy'}</button></div></details>`;
   } else if (!deleted) {
-    const emojis = (state.reactions_allowed || []).map((e) =>
-      `<button type="button" class="msg-action msg-action--emoji" data-action="react" data-id="${m.id}" data-emoji="${esc(e)}" aria-label="React ${esc(e)}">${esc(e)}</button>`).join('');
+    const emojis = (state.reactions_allowed || []).map((e) => {
+      const mine=(m.your_reactions||[]).includes(e);
+      return `<button type="button" class="msg-action msg-action--emoji${mine?' is-mine':''}" data-action="react" data-id="${m.id}" data-emoji="${esc(e)}" data-reaction-expected="${mine}" aria-pressed="${mine}" aria-label="${mine?'Remove reaction':'React'} ${esc(e)}"${reactionStatus?.blocked?' disabled':''}>${esc(e)}</button>`;
+    }).join('');
     const canDelete = you || (canModerate ?? (viewer.role === 'owner'));
     const isDm = thread === 'dm';
     actions =
@@ -514,6 +516,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
     `${file?renderChatAttachment(m,readOnly):''}${!file||(m.text!=='Attachment: '+file.name&&!(file.voice_note&&m.text==='Voice message'))?`<div class="msg-text${deleted ? ' msg-text--deleted' : ''}">${esc(m.text)}</div>`:''}` +
     `${poll}${requestLine}${linkChip}` +
     `${reactions ? `<div class="reactions" aria-label="Reactions">${reactions}</div>` : ''}` +
+    `${!deleted&&reactionStatus?`<div class="moot-reaction-review"><p role="status">${esc(reactionStatus.text)}</p>${reactionStatus.check?`<button type="button" class="btn btn-soft" data-chat-action="check-reaction-state" data-id="${m.id}"${readOnly?' disabled':''}>Check reactions</button>`:''}</div>`:''}` +
     `${bubble ? `<footer class="moot-bubble-footer"><time class="msg-time" datetime="${esc(m.created_at)}">${esc(msgTime(m.created_at, nowMs))}</time>${you&&!deleted?'<span class="moot-saved-mark" role="img" aria-label="Saved to room" title="Saved to room (not a read receipt)"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8 3 3 6-6"/></svg></span>':''}</footer></div>` : ''}${actions}</article>`
   );
 }

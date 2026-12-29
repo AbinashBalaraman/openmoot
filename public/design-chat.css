@@ -680,3 +680,8 @@ html[data-om-design] #app .moot-thread-header #moot-private-return:not([hidden])
 .moot-close-poll-question {overflow-wrap:anywhere;}
 #modal-root .modal:has(#moot-confirm-poll-close) #moot-confirm-poll-close,
 #modal-root .modal:has(#moot-confirm-poll-close) #moot-check-poll-close {min-block-size:44px;}
+
+.moot-reaction-review {display:grid;gap:5px;margin-block:4px;min-inline-size:0;}
+.moot-reaction-review p {margin:0;font-size:.85rem;line-height:1.35;overflow-wrap:anywhere;color:inherit;}
+.moot-reaction-review button {min-block-size:44px;min-inline-size:44px;white-space:normal;}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-action--emoji.is-mine {background:var(--om-selected);outline:1px solid var(--om-control);outline-offset:-1px;}

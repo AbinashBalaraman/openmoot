@@ -2699,39 +2699,45 @@ impl Engine {
         Ok(json!({"ok": true, "id": row.id}))
     }
     pub fn react(&self, room_id: &str, member_id: &str, id: i64, emoji: &str) -> AResult<Value> {
-        self.ensure_member(room_id, member_id)?;
-        let row = self.visible_message_row(room_id, member_id, id)?;
-        if row.deleted_at.is_some() {
-            return Err(not_found("That message was deleted."));
+        self.change_reaction(room_id,member_id,id,emoji,None)
+    }
+    /// Browser supplies the previously displayed state and intended state.
+    /// Repeating an acknowledged or lost-ack desired state never toggles it.
+    pub fn reaction_state(&self, room_id:&str, member_id:&str, id:i64, body:&Value)->AResult<Value>{
+        let obj=body.as_object().filter(|o|o.len()==3&&o.contains_key("emoji")&&o.contains_key("expected")&&o.contains_key("active"))
+            .ok_or_else(||bad("Supply emoji, expected and active."))?;
+        let emoji=obj["emoji"].as_str().ok_or_else(||bad("Supply a reaction emoji."))?;
+        let expected=obj["expected"].as_bool().ok_or_else(||bad("expected must be true or false."))?;
+        let active=obj["active"].as_bool().ok_or_else(||bad("active must be true or false."))?;
+        self.change_reaction(room_id,member_id,id,emoji,Some((expected,active)))
+    }
+    fn change_reaction(&self,room_id:&str,member_id:&str,id:i64,emoji:&str,exact:Option<(bool,bool)>)->AResult<Value>{
+        let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Immediate).map_err(db_err)?;
+        self.ensure_member(room_id,member_id)?;
+        let row=self.visible_message_row(room_id,member_id,id)?;
+        if row.deleted_at.is_some(){return Err(not_found("That message was deleted."));}
+        let clean=emoji.trim();
+        if !REACTION_EMOJI.contains(&clean){return Err(bad(format!("Pick one of these reactions: {}",REACTION_EMOJI.join(" "))));}
+        let existing=self.conn.query_row(
+            "SELECT 1 FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = ?",
+            params![row.id,member_id,clean],|r|r.get::<_,i64>(0)).optional().map_err(db_err)?.is_some();
+        let wanted=exact.map_or(!existing,|(_,active)|active);
+        if exact.is_some()&&existing==wanted {
+            let mut out=self.format_message(&row,Some(member_id))?;
+            out["change"]=json!("unchanged");
+            tx.commit().map_err(db_err)?;
+            return Ok(out);
         }
-        let clean = emoji.trim();
-        if !REACTION_EMOJI.contains(&clean) {
-            return Err(bad(format!(
-                "Pick one of these reactions: {}",
-                REACTION_EMOJI.join(" ")
-            )));
+        if exact.is_some_and(|(expected,_)|expected!=existing){return Err(conflict("Your current reaction changed. Check the message before choosing again."));}
+        if wanted {
+            self.conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, ?, ?)",params![row.id,member_id,clean,self.now_iso()]).map_err(db_err)?;
+        }else{
+            self.conn.execute("DELETE FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = ?",params![row.id,member_id,clean]).map_err(db_err)?;
         }
-        let existing: Option<i64> = self
-            .conn
-            .query_row(
-                "SELECT 1 FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = ?",
-                params![row.id, member_id, clean],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(db_err)?;
-        if existing.is_some() {
-            self.conn
-                .execute(
-                    "DELETE FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = ?",
-                    params![row.id, member_id, clean],
-                )
-                .map_err(db_err)?;
-        } else {
-            self.conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, ?, ?)", params![row.id, member_id, clean, self.now_iso()]).map_err(db_err)?;
-        }
-        let mut out = self.format_message(&row, Some(member_id))?;
-        out["toggled_off"] = json!(existing.is_some());
+        let mut out=self.format_message(&row,Some(member_id))?;
+        if exact.is_some(){out["change"]=json!(if wanted{"added"}else{"removed"});}
+        else{out["toggled_off"]=json!(existing);}
+        tx.commit().map_err(db_err)?;
         Ok(out)
     }
     pub fn pin_message(

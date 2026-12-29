@@ -3882,9 +3882,14 @@ const ACTIONS = {
     }
   },
   react(el) {
-    act(() => api(`/messages/${el.dataset.id}/react`, { method: 'POST', body: { emoji: el.dataset.emoji } }), {
-      after:()=>{ renderAll(); void chatPreview.refreshPreviewMessage(el.dataset.id); },
-    });
+    if(chatPreview.reactInPreview(el))return;
+    const raw=el.dataset.reactionExpected;
+    if(!['true','false'].includes(raw))return;
+    const expected=raw==='true',epoch=app.epoch;
+    void(async()=>{
+      const result=await act(()=>api(`/messages/${el.dataset.id}/reaction-state`,{method:'POST',body:{emoji:el.dataset.emoji,expected,active:!expected},rejectRedirect:true}),{after:()=>{renderAll();void chatPreview.refreshPreviewMessage(el.dataset.id);}});
+      if(!result&&epoch===app.epoch)try{await refreshState();if(epoch===app.epoch)renderAll();}catch{}
+    })();
   },
   pin(el) {
     const unpin = el.dataset.pinned === '1';

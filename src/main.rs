@@ -1603,6 +1603,9 @@ fn dispatch_api(
                 json!({"message": e.edit_message(&room.id, &member.id, id_num(id)?, body.get("text"))?}),
             ),
             ("DELETE", ["messages", id]) => e.delete_message(&room.id, &member.id, id_num(id)?),
+            ("POST", ["messages", id, "reaction-state"]) => {
+                Ok(json!({"message":e.reaction_state(&room.id,&member.id,id_num(id)?,&body)?}))
+            }
             ("POST", ["messages", id, "react"]) => {
                 e.react(&room.id, &member.id, id_num(id)?, &jstr(body, "emoji"))
             }
