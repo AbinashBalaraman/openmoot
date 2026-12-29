@@ -555,6 +555,7 @@ function pendingExpired(ticket) {
 function paintComposer(v,t) {
   if (!active(v,t)) return;
   if(v.voicePreview&&(!canAttach(v,t)||v.voicePreview.thread!==t||v.voicePreview.file!==draft(v,t).file))clearVoicePreview(v);
+  if(v.picturePreview&&!currentDraftPicture(v,v.picturePreview))clearDraftPicture(v);
   if(v.voice&&(!canAttach(v,t)||app.state?.voice_notes_available!==true))cancelVoice(v);
   const d=draft(v,t);
   const composer=v.root.querySelector('#moot-compose');
@@ -597,7 +598,7 @@ function paintComposer(v,t) {
   const attachment=v.root.querySelector('#moot-compose-attachment');
   if(attachment){attachment.hidden=!allowedToPost||!fileCapability;attachment.disabled=locked||recording||Boolean(d.pending)||Boolean(d.file?.voice_note);}
   const fileDraft=v.root.querySelector('#moot-file-draft');
-  const fileMarkup=d.file?`<span class="moot-file-icon">${d.file.voice_note?micIcon:chatFileIcon}</span><span class="moot-file-info"><strong dir="auto">${d.file.voice_note?'Voice message':esc(d.file.name)}</strong><small>${d.file.voice_note?voiceDuration(d.file.voice_note.duration_ms)+' · ':''}${chatFileSize(d.file.size)} · Send to this chat</small></span>${d.file.voice_note?button('listen-voice-draft','▶','aria-label="Listen to unsent voice message"'+(d.pending?' disabled':'')):''}${button('remove-chat-file',closeIcon,'aria-label="Remove attachment"'+(d.pending?' disabled':''))}`:'';
+  const fileMarkup=d.file?`<span class="moot-file-icon">${d.file.voice_note?micIcon:chatFileIcon}</span><span class="moot-file-info"><strong dir="auto">${d.file.voice_note?'Voice message':esc(d.file.name)}</strong><small>${d.file.voice_note?voiceDuration(d.file.voice_note.duration_ms)+' · ':''}${chatFileSize(d.file.size)} · Send to this chat</small></span>${d.file.voice_note?button('listen-voice-draft','▶','aria-label="Listen to unsent voice message"'+(d.pending?' disabled':'')):''}${!d.file.voice_note&&draftImageType(d.file)?button('preview-draft-picture','Preview','class="moot-draft-picture-button" aria-label="Preview unsent picture"'+(locked||d.pending?' disabled':'')):''}${button('remove-chat-file',closeIcon,'aria-label="Remove attachment"'+(d.pending?' disabled':''))}`:'';
   if(fileDraft._mootMarkup!==fileMarkup){fileDraft.innerHTML=fileMarkup;fileDraft._mootMarkup=fileMarkup;}
   fileDraft.hidden=!d.file;
   const mention=v.root.querySelector('#moot-compose-mention');
@@ -1064,6 +1065,82 @@ function canAttach(v,t){
   return app.state?.chat_attachments_available===true&&active(v,t)&&t.ready&&!t.revoked&&navigator.onLine!==false&&
     (!t.peer||Boolean(member(t.peer)))&&(!isGroup(t.id)||groupFor(v,t.id)?.can_post===true);
 }
+// Local draft preview is explicit. The original File is never rewritten,
+// uploaded or used as an active document. Limit dimensions before decoding.
+function draftImageType(file){
+  const name=file?.name||'';
+  return /\.png$/i.test(name)?'image/png':/\.jpe?g$/i.test(name)?'image/jpeg':null;
+}
+function boundedDraftImage(bytes,type){
+  const n=bytes.length,u16=i=>bytes[i]*256+bytes[i+1],u32=i=>u16(i)*65536+u16(i+2);
+  const dimensions=(w,h)=>w>0&&h>0&&w<=2048&&h<=2048;
+  if(type==='image/png'){
+    if(n<33||![137,80,78,71,13,10,26,10].every((b,i)=>bytes[i]===b)||u32(8)!==13||
+      String.fromCharCode(...bytes.subarray(12,16))!=='IHDR'||!dimensions(u32(16),u32(20)))return false;
+    // Do not preview animation. A normal file remains sendable regardless.
+    for(let i=8;i+12<=n;){
+      const size=u32(i),end=i+12+size;
+      if(end>n||String.fromCharCode(...bytes.subarray(i+4,i+8))==='acTL')return false;
+      if(String.fromCharCode(...bytes.subarray(i+4,i+8))==='IEND')return size===0&&end===n;
+      i=end;
+    }
+    return false;
+  }
+  if(type!=='image/jpeg'||n<4||bytes[0]!==255||bytes[1]!==216)return false;
+  // Baseline or progressive JPEG frame, before the first image scan.
+  for(let i=2;i<n;){
+    if(bytes[i++]!==255)return false;
+    while(i<n&&bytes[i]===255)i++;
+    const marker=bytes[i++];
+    if(i+2>n||marker===218||marker===217)return false;
+    const length=u16(i);if(length<2||i+length>n)return false;
+    if(marker===192||marker===194)return length>=8&&dimensions(u16(i+5),u16(i+3));
+    i+=length;
+  }
+  return false;
+}
+function currentDraftPicture(v,op){
+  return v.picturePreview===op&&app.modal===op.modal&&!op.session.aborted&&canAttach(v,op.thread)&&
+    v.drafts.get(op.thread.id)===op.draft&&op.draft.file===op.file&&!op.draft.pending;
+}
+function clearDraftPicture(v){
+  const op=v.picturePreview;if(!op)return;
+  if(app.modal===op.modal)closeModal();else op.dispose();
+}
+async function previewDraftPicture(v,t){
+  if(!canAttach(v,t)||v.voice)return;
+  const d=draft(v,t),file=d.file,type=draftImageType(file);
+  if(!type||d.pending||file.voice_note||file.size<1||file.size>CHAT_FILE_LIMIT)return;
+  clearFileRead(v);
+  const op={thread:t,draft:d,file,session:app.sessionAbort.signal};
+  if(op.session.aborted)return;
+  showDialog('Unsent picture','<div class="moot-draft-picture-meta"><strong dir="auto">'+esc(file.name)+'</strong><small>'+chatFileSize(file.size)+' · '+esc(threadTitle(t))+'</small></div><p class="moot-draft-picture-note">Nothing sent. Original file and metadata stay unchanged. '+(type==='image/jpeg'?'Recipients can download it.':'Recipients can download it; supported PNGs also have a preview.')+'</p><p id="moot-draft-picture-status" role="status">Opening local picture…</p><div id="moot-draft-picture-content"></div>');
+  op.modal=app.modal;
+  const host=document.getElementById('moot-draft-picture-content'),status=document.getElementById('moot-draft-picture-status');
+  if(!op.modal||!host)return;
+  let image=null;
+  v.picturePreview=op;
+  const current=()=>currentDraftPicture(v,op)&&host.isConnected;
+  op.abort=()=>clearDraftPicture(v);
+  op.dispose=()=>{
+    if(v.picturePreview===op)v.picturePreview=null;
+    op.session.removeEventListener('abort',op.abort);
+    image?.removeAttribute('src');image=null;host.replaceChildren();
+  };
+  op.modal.dispose=op.dispose;
+  op.session.addEventListener('abort',op.abort,{once:true});
+  const fail=()=>{if(current()){image?.removeAttribute('src');image=null;host.replaceChildren();status.textContent='Local picture preview unavailable (static PNG or JPEG up to 2048 × 2048). The original attachment is still selected.';}};
+  try {
+    const bytes=new Uint8Array(await file.file.arrayBuffer());
+    if(!current())return;
+    if(bytes.length!==file.size||!boundedDraftImage(bytes,type)){fail();return;}
+    let data='';for(let i=0;i<bytes.length;i+=16384)data+=String.fromCharCode(...bytes.subarray(i,i+16384));
+    const img=image=document.createElement('img');img.alt='Local preview of '+file.name;
+    img.addEventListener('load',()=>{if(current()&&img===image&&img.naturalWidth&&img.naturalHeight)status.textContent='Only on this device';},{once:true});
+    img.addEventListener('error',fail,{once:true});
+    host.append(img);img.src='data:'+type+';base64,'+btoa(data);
+  }catch{fail();}
+}
 function sameFileMeta(a,b) {
   return a?.message_id===b?.message_id&&a?.name===b?.name&&a?.size===b?.size&&a?.preview_kind===b?.preview_kind&&a?.voice_note?.mime_type===b?.voice_note?.mime_type&&a?.voice_note?.duration_ms===b?.voice_note?.duration_ms;
 }
@@ -1073,7 +1150,7 @@ function exactFileInThread(v,t,id,expected=null) {
   return meta&&(!expected||sameFileMeta(meta,expected))?meta:null;
 }
 function clearFileRead(v){
-  clearVoicePreview(v);
+  clearVoicePreview(v);clearDraftPicture(v);
   const op=v.fileRead;
   if(!op)return;
   v.fileRead=null;
@@ -2175,6 +2252,7 @@ export function chatPreviewAction(e){
       if(!active(v,t))break;const d=draft(v,t);if(d.pending)break;
       d.file=null;d.revision++;d.status='';paintList(v);paintComposer(v,t);break;
     }
+    case 'preview-draft-picture': if(t)void previewDraftPicture(v,t);break;
     case 'preview-chat-file': if(t)void showFilePreview(v,t,Number(el.dataset.id));break;
     case 'download-chat-file': if(t)void downloadChatFile(v,t,Number(el.dataset.id));break;
     case 'room-attachments': if(active(v,t)&&t.id==='room'&&t.ready&&!t.revoked&&navigator.onLine!==false){closeModal();hooks.attachments?.('chat');}break;
