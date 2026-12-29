@@ -704,3 +704,9 @@ html[data-om-design] #app .moot-chat-list .om-directory-search-row .moot-search-
 #modal-root .om-global-search-modes button[aria-pressed="true"] {background:var(--om-selected,var(--moot-out));border-color:var(--om-accent,var(--moot-focus));color:var(--om-ink,currentColor);}
 #modal-root .om-global-results .om-global-file-name {display:block;overflow-wrap:anywhere;font-weight:650;line-height:1.4;}
 #modal-root .om-global-results .om-global-file-size {display:block;color:var(--om-muted,currentColor);font-size:.8rem;}
+
+/* Explicit validated links still read like ordinary message text. Keeping the
+   message's ink color preserves contrast in incoming/outgoing dark and light
+   bubbles; the underline and focus ring distinguish activation. */
+.msg-text .om-message-link {color:inherit;text-decoration:underline;text-decoration-thickness:max(1px,.08em);text-underline-offset:.16em;overflow-wrap:anywhere;}
+.msg-text .om-message-link:focus-visible {outline:2px solid currentColor;outline-offset:2px;border-radius:3px;}

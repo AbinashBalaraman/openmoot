@@ -31,14 +31,19 @@ def main(a):
     group=s.owner_api('POST','/chat-groups',{'kind':'group','title':title,'member_ids':[peer['member']['id']]})['group']['id']
     src=s.owner_api('POST','/messages',{'conversation':group,'text':source})['message']['id']
     poll=s.owner_api('POST','/messages',{'conversation':group,'poll':{'question':'العربية தமிழ் Which long option?','options':['தமிழ் العربية வணக்கம் مرحبا '+('word '*8),'No']}})['message']['id']
-    p=b.new_page(viewport={'width':w,'height':820},has_touch=True,is_mobile=True,color_scheme=scheme);p.set_default_timeout(25000);p.goto(s.origin+'/');p.locator('#connect-room').fill(s.owner['room_code']);p.locator('#connect-key').fill(peer['api_key']);p.locator('form[data-form=connect] button[type=submit]').click();p.locator('button[data-conversation="'+group+'"]').click();expect(p.locator('#moot-thread-title')).to_have_text(title)
+    p=b.new_page(viewport={'width':w,'height':820},has_touch=True,is_mobile=True,color_scheme=scheme);p.set_default_timeout(25000);outside=[];p.context.route('**/*',lambda q:q.continue_() if q.request.url.startswith(s.origin) else (outside.append(q.request.url),q.abort('blockedbyclient')));p.goto(s.origin+'/');p.locator('#connect-room').fill(s.owner['room_code']);p.locator('#connect-key').fill(peer['api_key']);p.locator('form[data-form=connect] button[type=submit]').click();p.locator('button[data-conversation="'+group+'"]').click();expect(p.locator('#moot-thread-title')).to_have_text(title)
     c=p.context.new_cdp_session(p);field=p.locator('#moot-compose-text');assert field.evaluate("e=>getComputedStyle(e).fontSize")=='16px';c.send('Page.setFontSizes',{'fontSizes':{'standard':28,'fixed':24}});assert field.evaluate("e=>getComputedStyle(e).fontSize")=='28px'
     row=p.locator('[data-msg-id="'+str(src)+'"]');expect(row.locator('.msg-text')).to_have_text(source);assert row.locator('.msg-text').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
     # Long poll remains within message bubble in actual large-font layout.
     pollrow=p.locator('[data-msg-id="'+str(poll)+'"]');expect(pollrow).to_contain_text('العربية தமிழ் Which long option?')
     assert pollrow.locator('.poll').evaluate('e=>e.scrollWidth<=e.clientWidth+2')
     assert pollrow.locator('.poll-opt').first.evaluate('e=>e.scrollWidth<=e.clientWidth+2')
-    row.locator('.msg-text').tap();row.locator('.moot-message-menu').get_by_role('button',name='Reply',exact=True).tap();field.fill(note);expect(field).to_have_value(note);assert field.evaluate("e=>getComputedStyle(e).direction")=='rtl'
+    # Ordinary non-link text tap still opens message actions. The long source
+    # now intentionally contains an actual hyperlink; never tap that target
+    # just to invoke Reply or navigate an external test address.
+    def open_reply():
+     plain=row.locator('.msg-text');expect(plain).to_be_visible();point=plain.evaluate("e=>{const log=e.closest('.moot-log'),r=document.createRange();r.setStart(e.firstChild,0);r.setEnd(e.firstChild,4);let b=r.getBoundingClientRect();const v=log.getBoundingClientRect();log.scrollTop+=b.top-v.top-12;b=r.getBoundingClientRect();const x=b.x+b.width/2,y=b.y+b.height/2,h=document.elementFromPoint(x,y);return {x,y,hit:e.contains(h)&&!h.closest('a')}}");assert point['hit'],point;p.touchscreen.tap(point['x'],point['y']);row.locator('.moot-message-menu').get_by_role('button',name='Reply',exact=True).tap()
+    open_reply();field.fill(note);expect(field).to_have_value(note);assert field.evaluate("e=>getComputedStyle(e).direction")=='rtl'
     def choose():
      with p.expect_file_chooser() as fc:p.get_by_role('button',name='Attach file',exact=True).tap()
      fc.value.set_files({'name':fname,'mimeType':'image/png','buffer':original});expect(p.locator('#moot-file-draft')).to_contain_text(fname)
@@ -80,11 +85,11 @@ def main(a):
     # Real cancel via keyboard preserves file and text; reselect the same
     # source at normal height, then exact native ordinary Send at 330.
     cancel.focus();full_target(cancel);cancel.press('Enter');expect(cancel).not_to_be_attached();expect(draft).to_contain_text(fname);expect(field).to_have_value(note)
-    p.set_viewport_size({'width':w,'height':820});row.locator('.msg-text').tap();row.locator('.moot-message-menu').get_by_role('button',name='Reply',exact=True).tap();p.set_viewport_size({'width':w,'height':330});full_target(send)
+    p.set_viewport_size({'width':w,'height':820});open_reply();p.set_viewport_size({'width':w,'height':330});full_target(send)
     with p.expect_response(lambda r:r.request.method=='POST' and urlsplit(r.url).path=='/api/v1/chat-attachments') as receipt:send.tap()
     r=receipt.value;assert r.status==200;msg=r.json()['message'];assert msg['text']==note and msg['reply_to']==src and msg['attachment']['name']==fname
     st,raw=s.request('GET',f"/api/v1/chat-attachments/{msg['id']}/download?"+urlencode({'room':s.owner['room_code'],'conversation':group}),key=s.owner['api_key']);assert st==200 and raw==original
-    report('exact original photo and mixed Unicode caption/quote sent through actual visible short-height Send; remove/cancel preserve draft',width=w)
+    assert not outside;report('exact original photo and mixed Unicode caption/quote sent through actual visible short-height Send; remove/cancel preserve draft',width=w)
     p.close()
    b.close()
   finally:s.stop()

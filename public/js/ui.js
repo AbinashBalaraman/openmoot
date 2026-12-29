@@ -4,6 +4,64 @@ import { app } from './store.js';
 
 export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+// Ordinary chat remains plain escaped text except explicit HTTP(S) links.
+// This exact renderer classifier can also serve a future shared-links view.
+// It never fetches, previews, resolves a relative address, or changes the
+// visible literal text; sentence punctuation stays outside the anchor.
+const MESSAGE_LINK_START=/https?:\/\//i;
+const MESSAGE_LINK_BOUNDARY=/[\s([{<"'`“‘«（【「『《]/u;
+const MESSAGE_LINK_UNSAFE=/[\p{Cc}\p{Cf}\\"`<>]/u;
+const MESSAGE_LINK_TRAILING=/[.,!?;:"'`>。！？、，；：”’»）】」』》]/u;
+const MESSAGE_LINK_CLOSERS={')':'(',']':'[','}':'{'};
+function messageLinkEnd(candidate){
+  const counts=new Map();
+  for(const ch of candidate)if('()[]{}'.includes(ch))counts.set(ch,(counts.get(ch)||0)+1);
+  let end=candidate.length;
+  while(end){
+    const ch=candidate[end-1],open=MESSAGE_LINK_CLOSERS[ch];
+    if(MESSAGE_LINK_TRAILING.test(ch)){end--;continue;}
+    if(open&&(counts.get(ch)||0)>(counts.get(open)||0)){counts.set(ch,counts.get(ch)-1);end--;continue;}
+    break;
+  }
+  return end;
+}
+function validatedMessageLink(literal){
+  if(MESSAGE_LINK_UNSAFE.test(literal)||!/^https?:\/\//i.test(literal))return null;
+  // Do not accept browser-normalized extra authority slashes, disguised
+  // percent-encoded host, or even empty userinfo. Standard URL does the
+  // actual host, protocol, port, path and query validation.
+  const authority=literal.slice(literal.indexOf('://')+3).split(/[/?#]/,1)[0];
+  if(!authority||authority.includes('@')||authority.includes('%')||authority.includes("'"))return null;
+  try{
+    const url=new URL(literal);
+    if(!['http:','https:'].includes(url.protocol)||!url.hostname||url.username||url.password)return null;
+    return {href:url.href,host:url.host};
+  }catch{return null;}
+}
+export function messageLinkParts(value){
+  const text=String(value??''),parts=[];
+  if(!MESSAGE_LINK_START.test(text))return [{text}];
+  const candidates=/https?:\/\/[^\s]+/giu;
+  let offset=0;
+  for(const match of text.matchAll(candidates)){
+    const start=match.index;
+    if(start>0&&!MESSAGE_LINK_BOUNDARY.test(text[start-1]))continue;
+    const end=messageLinkEnd(match[0]),literal=match[0].slice(0,end);
+    const link=validatedMessageLink(literal);
+    if(!link)continue;
+    if(start>offset)parts.push({text:text.slice(offset,start)});
+    parts.push({text:literal,...link});
+    offset=start+end;
+  }
+  if(offset<text.length)parts.push({text:text.slice(offset)});
+  return parts.length?parts:[{text}];
+}
+export function renderMessageText(value){
+  return messageLinkParts(value).map(part=>part.href?
+    '<a class="om-message-link" href="'+esc(part.href)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" title="Open '+esc(part.href)+' in a new tab" aria-label="'+esc(part.text)+' (opens in a new tab; destination '+esc(part.host)+')">'+esc(part.text)+'</a>':
+    esc(part.text)).join('');
+}
+
 
 export function tz() {
   return app.state?.room?.timezone || 'UTC';
@@ -513,7 +571,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
     `<span class="msg-author">${esc(author)}</span>${badges.join('')}` +
     `${bubble ? '' : `<time class="msg-time" datetime="${esc(m.created_at)}">${esc(msgTime(m.created_at, nowMs))}</time>`}</header>` +
     `${bubble ? '<div class="om-bubble-content">' : ''}${replyLine}` +
-    `${file?renderChatAttachment(m,readOnly):''}${!file||(m.text!=='Attachment: '+file.name&&!(file.voice_note&&m.text==='Voice message'))?`<div class="msg-text${deleted ? ' msg-text--deleted' : ''}">${esc(m.text)}</div>`:''}` +
+    `${file?renderChatAttachment(m,readOnly):''}${!file||(m.text!=='Attachment: '+file.name&&!(file.voice_note&&m.text==='Voice message'))?`<div class="msg-text${deleted ? ' msg-text--deleted' : ''}">${deleted?esc(m.text):renderMessageText(m.text)}</div>`:''}` +
     `${poll}${requestLine}${linkChip}` +
     `${reactions ? `<div class="reactions" aria-label="Reactions">${reactions}</div>` : ''}` +
     `${!deleted&&reactionStatus?`<div class="moot-reaction-review"><p role="status">${esc(reactionStatus.text)}</p>${reactionStatus.check?`<button type="button" class="btn btn-soft" data-chat-action="check-reaction-state" data-id="${m.id}"${readOnly?' disabled':''}>Check reactions</button>`:''}</div>`:''}` +
