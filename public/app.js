@@ -3590,9 +3590,14 @@ const ACTIONS = {
     }), { label: 'Delete message' });
   },
   vote(el) {
-    act(() => api(`/messages/${el.dataset.id}/vote`, { method: 'POST', body: { option: Number(el.dataset.option) } }), {
-      after:()=>{ renderAll(); void chatPreview.refreshPreviewMessage(el.dataset.id); },
-    });
+    if(chatPreview.voteInPreview(el))return;
+    const option=Number(el.dataset.option),expected=el.dataset.voteExpected==='none'?null:Number(el.dataset.voteExpected);
+    if(!Number.isSafeInteger(option)||expected!==null&&!Number.isSafeInteger(expected))return;
+    void (async()=>{
+      const epoch=app.epoch;
+      const result=await act(()=>api(`/messages/${el.dataset.id}/vote-state`,{method:'POST',body:{expected_option:expected,option:expected===option?null:option}}),{after:()=>{renderAll();}});
+      if(!result&&epoch===app.epoch)try{await refreshState();if(epoch===app.epoch)renderAll();}catch{}
+    })();
   },
 
   'focus-update'() {

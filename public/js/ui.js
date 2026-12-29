@@ -342,7 +342,7 @@ export function emptyLine(text) {
 
 // ---- Poll ----
 
-export function renderPoll(state, m, nowMs, readOnly = false) {
+export function renderPoll(state, m, nowMs, readOnly = false, voteStatus = null) {
   const poll = m.poll;
   if (!poll) return '';
   const total = poll.options.reduce((n, o) => n + o.votes, 0);
@@ -352,8 +352,8 @@ export function renderPoll(state, m, nowMs, readOnly = false) {
     const mine = poll.my_vote === o.index;
     const pct = total ? Math.round((o.votes / total) * 100) : 0;
     return (
-      `<button type="button" class="poll-opt${mine ? ' is-mine' : ''}" data-action="vote" data-id="${m.id}" data-option="${o.index}"` +
-      `${closed || readOnly ? ' disabled' : ''} aria-pressed="${mine ? 'true' : 'false'}">` +
+      `<button type="button" class="poll-opt${mine ? ' is-mine' : ''}" data-action="vote" data-id="${m.id}" data-option="${o.index}" data-vote-expected="${poll.my_vote??'none'}"` +
+      `${closed || readOnly || voteStatus?.blocked ? ' disabled' : ''} aria-pressed="${mine ? 'true' : 'false'}">` +
       `<span class="poll-opt-label"><span>${esc(o.label)}${mine ? ' · your pick' : ''}</span><span>${o.votes} · ${pct}%</span></span>` +
       `<progress max="${max}" value="${o.votes}" aria-label="${esc(o.label)}: ${plural(o.votes, 'vote')}">${pct}%</progress>` +
       (o.voters && o.voters.length ? `<span class="poll-voters">${esc(o.voters.join(', '))}</span>` : '') +
@@ -364,7 +364,8 @@ export function renderPoll(state, m, nowMs, readOnly = false) {
     ? `<span class="is-closed">Poll closed</span>`
     : `<span>${plural(total, 'vote')}${readOnly ? ' · read-only while offline' : ' · pick one, click again to undo'}</span>`;
   const when = poll.closes_at ? `<span>Closes ${esc(fmtTime(poll.closes_at))}</span>` : '';
-  return `<div class="poll" role="group" aria-label="Poll: ${esc(poll.question)}"><div class="poll-q">${esc(poll.question)}</div>${rows}<div class="poll-foot">${foot}${when}</div></div>`;
+  const status=voteStatus?`<p class="moot-poll-status" role="status">${esc(voteStatus.text)}</p>${voteStatus.check?`<button type="button" data-chat-action="check-poll-vote" data-id="${m.id}" class="btn btn-soft"${readOnly?' disabled':''}>Check current vote</button>`:''}`:'';
+  return `<div class="poll" role="group" aria-label="Poll: ${esc(poll.question)}"><div class="poll-q">${esc(poll.question)}</div>${rows}<div class="poll-foot">${foot}${when}</div>${status}</div>`;
 }
 
 // ---- Request state line for a feed message ----
@@ -421,7 +422,7 @@ function renderChatAttachment(m, readOnly) {
     (a.preview_kind!=='none'?'<button type="button" class="btn btn-soft" data-chat-action="preview-chat-file" data-id="'+m.id+'" aria-label="Preview '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Preview</button>':'')+
     '<button type="button" class="btn btn-soft" data-chat-action="download-chat-file" data-id="'+m.id+'" aria-label="Download '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Download</button></div></div>';
 }
-export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate } = {}) {
+export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null } = {}) {
   const viewer = state.viewer || {};
   const you = m.author_id && m.author_id === viewer.id;
   const deleted = Boolean(m.deleted_at);
@@ -460,7 +461,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
     }else replyLine=`<div class="reply-to">↳ Reply to ${quote}</div>`;
   }
 
-  const poll = deleted ? '' : renderPoll(state, m, nowMs, readOnly);
+  const poll = deleted ? '' : renderPoll(state, m, nowMs, readOnly, voteStatus);
   const reactions = deleted ? '' : (m.reactions || []).map((r) => {
     const mine = (m.your_reactions || []).includes(r.emoji);
     return `<button type="button" class="reaction-chip${mine ? ' is-mine' : ''}" data-action="react" data-id="${m.id}" data-emoji="${esc(r.emoji)}"${readOnly ? ' disabled' : ''} aria-pressed="${mine}" title="${esc((r.members || []).join(', '))}">${esc(r.emoji)} <span class="rc-count">${r.count}</span></button>`;

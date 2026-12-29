@@ -5,7 +5,7 @@ const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
   roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false,
-  drafts: new Map(), work: new Map(), agentConnections:new Map(), voicePositions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null,
+  drafts: new Map(), work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
 const SEND_RETRY_MAX_AGE = 24 * 60 * 60 * 1000;
@@ -727,7 +727,7 @@ function paintLog(v,t,{jump='preserve',id}={}) {
     const previousGap=previousMessage ? Date.parse(m.created_at)-Date.parse(previousMessage.created_at) : Infinity;
     const grouped=m.author_id && previousMessage?.author_id===m.author_id && previousGap>=0 && previousGap<=300000 &&
       ['chat','message','dm','reply',''].includes(m.kind||'') && ['chat','message','dm','reply',''].includes(previousMessage.kind||'');
-    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false});
+    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null});
     push('message:'+m.id,grouped ? html.replace('class="msg','class="msg moot-grouped') : html);
     previousMessage=m;
   }
@@ -786,6 +786,7 @@ async function select(v,id,peer,moveFocus=true,fromHistory=false,userInitiated=f
   // A new selection owns its initial load. The aborted request's finally
   // may run later and must neither block nor clear that new controller.
   v.request=null;
+  v.pollActions.clear();
   const old=v.selected;
   cancelInitialHistoryRetry(old);
   const t={id,peer, details:false, title:peer?member(peer).name:groupFor(v,id)?.title||'', ready:false,messages:[],firstUnread:(isGroup(id)?groupFor(v,id):peer?v.directory.find(x=>x.id===id):v.room)?.first_unread_id,
@@ -904,7 +905,7 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
   if((navigator.onLine===false&&!(userInitiated&&canTryLocalHistory()))||!active(v,t) || (reconcile && v.request) || (forward && v.request?.forward)) return;
   v.request?.abort();
   const controller=new AbortController();
-  controller.forward=forward;
+  controller.forward=forward;controller.reconcile=reconcile;
   v.request=controller;
   if(!t.ready)paintComposer(v,t);
   try {
@@ -2871,6 +2872,7 @@ export function chatPreviewAction(e){
     case 'return-search': if(t)searchDialog(v,t,true);break;
     case 'file-catalog': if(t)fileCatalog(v,t);break;
     case 'return-files': if(t)fileCatalog(v,t,true);break;
+    case 'check-poll-vote': if(t)void checkPollVote(v,t,Number(el.dataset.id));break;
     case 'reply-private': if(t)privateReplyDialog(v,t,Number(el.dataset.id));break;
     case 'return-private-group': if(t)returnPrivateGroup(v,t);break;
     case 'search-hit':
@@ -3041,6 +3043,66 @@ export function previewReply(id) {
   for(const menu of v.root.querySelectorAll('.moot-message-menu[open]'))menu.open=false;
   v.root.querySelector('#moot-compose-text').focus();
   paintComposer(v,t);
+  return true;
+}
+// One in-flight vote per exact authorized poll. If transport loses the
+// acknowledgement, only a fresh GET can unlock choices. A repeated/stale
+// native desired-state request cannot invert the original selection.
+function pollCurrent(v,t,id,op){
+  return active(v,t)&&v.pollActions.get(id)===op&&op.conversation===t.id&&t.messages.some(m=>m.id===id&&m.poll&&!m.deleted_at);
+}
+function paintPollStatus(v,t){if(active(v,t)&&t.ready){rememberScroll(v,t);paintLog(v,t);}}
+async function checkPollVote(v,t,id){
+  const op=v.pollActions.get(id);
+  if(!op||!pollCurrent(v,t,id,op)||op.checking)return;
+  if(navigator.onLine===false){
+    op.check=true;op.blocked=true;op.text='Vote not confirmed. Check current vote before choosing again.';paintPollStatus(v,t);return;
+  }
+  op.checking=true;op.check=false;op.blocked=true;op.text='Checking current vote…';paintPollStatus(v,t);
+  try{
+    const r=await api('/messages/'+id,{rejectRedirect:true});
+    if(!pollCurrent(v,t,id,op))return;
+    const m=r.message;
+    if(!m||m.id!==id||m.conversation!==t.id)throw new Error('Unverified vote response.');
+    if(m.deleted_at||!m.poll){merge(t,[m]);v.pollActions.delete(id);paintPollStatus(v,t);return;}
+    const current=m.poll.my_vote;
+    if(current!==null&&(!Number.isSafeInteger(current)||!m.poll.options?.some(o=>o.index===current)))throw new Error('Unverified current vote.');
+    // A started-before-check history response must not restore the stale
+    // pre-write poll. Preserve the reader's existing anchor and window.
+    if(v.request?.reconcile)v.request.abort();
+    merge(t,[m]);v.pollActions.delete(id);paintPollStatus(v,t);
+    if(m.poll.closed)toast('Poll closed. Current vote checked.');
+    else if(current!==op.desired)toast('Current vote is different. Review the poll before changing it.');
+  }catch(e){
+    if(!pollCurrent(v,t,id,op))return;
+    handleError(e);if(!pollCurrent(v,t,id,op))return;
+    if(e.status===404){v.pollActions.delete(id);t.messages=t.messages.filter(m=>m.id!==id);paintPollStatus(v,t);toast('Poll no longer available.');return;}
+    op.check=true;op.text='Vote not confirmed. Check current vote before choosing again.';paintPollStatus(v,t);
+  }finally{
+    op.checking=false;
+    if(!active(v,t)&&v.pollActions.get(id)===op)v.pollActions.delete(id);
+  }
+}
+export function voteInPreview(el){
+  if(!el.closest('.moot-chat'))return false;
+  const v=view,t=v.selected,id=Number(el.dataset.id),option=Number(el.dataset.option),raw=el.dataset.voteExpected;
+  if(!active(v,t)||navigator.onLine===false||!el.isConnected||el.disabled)return true;
+  const m=t.messages.find(m=>m.id===id&&!m.deleted_at&&m.poll);
+  if(!m||m.poll.closed||!m.poll.options?.some(o=>o.index===option)||v.pollActions.has(id))return true;
+  const expected=raw==='none'?null:Number(raw);
+  if(expected!==null&&(!Number.isSafeInteger(expected)||!m.poll.options.some(o=>o.index===expected)))return true;
+  const desired=expected===option?null:option;
+  const op={conversation:t.id,desired,blocked:true,check:false,checking:false,text:'Saving vote…'};
+  v.pollActions.set(id,op);paintPollStatus(v,t);
+  void (async()=>{
+    try{
+      if(m.poll.my_vote===expected)await api('/messages/'+id+'/vote-state',{method:'POST',body:{expected_option:expected,option:desired},rejectRedirect:true});
+    }catch(e){if(pollCurrent(v,t,id,op))handleError(e);}
+    finally{
+      if(pollCurrent(v,t,id,op))await checkPollVote(v,t,id);
+      else if(v.pollActions.get(id)===op)v.pollActions.delete(id);
+    }
+  })();
   return true;
 }
 export function previewMessage(id) {

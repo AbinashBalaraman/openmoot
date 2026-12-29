@@ -2710,6 +2710,20 @@ impl Engine {
         self.format_message(&self.get_message(row.id)?.unwrap(), Some(member_id))
     }
     pub fn vote(&self, room_id: &str, member_id: &str, id: i64, option: i64) -> AResult<Value> {
+        self.change_vote(room_id,member_id,id,None,Some(option))
+    }
+    /// Browser choices describe the displayed previous state and intended
+    /// selection. A repeated request cannot toggle a committed vote back.
+    pub fn vote_state(&self, room_id:&str, member_id:&str, id:i64, body:&Value)->AResult<Value>{
+        let obj=body.as_object().filter(|o|o.len()==2&&o.contains_key("expected_option")&&o.contains_key("option"))
+            .ok_or_else(||bad("Supply expected_option and option."))?;
+        let parse=|v:&Value| if v.is_null(){Ok(None)}else{v.as_i64().map(Some).ok_or_else(||bad("A vote option must be an integer or null."))};
+        let expected=parse(&obj["expected_option"])?;
+        let desired=parse(&obj["option"])?;
+        self.change_vote(room_id,member_id,id,Some(expected),desired)
+    }
+    fn change_vote(&self,room_id:&str,member_id:&str,id:i64,expected:Option<Option<i64>>,target:Option<i64>)->AResult<Value>{
+        let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Immediate).map_err(db_err)?;
         self.ensure_member(room_id, member_id)?;
         let now = self.now();
         let row = self.visible_message_row(room_id, member_id, id)?;
@@ -2740,6 +2754,7 @@ impl Engine {
                     )
                     .map_err(db_err)?;
             }
+            tx.commit().map_err(db_err)?;
             return Err(conflict("That poll is closed."));
         }
         let n_opts = poll
@@ -2747,7 +2762,7 @@ impl Engine {
             .and_then(|v| v.as_array())
             .map(|a| a.len())
             .unwrap_or(0) as i64;
-        if option < 0 || option >= n_opts {
+        if target.is_some_and(|option|option<0||option>=n_opts)||expected.flatten().is_some_and(|option|option<0||option>=n_opts) {
             return Err(bad(format!("Pick an option from 0 to {}.", n_opts - 1)));
         }
         let existing: Option<i64> = self
@@ -2759,20 +2774,29 @@ impl Engine {
             )
             .optional()
             .map_err(db_err)?;
-        let change = if existing == Some(option) {
-            self.conn
-                .execute(
-                    "DELETE FROM votes WHERE message_id = ? AND member_id = ?",
-                    params![row.id, member_id],
-                )
-                .map_err(db_err)?;
-            "retracted"
-        } else if existing.is_some() {
-            self.conn.execute("UPDATE votes SET option = ?, created_at = ? WHERE message_id = ? AND member_id = ?", params![option, iso(now), row.id, member_id]).map_err(db_err)?;
-            "changed"
-        } else {
-            self.conn.execute("INSERT INTO votes (message_id, member_id, option, created_at) VALUES (?, ?, ?, ?)", params![row.id, member_id, option, iso(now)]).map_err(db_err)?;
-            "voted"
+        // Legacy vote continues to toggle. Only the new explicit state route
+        // can request a no-op or a guarded change from a displayed selection.
+        let desired=if expected.is_none()&&existing==target{None}else{target};
+        if expected.is_some()&&existing==desired {
+            let mut out=self.format_message(&self.get_message(row.id)?.unwrap(),Some(member_id))?;
+            out["change"]=json!("unchanged");
+            tx.commit().map_err(db_err)?;
+            return Ok(out);
+        }
+        if expected.is_some_and(|e|e!=existing){return Err(conflict("Your current vote changed. Check the poll before voting again."));}
+        let change = match (existing,desired) {
+            (_,None)=>{
+                self.conn.execute("DELETE FROM votes WHERE message_id = ? AND member_id = ?",params![row.id,member_id]).map_err(db_err)?;
+                "retracted"
+            },
+            (Some(_),Some(option))=>{
+                self.conn.execute("UPDATE votes SET option = ?, created_at = ? WHERE message_id = ? AND member_id = ?",params![option,iso(now),row.id,member_id]).map_err(db_err)?;
+                "changed"
+            },
+            (None,Some(option))=>{
+                self.conn.execute("INSERT INTO votes (message_id, member_id, option, created_at) VALUES (?, ?, ?, ?)",params![row.id,member_id,option,iso(now)]).map_err(db_err)?;
+                "voted"
+            }
         };
         self.conn
             .execute(
@@ -2782,6 +2806,7 @@ impl Engine {
             .map_err(db_err)?;
         let mut out = self.format_message(&self.get_message(row.id)?.unwrap(), Some(member_id))?;
         out["change"] = json!(change);
+        tx.commit().map_err(db_err)?;
         Ok(out)
     }
     // Browser forwarding confirms an immutable audience and the exact verified text.
