@@ -974,6 +974,7 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
                 json!({"method":"GET","path":"/api/v1/contacts","summary":"Existing workspace contact IDs and DM conversations"}),
                 json!({"method":"GET|POST","path":"/api/v1/chat-groups","summary":"List your joined groups/channels, or create one with chosen existing contacts"}),
                 json!({"method":"GET","path":"/api/v1/chat-groups/:id","summary":"Read the authorized group/channel roster and permissions"}),
+                json!({"method":"PATCH","path":"/api/v1/chat-groups/:id","summary":"Current creator only: rename the existing title after exact expected_title comparison"}),
                 json!({"method":"POST","path":"/api/v1/chat-groups/:id/members","summary":"Creator: add contacts who will see retained conversation history"}),
                 json!({"method":"DELETE","path":"/api/v1/chat-groups/:id/members/:member-id","summary":"Creator removes a noncreator member, or a member leaves"}),
                 json!({"method":"GET","path":"/api/v1/conversations","summary":"Page through your authorized conversation summaries and get viewer-scoped sync cursors"}),
@@ -1557,6 +1558,7 @@ fn dispatch_api(
             ("GET", ["chat-groups"]) => e.chat_groups(&room.id,&member.id),
             ("POST", ["chat-groups"]) => e.create_chat_group(&room.id,&member.id,body),
             ("GET", ["chat-groups", id]) => e.chat_group(&room.id,&member.id,id),
+            ("PATCH", ["chat-groups", id]) => e.rename_chat_group(&room.id,&member.id,id,body),
             ("POST", ["chat-groups", id, "members"]) => e.add_chat_group_members(&room.id,&member.id,id,body),
             ("DELETE", ["chat-groups", id, "members", target]) => e.remove_chat_group_member(&room.id,&member.id,id,target),
             ("GET", ["conversations"]) => {

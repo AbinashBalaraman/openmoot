@@ -423,6 +423,7 @@ async function refreshDirectory(v, more = false) {
       paintHeading(v);
     }
     if(v.selected&&isGroup(v.selected.id)&&!groupFor(v,v.selected.id)) closeRevokedGroup(v,v.selected);
+    else if(v.selected&&isGroup(v.selected.id))paintHeading(v);
     for(const map of [v.drafts,v.positions])if(map)for(const key of map.keys())if(isGroup(key)&&!groupFor(v,key))map.delete(key);
     v.directoryDepth = depth;
     v.next = cursor;
@@ -463,7 +464,7 @@ function paintHeading(v) {
   const avatarMarkup=t.peer?(peer?peopleAvatar(peer):avatarFor(name)):conversationAvatar(group?.kind);
   if(av._mootAvatar!==avatarMarkup){av.innerHTML=avatarMarkup;av._mootAvatar=avatarMarkup;}
   v.root.querySelector('#moot-thread-scope').textContent = t.peer ?
-    agentLabel(peer) : group ? group.kind==='channel'?'Channel · '+group.member_ids.length+' members':group.member_ids.length+' members' : members().length+' members';
+    agentLabel(peer) : group ? groupScopeLabel(group)+(group.archived?' · Read-only':'') : members().length+' members';
   const stack=v.root.querySelector('#moot-thread-members');
   stack.hidden=true;
   const stackHtml=t.peer?'':button('goto',`<span class="om-member-stack" aria-hidden="true">${members().slice(0,4).map(peopleAvatar).join('')}</span>`,'data-tab="people" aria-label="View room members"');
@@ -2154,8 +2155,8 @@ async function groupEditor(v,kind,id=null){
   if(!loaded){toast('Contacts could not refresh. Reconnect and try again.','error');return;}
   const group=id&&groupFor(v,id);
   if(!visible(v)||id&&!group?.can_manage)return;
-  const title=group?'Add members':'New '+kind;
-  showDialog(title,`<form id="moot-group-editor">${group?'':`<label for="moot-group-name">${kind==='group'?'Group':'Channel'} name</label><input name="title" id="moot-group-name" maxlength="80" required data-autofocus>`}<fieldset><legend>Add contacts</legend><div class="moot-contact-checks">${contactChecks(v,group?.member_ids)||'<p>No other contacts yet. You can add them later.</p>'}</div></fieldset><p>${kind==='channel'?'Only the creator posts in a channel.':'All members can send messages.'} Only invited members can read this conversation. New members can read its retained messages.</p><p role="status"></p><button class="btn btn-primary" type="submit">${group?'Add members':'Create '+kind}</button></form>`);
+  const title=group?(kind==='channel'?'Add subscribers':'Add members'):'New '+kind;
+  showDialog(title,`<form id="moot-group-editor">${group?'':`<label for="moot-group-name">${kind==='group'?'Group':'Channel'} name</label><input name="title" id="moot-group-name" maxlength="80" required data-autofocus>`}<fieldset><legend>Add contacts</legend><div class="moot-contact-checks">${contactChecks(v,group?.member_ids)||'<p>No other contacts yet. You can add them later.</p>'}</div></fieldset><p>${kind==='channel'?'Only the creator posts in a channel.':'All members can send messages.'} Only invited members can read this conversation. New members can read its retained messages.</p><p role="status"></p><button class="btn btn-primary" type="submit">${group?(kind==='channel'?'Add subscribers':'Add members'):'Create '+kind}</button></form>`);
   const f=document.getElementById('moot-group-editor');
   f.addEventListener('submit',async e=>{
     e.preventDefault();const submit=f.querySelector('[type=submit]'),status=f.querySelector('[role=status]');submit.disabled=true;
@@ -2199,14 +2200,25 @@ function newChat(v,fromHistory=false){
   void refreshRoster(v);
 }
 const canDock=()=>matchMedia('(min-width:900px)').matches;
+function groupScopeLabel(g){
+  if(g.kind==='channel'){
+    const n=g.member_ids.length-(g.creator_id&&g.member_ids.includes(g.creator_id)?1:0);
+    return 'Channel · '+n+' subscriber'+(n===1?'':'s');
+  }
+  return g.member_ids.length+' member'+(g.member_ids.length===1?'':'s');
+}
+function canRenameGroup(v,g){
+  return Boolean(g?.can_manage===true&&!g.archived&&g.creator_id===v.identity?.viewer&&g.member_ids?.includes(v.identity.viewer));
+}
 function detailBody(t) {
   const name=threadTitle(t);
   const appearance=button('goto','Appearance settings','data-tab="more"');
   const files=app.state?.chat_attachments_available===true?button('file-catalog','Photos &amp; files'):'';
   const group=groupFor(view,t.id);
-  if(group) return '<p>'+esc(group.kind==='channel'?'Channel':'Group')+' · '+group.member_ids.length+' members. Only members can read it in the app. Messages are stored on this server, not end-to-end encrypted.</p><ul class="moot-group-members">'+
-    group.members.map(m=>'<li>'+peopleAvatar(m)+'<span>'+esc(m.name)+'</span>'+((group.can_manage&&m.id!==view.identity.viewer)?button('group-remove','Remove','data-id="'+esc(group.id)+'" data-member="'+esc(m.id)+'" aria-label="Remove '+esc(m.name)+'"'):'')+'</li>').join('')+'</ul>'+
-    (group.can_manage?button('group-add','Add members','data-id="'+esc(group.id)+'"'):'')+
+  if(group) return '<div class="moot-group-overview"><strong>'+esc(groupScopeLabel(group))+'</strong><p>'+esc(group.archived?'Read-only: the creator is no longer in this workspace.':group.kind==='channel'?'Only the creator can post.':'All members can send messages.')+'</p><p>Only members can read here. New members can read retained history. Messages are stored on this server, not end-to-end encrypted.</p></div>'+
+    (canRenameGroup(view,group)?button('rename-group',group.kind==='channel'?'Rename channel':'Rename group','class="btn btn-soft moot-group-rename"'):'')+
+    '<ul class="moot-group-members">'+group.members.map(m=>'<li>'+peopleAvatar(m)+'<span class="moot-group-member-name"><strong dir="auto">'+esc(m.name)+'</strong><small>'+esc(m.id===group.creator_id?'Creator':group.kind==='channel'?'Subscriber':'Member')+'</small></span>'+((group.can_manage&&m.id!==view.identity.viewer)?button('group-remove','Remove','data-id="'+esc(group.id)+'" data-member="'+esc(m.id)+'" aria-label="Remove '+esc(m.name)+'"'):'')+'</li>').join('')+'</ul>'+
+    (group.can_manage?button('group-add',group.kind==='channel'?'Add subscribers':'Add members','data-id="'+esc(group.id)+'"'):'')+
     (!group.can_manage?button('group-remove','Leave '+esc(group.kind),'data-id="'+esc(group.id)+'" data-member="'+esc(view.identity.viewer)+'"'):'')+
     files+button('from-info-search','Search messages')+button('pinned','Pinned messages');
   if(t.peer){
@@ -2239,7 +2251,7 @@ function paintDetails(v,t,focus=false) {
   if(opening&&t.ready)rememberScroll(v,t);
   const focused=panel.contains(document.activeElement)?document.activeElement:null;
   const focusKey=focused?.dataset.chatAction||focused?.dataset.action;
-  const markup=`<header><h2 id="moot-detail-heading" tabindex="-1">${esc(t.peer?threadTitle(t):'Room information')}</h2>${button('close-details',closeIcon,'aria-label="Close details" title="Close details"')}</header>`+detailBody(t);
+  const markup=`<header><h2 id="moot-detail-heading" tabindex="-1">${esc(t.peer||isGroup(t.id)?threadTitle(t):'Room information')}</h2>${button('close-details',closeIcon,'aria-label="Close details" title="Close details"')}</header>`+detailBody(t);
   if(panel._mootMarkup!==markup||!panel.children.length){panel.innerHTML=markup;panel._mootMarkup=markup;}
   panel.hidden=false;
   v.root.querySelector('.moot-chat').dataset.details='true';
@@ -2259,7 +2271,100 @@ function closeDetails(v,t) {
   v.root.querySelector('#moot-thread-info').focus({preventScroll:true});
 }
 function threadInfo(v,t){
-  showDialog(t.peer?threadTitle(t):'Room information',detailBody(t));
+  showDialog(t.peer||isGroup(t.id)?threadTitle(t):'Room information',detailBody(t));
+}
+// Match Rust str::trim and scalar-count validation used by native group titles.
+function groupNameInput(value){
+  const text=value.replace(/^[\x09-\x0d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\x09-\x0d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu,'');
+  return text&&Array.from(text).length<=80&&!/[\x00-\x1f\x7f-\x9f]/u.test(text)?text:null;
+}
+function renameGroupDialog(v,t){
+  const original=groupFor(v,t.id);
+  if(!active(v,t)||!canRenameGroup(v,original)||navigator.onLine===false)return;
+  showDialog(original.kind==='channel'?'Rename channel':'Rename group','<form id="moot-rename-group-form"><p id="moot-rename-current" class="moot-rename-current"></p><label for="moot-rename-name">New name (1–80 characters)</label><input id="moot-rename-name" name="title" maxlength="160" required disabled><p id="moot-rename-status" role="status">Checking current name…</p><button type="submit" class="btn btn-primary" id="moot-rename-save" disabled>Save name</button><button type="button" class="btn btn-soft" id="moot-rename-check" hidden>Check current name</button></form>');
+  const modal=app.modal,session=app.sessionAbort.signal,c=new AbortController(),form=document.getElementById('moot-rename-group-form'),input=form?.elements.title,
+    status=document.getElementById('moot-rename-status'),currentName=document.getElementById('moot-rename-current'),save=document.getElementById('moot-rename-save'),check=document.getElementById('moot-rename-check');
+  if(!modal||!form||session.aborted)return;
+  const op={expected:null,desired:null,phase:'loading',accepted:false};
+  const current=()=>app.modal===modal&&!c.signal.aborted&&!session.aborted&&still(v)&&app.tab==='chat'&&v.selected===t&&form.isConnected;
+  const manage=g=>g?.id===t.id&&g.kind===original.kind&&typeof g.title==='string'&&canRenameGroup(v,g);
+  const abort=()=>{c.abort();if(app.modal===modal)closeModal();};
+  modal.dispose=()=>{
+    c.abort();session.removeEventListener('abort',abort);
+    if(['saving','checking-result'].includes(op.phase)&&still(v)){
+      toast(op.accepted?'Name change accepted. Open details to check the current name.':'Name change not confirmed. Open details to check the current name.');
+      if(visible(v))void refreshDirectory(v);
+    }
+  };
+  session.addEventListener('abort',abort,{once:true});
+  function buttons(){
+    const name=groupNameInput(input.value);
+    input.disabled=op.phase!=='ready';
+    save.disabled=op.phase!=='ready'||!name||name===op.expected;
+    check.hidden=op.phase!=='blocked';
+  }
+  function blocked(message){
+    if(!current())return;
+    op.phase='blocked';op.expected=null;status.textContent=message;buttons();
+  }
+  function apply(g,known){
+    const now=groupFor(v,t.id);
+    // Do not overwrite a different title already learned while this read
+    // was delayed. The next explicit read checks the current server state.
+    if(!now||(now.title!==known&&now.title!==g.title))return false;
+    v.summary?.abort();
+    v.groups=v.groups.map(x=>x.id===g.id?g:x);
+    t.title=g.title;
+    if(visible(v)){paintList(v);paintHeading(v);}
+    return true;
+  }
+  async function readCurrent(initial=false,afterWrite=false){
+    if(!current())return;
+    const known=groupFor(v,t.id)?.title;
+    op.phase=afterWrite?'checking-result':'loading';status.textContent='Checking current name…';buttons();
+    try{
+      const r=await api('/chat-groups/'+t.id,{signal:c.signal,rejectRedirect:true});
+      if(!current())return;
+      const g=r.group;
+      if(!manage(g)){blocked('Only the current creator can rename this conversation.');return;}
+      if(!apply(g,known)){blocked('The name changed while checking. Check current name again.');return;}
+      op.expected=g.title;
+      currentName.textContent='Current name: '+g.title;
+      if(initial||op.desired===null)input.value=g.title;
+      else input.value=op.desired;
+      op.phase='ready';
+      status.textContent=afterWrite||op.desired!==null?
+        g.title===op.desired?(op.accepted?'Name saved.':'Current name matches your requested name.'):
+          (op.accepted?'Your rename was accepted, but the current name is different. Review both before saving again.':'Current name differs from your requested name. Review both before saving again.'):'';
+      buttons();
+    }catch(e){
+      if(!current())return;
+      handleError(e);
+      if(current())blocked(op.accepted?'The save was accepted, but the current name could not be checked. Check current name.':'Could not check the current name. Check current name before saving.');
+    }
+  }
+  check.addEventListener('click',()=>{if(op.phase==='blocked')void readCurrent();});
+  input.addEventListener('input',()=>{if(op.phase==='ready')status.textContent='';buttons();});
+  form.addEventListener('submit',async e=>{
+    e.preventDefault();if(!current()||op.phase!=='ready'||save.disabled)return;
+    const requested=groupNameInput(input.value),g=groupFor(v,t.id);
+    if(!requested||requested===op.expected)return;
+    op.desired=requested;op.accepted=false;
+    if(!canRenameGroup(v,g)||g.title!==op.expected){blocked('The name or creator changed. Check current name before saving.');return;}
+    op.phase='saving';status.textContent='Saving name…';buttons();
+    try{
+      const r=await api('/chat-groups/'+t.id,{method:'PATCH',body:{expected_title:op.expected,title:requested},signal:c.signal,rejectRedirect:true});
+      if(!current())return;
+      if(!manage(r.group)||r.group.title!==requested){blocked('Save not confirmed. Check current name.');return;}
+      op.accepted=true;
+      await readCurrent(false,true);
+    }catch(e){
+      if(!current())return;
+      handleError(e);
+      if(current())blocked(e.status===409?'The name changed. Check current name before saving again.':'Save not confirmed. Check current name before another save.');
+    }
+  });
+  void readCurrent(true);
 }
 function agentConnectionSummary(data,target) {
   const links=data?.mcp_links?.available===true||(!data&&app.state?.connection?.mcp_links?.available===true);
@@ -2675,6 +2780,7 @@ export function chatPreviewAction(e){
     case 'invite-contact': void inviteContact(v,el.dataset.kind);break;
     case 'new-group': void groupEditor(v,el.dataset.kind);break;
     case 'group-add': void groupEditor(v,groupFor(v,el.dataset.id)?.kind,el.dataset.id);break;
+    case 'rename-group': if(t)renameGroupDialog(v,t);break;
     case 'group-remove': void changeGroupMember(v,el.dataset.id,el.dataset.member);break;
     case 'room-work': if(t)renderWorkDialog(v,t,el.dataset.mode);break;
     case 'quick-manage': {

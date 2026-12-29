@@ -624,3 +624,16 @@ html[data-om-design] #app .moot-thread-header #moot-private-return:not([hidden])
   .moot-batch-row-actions button{padding:4px;font-size:.75rem;}
   .moot-batch-info strong{font-size:.85rem;}
 }
+
+.moot-group-overview {display:grid;gap:4px;margin-bottom:6px;min-width:0;}
+.moot-group-overview p,.moot-rename-current,#moot-rename-status{margin:0;font-size:.84rem;color:var(--om-muted);overflow-wrap:anywhere;}
+.moot-group-member-name {display:grid;gap:2px;min-width:0;overflow-wrap:anywhere;flex:1;}
+.moot-group-member-name small{font-size:.76rem;color:var(--om-muted);}
+.moot-group-rename,#moot-rename-save,#moot-rename-check{min-height:44px;}
+#moot-rename-check[hidden]{display:none;}
+@media(max-height:430px){
+  #modal-root .modal:has(.moot-group-overview),#modal-root .modal:has(#moot-rename-group-form){padding:10px 12px;max-height:calc(100dvh - 24px);}
+  #modal-root .modal:has(.moot-group-overview) .modal-head,#modal-root .modal:has(#moot-rename-group-form) .modal-head{margin-bottom:4px;gap:6px;}
+  #modal-root .modal:has(.moot-group-overview) .modal-head h2,#modal-root .modal:has(#moot-rename-group-form) .modal-head h2{font-size:1rem;}
+  .moot-group-overview p,.moot-rename-current,#moot-rename-status{font-size:.78rem;line-height:1.25;}
+}

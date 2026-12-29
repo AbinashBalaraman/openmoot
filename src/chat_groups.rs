@@ -182,6 +182,31 @@ impl Engine {
         tx.commit().map_err(db_err)?;
         Ok(out)
     }
+    /// Compare and update only the existing stock title. The current creator
+    /// is the sole writer; a room owner is not an implicit group manager.
+    pub fn rename_chat_group(&self,room:&str,viewer:&str,id:&str,body:&Value)->AResult<Value>{
+        let fields=body.as_object().ok_or_else(||bad("Supply the current and new name."))?;
+        if fields.len()!=2||fields.keys().any(|k|!matches!(k.as_str(),"expected_title"|"title")){
+            return Err(bad("Supply only expected_title and title."));
+        }
+        let expected=body["expected_title"].as_str().filter(|s|!s.is_empty()&&s.chars().count()<=80)
+            .ok_or_else(||bad("Supply the exact current name."))?;
+        let title=require_text(body.get("title"),"A title",1,80)?;
+        if title.chars().any(char::is_control){return Err(bad("A title cannot include control characters."));}
+        let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Immediate).map_err(db_err)?;
+        self.ensure_member(room,viewer)?;
+        let g=Group::load(&tx,room,viewer,id)?;
+        g.require_manager(viewer)?;
+        if g.title!=expected{return Err(conflict("The name has changed. Check the current name."));}
+        if title!=g.title {
+            let changed=tx.execute("UPDATE chat_groups SET title=?1 WHERE room_id=?2 AND conversation=?3 AND creator_id=?4 AND title=?5",
+                params![title,room,id,viewer,expected]).map_err(db_err)?;
+            if changed!=1{return Err(conflict("The name has changed. Check the current name."));}
+        }
+        let result=self.chat_group(room,viewer,id)?;
+        tx.commit().map_err(db_err)?;
+        Ok(result)
+    }
     pub fn add_chat_group_members(&self,room:&str,viewer:&str,id:&str,body:&Value)->AResult<Value>{
         let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Immediate).map_err(db_err)?;
         self.ensure_member(room,viewer)?;
