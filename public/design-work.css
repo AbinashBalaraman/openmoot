@@ -488,3 +488,25 @@ html[data-om-design] #modal-root .om-file-add-choices button span{font-size:.85r
 }
 
 #modal-root form[data-form="end-meeting"] [hidden] {display:none!important;}
+
+#modal-root form[data-form="start-meeting"] [hidden] {display:none!important;}
+#modal-root form[data-form="start-meeting"] button {min-block-size:44px;min-inline-size:44px;}
+#modal-root form[data-form="start-meeting"]>p {margin:0;overflow-wrap:anywhere;}
+#modal-root form[data-form="start-meeting"] .form-row:last-child {justify-content:space-between;}
+@media(max-height:430px) {
+ #modal-root .modal:has(form[data-form="start-meeting"]) {padding:10px 14px;max-height:calc(100dvh - 20px);}
+ #modal-root .modal:has(form[data-form="start-meeting"]) .modal-head {margin-bottom:4px;gap:6px;}
+ #modal-root .modal:has(form[data-form="start-meeting"]) .modal-head h2 {font-size:1.05rem;}
+ #modal-root form[data-form="start-meeting"] {gap:6px;}
+ #modal-root form[data-form="start-meeting"]>p {font-size:.84rem;line-height:1.35;}
+ #modal-root form[data-form="start-meeting"] textarea {min-height:44px;height:45px;}
+}
+
+@media(max-height:430px) {
+ #modal-root .modal:has(form[data-form="start-meeting"]) {display:flex;flex-direction:column;overflow:hidden;}
+ #modal-root .modal:has(form[data-form="start-meeting"]) .modal-head {flex:none;}
+ #modal-root form[data-form="start-meeting"] {flex:1;min-height:0;}
+ #modal-root .om-meeting-start-fields {min-height:52px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:2px;}
+ #modal-root form[data-form="start-meeting"] .form-row:last-child {flex-shrink:0;}
+ #modal-root form[data-form="start-meeting"] .om-meeting-start-status {flex-shrink:0;}
+}

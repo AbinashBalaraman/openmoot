@@ -3528,6 +3528,59 @@ async function reviewUpdateTarget(el){
   }catch(error){if(same()){if(confirmedAuthLoss(error))handleAuthLost(error);else toast('Could not check the current session. Your draft stays here.','error');}}
   finally{if(el.isConnected)el.disabled=false;}
 }
+// Start allocates a new run. A transport failure cannot identify the
+// request from matching names/topics; only an acknowledged receipt can.
+function meetingStartFields(form){
+  const f=new FormData(form);
+  return {name:String(f.get('name')??''),topic:String(f.get('topic')??''),minutes:Number(f.get('minutes')),agenda:String(f.get('agenda')??'')};
+}
+function sameMeetingStartFields(a,b){return a.name===b.name&&a.topic===b.topic&&a.minutes===b.minutes&&a.agenda===b.agenda;}
+function paintMeetingStart(view,form,notice,mode){
+  if(!view.same()||app.modal!==view.modal||!form.isConnected)return;
+  const status=form.querySelector('.om-meeting-start-status'),send=form.querySelector('[type=submit]'),check=form.querySelector('[data-action="check-meeting-start"]'),dismiss=form.querySelector('[data-start-dismiss]');
+  status.textContent=notice;status.hidden=!notice;
+  form.querySelector('.om-meeting-start-explainer').hidden=Boolean(notice);
+  send.hidden=mode!=='ready'&&mode!=='separate';send.disabled=send.hidden;
+  send.textContent=mode==='separate'?'Start separate meeting':'Start meeting';
+  check.hidden=mode!=='check';check.disabled=check.hidden;
+  dismiss.textContent=mode==='ready'?'Cancel':'Close';
+  view.mode=mode;
+}
+function meetingStartLabel(run,zone){return `${run.name} · ${run.day} · ${run.opens}–${run.closes} (${zone})`;}
+async function reviewMeetingStart(view,form){
+  try{
+    const state=await refreshState();
+    if(!view.same()||app.modal!==view.modal||!form.isConnected)return false;
+    renderAll();
+    const t=state?.today;
+    const zone=t?.zone_name||t?.timezone||state?.room?.timezone||'room time';
+    if(!t||typeof t.can_start!=='boolean'){
+      paintMeetingStart(view,form,'Could not confirm the current meeting. Check status again.','check');return false;
+    }
+    const open=t.open;
+    if(t.can_start===false){
+      const label=open?.kind==='meeting'?meetingStartLabel(open,zone):'A meeting';
+      const prefix=view.receipt?`${view.receipt.name} started. `:'Previous start not confirmed. ';
+      paintMeetingStart(view,form,prefix+label+' is open. No second meeting started.','check');return false;
+    }
+    if(open?.kind==='checkin'){
+      paintMeetingStart(view,form,'A check-in is open. No new meeting started here. Check status after it closes.','check');return false;
+    }
+    if(view.attempt){
+      const rows=Array.isArray(t.meetings)?t.meetings:[];
+      const matching=view.attempt.day===t.day?rows.filter(m=>m.kind==='meeting'&&m.status==='closed'&&!view.attempt.keys.has(m.key)&&m.name===view.attempt.body.name.trim()):[];
+      const evidence=view.receipt?`${view.receipt.name} started. `:matching.length?`${matching.length===1?meetingStartLabel(matching[0],zone):matching.length+' similarly named meetings'} closed. Matching name does not identify your request. `:view.attempt.day!==t.day?'Room date changed; previous start not confirmed. ':'Previous start not confirmed. ';
+      paintMeetingStart(view,form,evidence+'No meeting shown today. Starting again creates a separate meeting.','separate');return true;
+    }
+    paintMeetingStart(view,form,'','ready');return true;
+  }catch(error){
+    if(view.same()&&app.modal===view.modal){
+      if(confirmedAuthLoss(error))handleAuthLost(error);
+      else paintMeetingStart(view,form,'Could not check current meeting. Reconnect and check status.','check');
+    }
+    return false;
+  }
+}
 // Closing uses the exact visible run, never whichever run became current.
 function meetingEndAllowed(){
   const t=app.state?.today;
@@ -3939,7 +3992,20 @@ const ACTIONS = {
     openModal(modals.closedMeetingUpdatesModal(meeting), { wide: true, label: 'Closed meeting updates' });
     app.modal.returnFocus = () => document.getElementById(`meeting-updates-${key}`);
   },
-  'start-meeting'() { openModal(modals.startMeetingModal(), { label: 'Start an ad-hoc meeting' }); },
+  'start-meeting'() {
+    if(app.busy||app.tab!=='today')return;
+    if(app.state?.today?.open||app.state?.today?.can_start===false){renderAll();toast('A session is open. Review the current session first.','error');return;}
+    const same=autoRefreshView();
+    openModal(modals.startMeetingModal(), { label:'Start an ad-hoc meeting' });
+    app.modal.meetingStart={same,modal:app.modal,mode:'ready',attempt:null,receipt:null};
+  },
+  async 'check-meeting-start'(el){
+    const view=app.modal?.meetingStart;
+    if(app.busy||!view?.same()||view.mode!=='check'||!el.form?.isConnected)return;
+    app.busy=true;el.disabled=true;
+    try{await reviewMeetingStart(view,el.form);}
+    finally{if(view.same())app.busy=false;}
+  },
   'end-meeting'(el) {
     const open = app.state?.today?.open, key=el.dataset.key;
     if (!open || open.kind !== 'meeting' || open.key!==key || !/^[ar][1-9][0-9]*$/.test(key) || !meetingEndAllowed()) {
@@ -4705,13 +4771,53 @@ const FORMS = {
     void loadMeetingHistory(view);
   },
 
-  'start-meeting'(form) {
-    const body = { name: val(form, 'name'), topic: val(form, 'topic'), minutes: Number(val(form, 'minutes')), agenda: String(new FormData(form).get('agenda') ?? '') };
-    act(() => api('/meeting/start', { method: 'POST', body }), {
-      close: true,
-      success: (res) => `${res.meeting.name} started.`,
-      after: () => { app.tab = 'today'; if(!app.updateDraft)app.updateDraftTarget=null; renderAll(); focusEl('update-input'); },
-    });
+  async 'start-meeting'(form) {
+    const view=app.modal?.meetingStart;
+    if(app.busy||!view?.same()||app.modal!==view.modal||!['ready','separate'].includes(view.mode))return;
+    const snapshot=meetingStartFields(form),separate=view.mode==='separate';
+    app.busy=true;
+    paintMeetingStart(view,form,'Checking current meeting…','pending');
+    try{
+      // Recheck before every explicit start; a newer draft typed while
+      // checking is not silently submitted by the older action.
+      if(!await reviewMeetingStart(view,form)||!view.same()||app.modal!==view.modal)return;
+      if(!sameMeetingStartFields(snapshot,meetingStartFields(form))){
+        paintMeetingStart(view,form,'Your newer draft is kept. Review and press Start when ready.',separate?'separate':'ready');return;
+      }
+      const t=app.state.today;
+      view.attempt={body:snapshot,day:t.day,keys:new Set((t.meetings||[]).map(m=>m.key))};view.receipt=null;
+      paintMeetingStart(view,form,'Starting meeting…','pending');
+      let result;
+      try{
+        result=await api('/meeting/start',{method:'POST',body:{...snapshot,name:snapshot.name.trim(),topic:snapshot.topic.trim()},rejectRedirect:true});
+      }catch(error){
+        if(!view.same()||app.modal!==view.modal)return;
+        if(confirmedAuthLoss(error)){handleAuthLost(error);return;}
+        if(error instanceof ApiError&&error.status===400){
+          view.attempt=null;paintMeetingStart(view,form,error.message||'Check the meeting details.',separate?'separate':'ready');return;
+        }
+        await reviewMeetingStart(view,form);return;
+      }
+      if(!view.same()||app.modal!==view.modal)return;
+      const run=result?.meeting;
+      if(run?.kind!=='meeting'||run.status!=='open'||!/^a[1-9][0-9]*$/.test(run.key)){await reviewMeetingStart(view,form);return;}
+      view.receipt=run;
+      if(!sameMeetingStartFields(snapshot,meetingStartFields(form))){
+        await reviewMeetingStart(view,form);return;
+      }
+      try{
+        await refreshState({inboxAfterWrite:true});
+      }catch(error){
+        if(!view.same()||app.modal!==view.modal)return;
+        if(confirmedAuthLoss(error)){handleAuthLost(error);return;}
+        paintMeetingStart(view,form,`${run.name} started. Could not refresh the view. Check status before starting another.`,'check');return;
+      }
+      if(!view.same()||app.modal!==view.modal)return;
+      if(!sameMeetingStartFields(snapshot,meetingStartFields(form))){
+        await reviewMeetingStart(view,form);return;
+      }
+      closeModal();if(!app.updateDraft)app.updateDraftTarget=null;renderAll();focusEl('update-input');toast(`${run.name} started.`);
+    }finally{if(view.same())app.busy=false;}
   },
 
   async 'end-meeting'(form) {

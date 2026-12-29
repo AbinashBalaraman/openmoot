@@ -127,16 +127,16 @@ export function attachmentsModal(view) {
 export function startMeetingModal() {
   const mins = [15, 25, 30, 45, 60].map((n) => `<option value="${n}"${n === 30 ? ' selected' : ''}>${n} minutes</option>`).join('');
   return (
-    head('Start an ad-hoc meeting', 'Open a room right now') +
+    head('Start an ad-hoc meeting') +
     `<form class="stack" data-form="start-meeting">` +
-    `<p class="small muted">An ad-hoc meeting opens immediately and shows up in today's timetable. Updates, agenda items and the meeting summary all work the same as a scheduled meeting.</p>` +
-    `<div class="form-row">` +
+    `<p class="small muted om-meeting-start-explainer">Opens immediately and appears in today's timetable.</p>` +
+    `<div class="om-meeting-start-fields stack" aria-label="Meeting details"><div class="form-row">` +
     `<div class="field field-grow"><label for="sm-name">Meeting name</label><input id="sm-name" name="name" type="text" maxlength="60" value="Ad-hoc meeting" data-autofocus required></div>` +
     `<div class="field field-narrow"><label for="sm-minutes">Length</label><select id="sm-minutes" name="minutes">${mins}</select></div>` +
     `</div>` +
     `<div class="field"><label for="sm-topic">Topic (optional)</label><input id="sm-topic" name="topic" type="text" maxlength="300" placeholder="What is this meeting for?"></div>` +
-    `<div class="field"><label for="sm-agenda">Agenda (optional, one item per line)</label><textarea id="sm-agenda" name="agenda" rows="3" placeholder="Release checklist&#10;Open requests"></textarea></div>` +
-    `<div class="form-row"><button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">Start meeting</button></div>` +
+    `<div class="field"><label for="sm-agenda">Agenda (optional, one item per line)</label><textarea id="sm-agenda" name="agenda" rows="3" placeholder="Release checklist&#10;Open requests"></textarea></div></div>` +
+    `<p class="om-meeting-start-status" role="status" hidden></p><div class="form-row"><button type="button" class="btn btn-ghost" data-action="close-modal" data-start-dismiss>Cancel</button><button type="button" class="btn btn-soft" data-action="check-meeting-start" hidden>Check status</button><button type="submit" class="btn btn-primary">Start meeting</button></div>` +
     `</form>`
   );
 }
