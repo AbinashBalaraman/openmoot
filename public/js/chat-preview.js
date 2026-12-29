@@ -36,7 +36,7 @@ const isGroup = id => typeof id==='string' && /^(group|channel):[a-z0-9-]+$/.tes
 const groupFor=(v,id)=>v.groups.find(g=>g.id===id);
 const threadTitle = t => isGroup(t.id) ? groupFor(view,t.id)?.title || t.title : t.peer ? (member(t.peer)?.name || t.title || 'Unavailable member') : (app.state?.room?.name || 'Room chat');
 const draft = (v,t) => {
-  if (!v.drafts.has(t.id)) v.drafts.set(t.id,{text:'',start:0,end:0,revision:0,reply:null,pending:null,file:null});
+  if (!v.drafts.has(t.id)) v.drafts.set(t.id,{text:'',start:0,end:0,revision:0,reply:null,pending:null,file:null,batch:null});
   return v.drafts.get(t.id);
 };
 function handleError(e) {
@@ -156,7 +156,7 @@ export function mountChatPreview(root) {
           ${button('latest','Jump to latest','id="moot-jump" hidden')}
           ${button('resume-unread','Read from first unread','id="moot-resume-unread" hidden')}
           <div id="moot-reply" hidden></div>
-          <div id="moot-voice-recording" class="moot-voice-recording" hidden><span class="moot-voice-dot" aria-hidden="true"></span><span id="moot-voice-timer" role="status" aria-live="off"></span><span id="moot-voice-state" role="status"></span>${button('cancel-voice',closeIcon,'aria-label="Discard recording"')}${button('stop-voice',stopIcon,'id="moot-stop-voice" aria-label="Stop and keep recording"')}</div><div id="moot-file-draft" class="moot-file-draft" hidden></div>
+          <div id="moot-voice-recording" class="moot-voice-recording" hidden><span class="moot-voice-dot" aria-hidden="true"></span><span id="moot-voice-timer" role="status" aria-live="off"></span><span id="moot-voice-state" role="status"></span>${button('cancel-voice',closeIcon,'aria-label="Discard recording"')}${button('stop-voice',stopIcon,'id="moot-stop-voice" aria-label="Stop and keep recording"')}</div><div id="moot-file-draft" class="moot-file-draft" hidden></div><div id="moot-batch-draft" class="moot-batch-draft" hidden><span id="moot-batch-summary"></span>${button('review-batch','Review files','id="moot-batch-review" class="btn btn-soft"')}</div>
           <div id="moot-recovery-actions">
             ${button('retry-history','Retry history','id="moot-retry-history" hidden')}
             ${button('check-send-history','Check history','id="moot-check-send-history" hidden')}
@@ -170,8 +170,8 @@ export function mountChatPreview(root) {
           </div>
           <form id="moot-compose" hidden>
             <label class="visually-hidden" for="moot-compose-text">Message</label>
-            ${button('choose-chat-file',paperclipIcon,'id="moot-compose-attachment" class="moot-compose-icon" aria-label="Attach file" title="Attach one file to this conversation (max 512 KiB / 524,288 bytes)" hidden')}
-            <input id="moot-compose-file-input" type="file" tabindex="-1" hidden aria-label="Choose attachment file">
+            ${button('choose-chat-file',paperclipIcon,'id="moot-compose-attachment" class="moot-compose-icon" aria-label="Attach file" title="Attach one to five files (max 512 KiB each)" hidden')}
+            <input id="moot-compose-file-input" type="file" multiple tabindex="-1" hidden aria-label="Choose attachment file">
             <div class="om-compose-field"><textarea id="moot-compose-text" name="text" rows="1" dir="auto" placeholder="Message…" enterkeyhint="enter"></textarea>
             ${button('mention','@','id="moot-compose-mention" class="moot-compose-icon" aria-label="Mention someone" aria-haspopup="dialog" hidden')}
             ${button('draft-emoji',smileIcon,'id="moot-compose-emoji" class="moot-compose-icon" aria-label="Insert emoji" aria-haspopup="dialog"')}</div>
@@ -274,7 +274,7 @@ function paintList(v, { preserveScroll = false } = {}) {
     const peerId = row.peer?.id || '';
     const peer = peerId ? member(peerId) : null;
     const name = peer?.name || row.title || app.state.room.name;
-    const isDraft=Boolean(v.drafts.get(row.id)?.text||v.drafts.get(row.id)?.file);
+    const isDraft=Boolean(v.drafts.get(row.id)?.text||v.drafts.get(row.id)?.file||v.drafts.get(row.id)?.batch);
     const text=Array.from(String(row.last_message?.preview||row.last_message?.text||'')).slice(0,120).join('')||(peerId?'No messages yet':row.kind==='channel'?'No posts yet':'No messages yet');
     const authorId=row.last_message?.author_id;
     const author=authorId===v.identity.viewer?'You':authorId?member(authorId)?.name:'';
@@ -489,7 +489,7 @@ function paintSelection(v) {
   v.root.querySelector('.moot-log').hidden = !t;
   v.root.querySelector('#moot-history-older').hidden = !t?.older;
   paintHistoryControls(v,t);
-  if (!t) {v.root.querySelector('#moot-private-return').hidden=true;v.root.querySelector('#moot-return-files').hidden=true;const f=v.root.querySelector('#moot-file-draft');if(f){f.replaceChildren();f._mootMarkup='';f.hidden=true;}return;}
+  if (!t) {v.root.querySelector('#moot-batch-draft').hidden=true;v.root.querySelector('#moot-private-return').hidden=true;v.root.querySelector('#moot-return-files').hidden=true;const f=v.root.querySelector('#moot-file-draft');if(f){f.replaceChildren();f._mootMarkup='';f.hidden=true;}return;}
   v.root.querySelector('#moot-return-search').hidden=!t.returnSearch;
   v.root.querySelector('#moot-return-files').hidden=!t.returnFiles;
   v.root.querySelector('#moot-private-return').hidden=!t.privateReplyReturn||isSmall()||!groupFor(v,t.privateReplyReturn.group);
@@ -571,6 +571,7 @@ function paintComposer(v,t) {
   if(v.picturePreview&&!currentDraftPicture(v,v.picturePreview))clearDraftPicture(v);
   if(v.picturePrep&&!currentPicturePrep(v,v.picturePrep))clearPicturePrep(v);
   if(v.fileCatalog&&!currentFileCatalog(v,v.fileCatalog))clearFileCatalog(v);
+  if(v.batchReview&&!currentBatchReview(v,v.batchReview))clearBatchReview(v);
   if(v.voice&&(!canAttach(v,t)||app.state?.voice_notes_available!==true))cancelVoice(v);
   const d=draft(v,t);
   const composer=v.root.querySelector('#moot-compose');
@@ -592,7 +593,7 @@ function paintComposer(v,t) {
   const voiceFeature=fileCapability&&app.state?.voice_notes_available===true;
   const canRecord=voiceFeature&&voiceRecorderSupported();
   const mic=v.root.querySelector('#moot-record-voice');
-  const wantsMic=voiceFeature&&allowedToPost&&!d.text.trim()&&!d.file&&!d.pending&&!recording;
+  const wantsMic=voiceFeature&&allowedToPost&&!d.text.trim()&&!d.file&&!d.pending&&!d.batch&&!recording;
   mic.hidden=!wantsMic;mic.disabled=locked;mic.setAttribute('aria-label',canRecord?'Record voice message':'Voice recording unavailable');mic.title=canRecord?'Record a voice message':'Voice recording unavailable in this browser';
   send.hidden=wantsMic;send.disabled=locked||recording||Boolean((d.pending?.file||d.file)&&!fileCapability);
   input.disabled=!allowedToPost||recording;
@@ -611,11 +612,18 @@ function paintComposer(v,t) {
   if(send._mootIcon!==sendMarkup){send.innerHTML=sendMarkup;send._mootIcon=sendMarkup;}
   send.classList.toggle('moot-retry-send',retrying);
   const attachment=v.root.querySelector('#moot-compose-attachment');
-  if(attachment){attachment.hidden=!allowedToPost||!fileCapability;attachment.disabled=locked||recording||Boolean(d.pending)||Boolean(d.file?.voice_note);}
+  if(attachment){attachment.hidden=!allowedToPost||!fileCapability;attachment.disabled=locked||recording||Boolean(d.pending)||Boolean(d.file?.voice_note)||Boolean(d.batch);}
   const fileDraft=v.root.querySelector('#moot-file-draft');
   const fileMarkup=d.file?`<span class="moot-file-icon">${d.file.voice_note?micIcon:chatFileIcon}</span><span class="moot-file-info"><strong dir="auto">${d.file.voice_note?'Voice message':esc(d.file.name)}</strong><small>${d.file.voice_note?voiceDuration(d.file.voice_note.duration_ms)+' · ':''}${chatFileSize(d.file.size)} · Send to this chat</small></span>${d.file.voice_note?button('listen-voice-draft','▶','aria-label="Listen to unsent voice message"'+(d.pending?' disabled':'')):''}${!d.file.voice_note&&draftImageType(d.file)?button('preview-draft-picture','Preview','class="moot-draft-picture-button" aria-label="Preview unsent picture"'+(locked||d.pending?' disabled':'')):''}${button('remove-chat-file',closeIcon,'aria-label="Remove attachment"'+(d.pending?' disabled':''))}`:'';
   if(fileDraft._mootMarkup!==fileMarkup){fileDraft.innerHTML=fileMarkup;fileDraft._mootMarkup=fileMarkup;}
   fileDraft.hidden=!d.file;
+  const batchDraft=v.root.querySelector('#moot-batch-draft');
+  batchDraft.hidden=!d.batch;
+  if(d.batch){
+    const n=d.batch.items.filter(i=>i.status==='confirmed').length,unknown=d.batch.items.some(i=>i.status==='unknown');
+    v.root.querySelector('#moot-batch-summary').textContent=n+' of '+d.batch.items.length+' files confirmed'+(unknown?' · unconfirmed delivery':'');
+    v.root.querySelector('#moot-batch-review').disabled=locked||recording||Boolean(d.pending);
+  }
   const mention=v.root.querySelector('#moot-compose-mention');
   mention.hidden=Boolean(t.peer)||!allowedToPost;mention.disabled=recording||offline||t.revoked||!t.ready;
   const emoji=v.root.querySelector('#moot-compose-emoji');
@@ -1045,7 +1053,7 @@ async function startVoice(v,t){
   if(!canAttach(v,t)||app.state?.voice_notes_available!==true||v.voice)return;
   const d=draft(v,t);
   if(!voiceRecorderSupported()){d.status='Voice recording needs HTTPS and WebM/Opus support. You can attach an existing audio file instead.';paintComposer(v,t);return;}
-  if(d.file||d.pending||v.composition?.draft===d)return;
+  if(d.file||d.pending||d.batch||v.composition?.draft===d)return;
   const op={thread:t,draft:d,phase:'requesting',session:app.sessionAbort.signal,chunks:[],bytes:0};
   op.abort=()=>cancelVoice(v,'Recording discarded because the session ended.');
   op.session.addEventListener('abort',op.abort,{once:true});v.voice=op;d.status='';paintComposer(v,t);v.root.querySelector('[data-chat-action=cancel-voice]')?.focus({preventScroll:true});
@@ -1264,7 +1272,7 @@ function exactFileInThread(v,t,id,expected=null) {
   return meta&&(!expected||sameFileMeta(meta,expected))?meta:null;
 }
 function clearFileRead(v){
-  clearVoicePreview(v);clearDraftPicture(v);clearPicturePrep(v);clearFileCatalog(v);
+  clearVoicePreview(v);clearDraftPicture(v);clearPicturePrep(v);clearFileCatalog(v);clearBatchReview(v);
   const op=v.fileRead;
   if(!op)return;
   v.fileRead=null;
@@ -1511,7 +1519,7 @@ async function downloadChatFile(v,t,id,play=false){
 async function send(v,t,form){
   if(navigator.onLine===false || !active(v,t)||t.revoked||!t.ready||form.dataset.conversation!==t.id||t.peer&&!member(t.peer)||(isGroup(t.id)&&!groupFor(v,t.id)?.can_post))return;
   const d=draft(v,t);
-  if(v.voice)return;
+  if(v.voice||v.batchReview?.run)return;
   if(d.pending?.saving||v.composition?.draft===d||((d.pending?.file||d.file)&&app.state?.chat_attachments_available!==true))return;
   applyDraftConfirmation(v,t,d);
   syncDraftControl(v,t,d,form);
@@ -1572,6 +1580,150 @@ async function send(v,t,form){
   }
 }
 
+function createFileBatch(v,t,d,files){
+  if(!canAttach(v,t)||d.batch||d.pending||v.voice)return;
+  if(files.length<2||files.length>5){d.status='Choose two to five files for a batch.';paintComposer(v,t);return;}
+  if(files.some(f=>!safeChatFileName(f.name.trim())||!Number.isSafeInteger(f.size)||f.size<1||f.size>CHAT_FILE_LIMIT)){
+    d.status='Every selected file must have a safe name and be nonempty, up to 512 KiB. Nothing selected for sending.';paintComposer(v,t);return;
+  }
+  const items=files.map(file=>({id:globalThis.crypto?.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join(''),
+    file,name:file.name.trim(),size:file.size,status:'ready',body:null,attemptedAt:null}));
+  d.batch={items,notice:'',started:false,discardAsked:false};d.status='';
+  paintList(v);paintComposer(v,t);openBatchReview(v,t);
+}
+function currentBatchReview(v,op){
+  return v.batchReview===op&&app.modal===op.modal&&!op.session.aborted&&canAttach(v,op.thread)&&
+    v.drafts.get(op.thread.id)===op.draft&&op.draft.batch===op.batch&&!op.draft.pending&&!v.voice;
+}
+function clearBatchReview(v){
+  const op=v.batchReview;if(!op)return;
+  if(app.modal===op.modal)closeModal();else op.dispose();
+}
+function openBatchReview(v,t){
+  if(!canAttach(v,t)||v.voice)return;
+  const d=draft(v,t),batch=d.batch;
+  if(!batch||d.pending)return;
+  clearFileRead(v);
+  const destination=(t.peer?'Direct message to ':isGroup(t.id)?(groupFor(v,t.id)?.kind==='channel'?'Channel: ':'Group: '):'Room: ')+threadTitle(t);
+  showDialog('Send separate files','<p class="moot-batch-destination" dir="auto"><strong>'+esc(destination)+'</strong></p><p class="moot-batch-note">Originals sent separately, in order. Your draft, reply and selected file stay unchanged. No captions are copied.</p><p id="moot-batch-status" role="status"></p><div class="moot-batch-actions"><button type="button" class="btn btn-primary" id="moot-batch-send"></button><button type="button" class="btn btn-soft" id="moot-batch-discard">Discard batch</button></div><ol id="moot-batch-items" aria-label="Files in send order"></ol>');
+  const op={thread:t,draft:d,batch,session:app.sessionAbort.signal,modal:app.modal,run:null};
+  const list=document.getElementById('moot-batch-items'),sendButton=document.getElementById('moot-batch-send'),discard=document.getElementById('moot-batch-discard'),status=document.getElementById('moot-batch-status');
+  if(!op.modal||!list||op.session.aborted)return;
+  v.batchReview=op;
+  const current=()=>currentBatchReview(v,op)&&list.isConnected;
+  const pending=()=>batch.items.find(i=>i.status!=='confirmed');
+  const done=()=>batch.items.length>0&&!pending();
+  const expired=i=>Boolean(i&&i.attemptedAt!==null&&Date.now()-i.attemptedAt>=SEND_RETRY_MAX_AGE);
+  op.abort=()=>clearBatchReview(v);
+  op.dispose=()=>{
+    const run=op.run;op.run=null;
+    if(run){
+      if(run.item?.status==='sending')run.item.status=run.dispatched?'unknown':'ready';
+      run.controller.abort();
+      batch.notice='Stopped. Confirmed files remain in this chat. Any unconfirmed delivery may already have arrived.';
+    }
+    if(v.batchReview===op)v.batchReview=null;
+    op.session.removeEventListener('abort',op.abort);
+    if(done()&&d.batch===batch)d.batch=null;
+    if(active(v,t)){paintList(v);paintComposer(v,t);}
+  };
+  op.modal.dispose=op.dispose;op.session.addEventListener('abort',op.abort,{once:true});
+  op.modal.returnFocus=()=>v.root.querySelector(d.batch===batch?'#moot-batch-review':'#moot-compose-attachment');
+  const labels={ready:'Not sent',sending:'Sending…',confirmed:'Confirmed sent',failed:'Failed · not confirmed',unknown:'Delivery unconfirmed'};
+  function render(){
+    if(!current())return;
+    const next=pending(),n=batch.items.filter(i=>i.status==='confirmed').length,busy=Boolean(op.run),remaining=batch.items.length-n;
+    status.textContent=n+' of '+batch.items.length+' confirmed. '+(batch.notice||(done()?'All selected files were confirmed.':busy?'Sending one file at a time. Close stops the rest.':n?'Confirmed files remain in the chat.':'No uploads until Send.'));
+    sendButton.textContent=busy?'Sending…':next?.status==='unknown'||next?.status==='failed'?'Retry same file':n?'Send remaining '+remaining+' file'+(remaining===1?'':'s'):'Send '+remaining+' separate file'+(remaining===1?'':'s');
+    sendButton.hidden=done();sendButton.disabled=busy||!next||expired(next);
+    if(next&&expired(next))status.textContent+=' This retry is too old. Check the chat before discarding; do not send a new copy of an unconfirmed file.';
+    discard.hidden=done();discard.disabled=busy;discard.textContent=batch.discardAsked?'Confirm discard':'Discard batch';
+    list.innerHTML=batch.items.map((item,index)=>{
+      const controls=[];
+      if(!busy&&!batch.started&&item.status==='ready'){
+        controls.push('<button type="button" class="btn btn-soft" data-batch-command="up" data-item="'+index+'" aria-label="Move up '+esc(item.name)+'"'+(index?'':' disabled')+'>↑</button>');
+        controls.push('<button type="button" class="btn btn-soft" data-batch-command="down" data-item="'+index+'" aria-label="Move down '+esc(item.name)+'"'+(index<batch.items.length-1?'':' disabled')+'>↓</button>');
+      }
+      if(!busy&&['ready','failed'].includes(item.status))controls.push('<button type="button" class="btn btn-soft" data-batch-command="remove" data-item="'+index+'" aria-label="Remove '+esc(item.name)+'">Remove</button>');
+      return '<li><div class="moot-batch-row"><span class="moot-batch-index">'+(index+1)+'</span><span class="moot-batch-info"><strong dir="auto">'+esc(item.name)+'</strong><small>'+esc(chatFileSize(item.size)+' · '+labels[item.status])+'</small></span></div>'+(controls.length?'<div class="moot-batch-row-actions">'+controls.join('')+'</div>':'')+'</li>';
+    }).join('');
+  }
+  list.addEventListener('click',e=>{
+    const action=e.target.closest('[data-batch-command]');if(!action||!current()||op.run)return;
+    const i=Number(action.dataset.item),item=batch.items[i];if(!item)return;
+    const kind=action.dataset.batchCommand;
+    if(kind==='remove'&&['ready','failed'].includes(item.status))batch.items.splice(i,1);
+    else if(!batch.started&&item.status==='ready'&&kind==='up'&&i>0)[batch.items[i-1],batch.items[i]]=[item,batch.items[i-1]];
+    else if(!batch.started&&item.status==='ready'&&kind==='down'&&i<batch.items.length-1)[batch.items[i+1],batch.items[i]]=[item,batch.items[i+1]];
+    else return;
+    batch.notice='';batch.discardAsked=false;
+    if(!batch.items.length){d.batch=null;closeModal();return;}
+    render();
+    const nextControl=list.querySelector('[data-item="'+Math.max(0,Math.min(batch.items.length-1,kind==='up'?i-1:kind==='down'?i+1:i))+'"][data-batch-command="'+kind+'"]:not([disabled])');
+    (nextControl||sendButton).focus({preventScroll:true});
+  });
+  discard.addEventListener('click',()=>{
+    if(!current()||op.run)return;
+    if(batch.items.some(i=>i.status==='unknown')&&!batch.discardAsked){
+      batch.discardAsked=true;batch.notice='An unconfirmed file may already have arrived. Discarding forgets the exact retry; do not select it again unless you verify the chat.';render();return;
+    }
+    d.batch=null;closeModal();
+  });
+  sendButton.addEventListener('click',async()=>{
+    if(!current()||op.run)return;
+    const first=pending();if(!first||expired(first))return;
+    const retry=first.status==='unknown'||first.status==='failed';
+    const run={controller:new AbortController(),item:null,dispatched:false};op.run=run;batch.started=true;batch.discardAsked=false;
+    const running=()=>current()&&op.run===run&&!run.controller.signal.aborted;
+    batch.notice='';
+    for(const item of batch.items){
+      if(item.status==='confirmed')continue;
+      if(!running()||expired(item))break;
+      if(item!==first&&retry)break;
+      if(!['ready','failed','unknown'].includes(item.status))break;
+      run.item=item;run.dispatched=false;item.status='sending';render();
+      try{
+        if(!item.body){
+          const bytes=new Uint8Array(await item.file.arrayBuffer());
+          if(!running()){if(op.run===run)clearBatchReview(v);return;}
+          if(bytes.length!==item.size||bytes.length>CHAT_FILE_LIMIT)throw new ApiError('File could not be read.',400);
+          let binary='';for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
+          item.body={conversation:t.id,name:item.name,data_base64:btoa(binary),client_message_id:item.id};
+        }
+        if(!running()){if(op.run===run)clearBatchReview(v);return;}
+        if(item.attemptedAt===null)item.attemptedAt=Date.now();
+        run.dispatched=true;
+        const r=await api('/chat-attachments',{method:'POST',body:item.body,signal:run.controller.signal,rejectRedirect:true});
+        if(!running()){if(op.run===run)clearBatchReview(v);return;}
+        const attachment=chatAttachment(r?.message);
+        if(r?.client_message_id!==item.id||r.message?.conversation!==t.id||r.message?.author_id!==v.identity.viewer||
+          !attachment||attachment.name!==item.name||attachment.size!==item.size||attachment.voice_note)throw new ApiError('Unconfirmed file receipt.',0);
+        item.status='confirmed';item.file=null;item.body=null;
+        run.item=null;run.dispatched=false;
+        merge(t,[r.message]);t.messages=t.messages.slice(-150);t.newCount=0;paintLog(v,t,{jump:'latest'});
+        render();
+      }catch(e){
+        if(op.run!==run)return;
+        if(!running()){clearBatchReview(v);return;}
+        handleError(e);
+        if(!running()){if(op.run===run)clearBatchReview(v);return;}
+        item.status=run.dispatched&&(!(e instanceof ApiError)||e.status===0||e.status>=500)?'unknown':'failed';
+        batch.notice=item.status==='unknown'?'Delivery was not confirmed. Retry uses the exact same file and identifier. Remaining files were not attempted.':'This file could not be sent. Remaining files were not attempted. You may retry or remove this file.';
+        run.item=null;run.dispatched=false;
+        if([403,404].includes(e.status))void refreshDirectory(v);
+        break;
+      }
+    }
+    if(op.run!==run)return;
+    op.run=null;
+    if(current()){
+      if(retry&&pending()&&first.status==='confirmed')batch.notice='Retry confirmed. Choose Send remaining when ready.';
+      render();paintList(v);paintComposer(v,t);void refreshDirectory(v);
+    }
+  });
+  render();
+}
+
 function bindRoot(v){
   const root=v.root;
   const input=root.querySelector('#moot-compose-text');
@@ -1604,11 +1756,12 @@ function bindRoot(v){
   });
   const picker=root.querySelector('#moot-compose-file-input');
   picker.addEventListener('change',()=>{
-    const chosen=picker.files?.[0],opening=v.filePicker;v.filePicker=null;
+    const files=Array.from(picker.files||[]),chosen=files[0],opening=v.filePicker;v.filePicker=null;
     picker.value='';
     const t=opening?.thread;
-    if(!chosen||v.voice||!active(v,t)||t.revoked||opening.draft!==draft(v,t)||opening.draft.pending||opening.draft.file?.voice_note||!canAttach(v,t))return;
+    if(!chosen||v.voice||!active(v,t)||t.revoked||opening.draft!==draft(v,t)||opening.draft.pending||opening.draft.batch||opening.draft.file?.voice_note||!canAttach(v,t))return;
     const d=opening.draft,name=chosen.name.trim();
+    if(files.length>1){createFileBatch(v,t,d,files);return;}
     if(!safeChatFileName(name)){d.status='Choose a file with a plain safe name (1–120 characters).';paintComposer(v,t);return;}
     if(!Number.isSafeInteger(chosen.size)||chosen.size<1||chosen.size>CHAT_FILE_LIMIT){d.status='Choose a nonempty file up to 512 KiB (524,288 bytes).';paintComposer(v,t);if(chosen.size>CHAT_FILE_LIMIT)offerSmallerPicture(v,t,d,chosen,name);return;}
     d.file={file:chosen,name,size:chosen.size};d.revision++;d.syncRevision=null;d.status='';
@@ -2583,11 +2736,12 @@ export function chatPreviewAction(e){
     case 'play-voice': if(t)void playVoice(v,t,Number(el.dataset.id));break;
     case 'choose-chat-file': {
       if(!canAttach(v,t)||v.voice)break;
-      const d=draft(v,t);if(d.pending||d.file?.voice_note)break;
+      const d=draft(v,t);if(d.pending||d.batch||d.file?.voice_note)break;
       const picker=v.root.querySelector('#moot-compose-file-input');
       v.filePicker={thread:t,draft:d};picker.value='';picker.click();
       break;
     }
+    case 'review-batch': if(t)openBatchReview(v,t);break;
     case 'remove-chat-file': {
       if(!active(v,t))break;const d=draft(v,t);if(d.pending)break;
       d.file=null;d.revision++;d.status='';paintList(v);paintComposer(v,t);break;
@@ -2739,7 +2893,7 @@ export function previewMessage(id) {
   return active(v,t) ? t.messages.find(m=>m.id===Number(id))||null : null;
 }
 export function previewHasDraft() {
-  return [...view.drafts.values()].some(d=>d.text.trim()||d.file||d.pending) ||
+  return [...view.drafts.values()].some(d=>d.text.trim()||d.file||d.pending||d.batch) ||
     [...view.work.values()].some(d=>d.text.trim()||['saving','unconfirmed'].includes(d.phase));
 }
 export function pauseChatPreview() {
@@ -2895,4 +3049,4 @@ function startSync(v,snapshot){
   })();
 }
 
-window.addEventListener('offline',()=>{if(view.fileRead?.meta.voice_note&&view.fileRead.modal)clearFileRead(view);});
+window.addEventListener('offline',()=>{if(view.fileRead?.meta.voice_note&&view.fileRead.modal)clearFileRead(view);clearBatchReview(view);});

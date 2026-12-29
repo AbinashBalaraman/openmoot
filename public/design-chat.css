@@ -594,3 +594,33 @@ html[data-om-design] #app .moot-thread-header #moot-private-return:not([hidden])
 
 .moot-voice-start-over {min-height:44px;width:100%;}
 .moot-voice-start-over[hidden] {display:none;}
+
+.app[data-om-design] .moot-batch-draft {display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;margin:0 auto 6px;max-width:760px;border:1px solid var(--om-line);border-radius:12px;background:var(--om-subtle);font-size:.8rem;}
+.app[data-om-design] .moot-batch-draft[hidden]{display:none;}
+#moot-batch-review{min-height:44px;flex:none;}
+.moot-batch-destination,.moot-batch-note,#moot-batch-status{margin:0;overflow-wrap:anywhere;}
+.moot-batch-note,#moot-batch-status{font-size:.82rem;color:var(--om-muted);}
+.moot-batch-actions{display:flex;gap:6px;flex-wrap:wrap;}
+.moot-batch-actions button{min-height:44px;flex:1 1 auto;}
+.moot-batch-actions button[hidden]{display:none;}
+#moot-batch-items{list-style:none;padding:0;margin:0;display:grid;gap:6px;max-height:43dvh;overflow:auto;}
+#moot-batch-items li{padding:6px 8px;border:1px solid var(--om-line);border-radius:10px;min-width:0;}
+.moot-batch-row{display:flex;gap:8px;min-width:0;align-items:center;}
+.moot-batch-index{font-weight:600;flex:none;}
+.moot-batch-info{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere;}
+.moot-batch-info small{font-size:.76rem;color:var(--om-muted);}
+.moot-batch-row-actions{display:flex;gap:5px;justify-content:flex-end;}
+.moot-batch-row-actions button{min-height:44px;min-width:44px;border-radius:8px;padding:4px 7px;}
+@media(max-height:430px){
+  #modal-root .modal:has(#moot-batch-items){max-height:calc(100dvh - 24px);padding:10px 12px;}
+  #modal-root .modal:has(#moot-batch-items) .modal-head{margin-bottom:4px;gap:6px;}
+  #modal-root .modal:has(#moot-batch-items) .modal-head h2{font-size:1rem;}
+  .moot-batch-note,#moot-batch-status{font-size:.75rem;line-height:1.2;}
+  .moot-batch-actions{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);}
+  .moot-batch-actions button{white-space:normal;line-height:1.1;font-size:.78rem;padding:4px 6px;}
+  #moot-batch-items{max-height:120px;}
+  #moot-batch-items li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:center;padding:4px;}
+  .moot-batch-row-actions{gap:3px;}
+  .moot-batch-row-actions button{padding:4px;font-size:.75rem;}
+  .moot-batch-info strong{font-size:.85rem;}
+}
