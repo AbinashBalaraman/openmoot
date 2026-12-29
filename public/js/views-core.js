@@ -320,7 +320,7 @@ export function renderNowCard(state, nowMs) {
   if (open && open.kind === 'meeting') {
     const ownerOnly = (t.open_end_rule ?? t.end_rule) === 'owner';
     const endBtn = (!ownerOnly || state.viewer?.role === 'owner')
-      ? `<button type="button" class="btn btn-ghost btn-sm" data-action="end-meeting">End meeting</button>`
+      ? `<button type="button" class="btn btn-ghost btn-sm" data-action="end-meeting" data-key="${esc(open.key)}">End meeting</button>`
       : '';
     const screen = open.display || {};
     const canPublish = viewer.role === 'owner' || screen.host_id === viewer.id;

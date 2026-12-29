@@ -473,3 +473,18 @@ html[data-om-design] #modal-root .om-file-add-choices button span{font-size:.85r
   #modal-root form[data-form="retarget-update-draft"] .form-row {justify-content:space-between;}
   #modal-root form[data-form="retarget-update-draft"] .form-row button {min-block-size:44px;min-inline-size:44px;}
 }
+
+#modal-root form[data-form="end-meeting"] .form-row {justify-content:space-between;}
+#modal-root form[data-form="end-meeting"] button {min-block-size:44px;min-inline-size:44px;}
+#modal-root form[data-form="end-meeting"]>p {margin:0;overflow-wrap:anywhere;}
+#modal-root form[data-form="end-meeting"] .om-meeting-end-time {font-size:.85rem;}
+@media(max-height:430px) {
+  #modal-root .modal:has(form[data-form="end-meeting"]) {padding:10px 14px;max-height:calc(100dvh - 20px);}
+  #modal-root .modal:has(form[data-form="end-meeting"]) .modal-head {margin-bottom:4px;gap:6px;}
+  #modal-root .modal:has(form[data-form="end-meeting"]) .modal-head h2 {font-size:1.05rem;}
+  #modal-root form[data-form="end-meeting"] {gap:6px;}
+  #modal-root form[data-form="end-meeting"]>p {font-size:.84rem;line-height:1.35;}
+  #modal-root form[data-form="end-meeting"] textarea {min-height:44px;height:45px;}
+}
+
+#modal-root form[data-form="end-meeting"] [hidden] {display:none!important;}

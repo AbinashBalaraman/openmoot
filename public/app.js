@@ -3528,6 +3528,44 @@ async function reviewUpdateTarget(el){
   }catch(error){if(same()){if(confirmedAuthLoss(error))handleAuthLost(error);else toast('Could not check the current session. Your draft stays here.','error');}}
   finally{if(el.isConnected)el.disabled=false;}
 }
+// Closing uses the exact visible run, never whichever run became current.
+function meetingEndAllowed(){
+  const t=app.state?.today;
+  return (t?.open_end_rule??t?.end_rule)!=='owner'||app.state?.viewer?.role==='owner';
+}
+function paintMeetingEnd(view,form,notice,mode){
+  if(!view.same()||app.modal!==view.modal||!form.isConnected)return;
+  const status=form.querySelector('.om-meeting-end-status'),send=form.querySelector('[type=submit]'),check=form.querySelector('[data-action="check-meeting-end"]'),dismiss=form.querySelector('[data-end-dismiss]');
+  status.textContent=notice;status.hidden=!notice;
+  form.querySelector('.om-meeting-end-explainer').hidden=mode!=='open';
+  send.hidden=mode!=='open';send.disabled=mode!=='open';
+  check.hidden=mode!=='unknown';check.disabled=mode!=='unknown';
+  dismiss.textContent=mode==='open'?'Keep it open':'Done';
+  form.elements.namedItem('summary').readOnly=mode!=='open';
+  view.mode=mode;
+}
+async function readMeetingEnd(view,form){
+  try{
+    const state=await refreshState();
+    if(!view.same()||app.modal!==view.modal||!form.isConnected)return;
+    renderAll();
+    const rows=state?.today?.meetings||[],closed=rows.find(m=>m.key===view.key&&m.status==='closed');
+    if(closed){
+      const submitted=view.summary;
+      const match=submitted&&closed.summary===submitted;
+      paintMeetingEnd(view,form,`${view.name} is closed. ${match?'The stored summary matches your text.':submitted?'The stored summary differs from your text.':'Review the stored summary in Meetings.'} Status only; not who closed it.`,'closed');
+    }else if(state?.today?.open?.key===view.key&&state.today.open.kind==='meeting'&&meetingEndAllowed()){
+      paintMeetingEnd(view,form,`${view.name} is still open. Review your summary; press End meeting again only if intended.`,'open');
+    }else{
+      paintMeetingEnd(view,form,'Could not confirm this exact meeting’s closure. No other meeting was selected. Check status again or close this dialog.','unknown');
+    }
+  }catch(error){
+    if(view.same()&&app.modal===view.modal){
+      if(confirmedAuthLoss(error))handleAuthLost(error);
+      else paintMeetingEnd(view,form,'Could not check this meeting. No automatic retry. Reconnect and check status.','unknown');
+    }
+  }
+}
 const ACTIONS = {
   'file-new-text'(){if(app.modal?.addFileMenu)revealTextFileEditor();},
   'file-new-upload'(){if(app.modal?.addFileMenu&&app.tab==='files'){closeModal();openAttachments('files','om-add-file');}},
@@ -3902,10 +3940,21 @@ const ACTIONS = {
     app.modal.returnFocus = () => document.getElementById(`meeting-updates-${key}`);
   },
   'start-meeting'() { openModal(modals.startMeetingModal(), { label: 'Start an ad-hoc meeting' }); },
-  'end-meeting'() {
-    const open = app.state?.today?.open;
-    if (!open || open.kind !== 'meeting') { toast('No meeting is open right now.', 'error'); return; }
-    openModal(modals.endMeetingModal(open), { label: `End ${open.name}` });
+  'end-meeting'(el) {
+    const open = app.state?.today?.open, key=el.dataset.key;
+    if (!open || open.kind !== 'meeting' || open.key!==key || !/^[ar][1-9][0-9]*$/.test(key) || !meetingEndAllowed()) {
+      renderAll();toast('The meeting changed. Review the current meeting before ending it.','error');return;
+    }
+    const same=autoRefreshView(), zone=app.state.today.zone_name||app.state.room.timezone||'room time';
+    openModal(modals.endMeetingModal(open,zone), { label: `End ${open.name}` });
+    app.modal.meetingEnd={key,name:open.name,same,modal:app.modal,mode:'open',summary:''};
+  },
+  async 'check-meeting-end'(el){
+    const view=app.modal?.meetingEnd;
+    if(app.busy||!view?.same()||view.mode!=='unknown'||!el.form?.isConnected)return;
+    const form=el.form;app.busy=true;el.disabled=true;
+    try{await readMeetingEnd(view,form);}
+    finally{if(view.same())app.busy=false;}
   },
   'agenda-remove'(el) {
     act(() => api(`/agenda/${el.dataset.id}`, { method: 'DELETE' }), { success: 'Agenda item removed.' });
@@ -4665,13 +4714,31 @@ const FORMS = {
     });
   },
 
-  'end-meeting'(form) {
-    const summary = String(new FormData(form).get('summary') ?? '').trim();
-    const key = val(form, 'key');
-    act(() => api('/meeting/end', { method: 'POST', body: { summary, meeting: key || null } }), {
-      close: true,
-      success: (res) => res.message || 'Meeting ended.',
-    });
+  async 'end-meeting'(form) {
+    const view=app.modal?.meetingEnd;
+    if(app.busy||!view?.same()||app.modal!==view.modal||view.mode!=='open'||val(form,'key')!==view.key)return;
+    const summary=String(new FormData(form).get('summary')??'').trim();
+    view.summary=summary;
+    app.busy=true;
+    paintMeetingEnd(view,form,'Checking this exact meeting…','pending');
+    try{
+      if(app.state?.today?.open?.key!==view.key||!meetingEndAllowed()){await readMeetingEnd(view,form);return;}
+      let res;
+      try{res=await api('/meeting/end',{method:'POST',body:{summary,meeting:view.key},rejectRedirect:true});}
+      catch(error){
+        if(!view.same()||app.modal!==view.modal)return;
+        if(confirmedAuthLoss(error)){handleAuthLost(error);return;}
+        if(error instanceof ApiError&&error.status===400){
+          paintMeetingEnd(view,form,error.message||'The meeting could not be ended.','open');return;
+        }
+        await readMeetingEnd(view,form);return;
+      }
+      if(!view.same()||app.modal!==view.modal)return;
+      if(res?.meeting?.key!==view.key||res.meeting.status!=='closed'){await readMeetingEnd(view,form);return;}
+      paintMeetingEnd(view,form,`${view.name} is closed. Summary posted to the room.`,'closed');
+      try{await refreshState({inboxAfterWrite:true});if(view.same()&&app.modal===view.modal)renderAll();}
+      catch(error){if(view.same()&&app.modal===view.modal&&confirmedAuthLoss(error))handleAuthLost(error);}
+    }finally{if(view.same())app.busy=false;}
   },
 
   'edit-msg'(form) {

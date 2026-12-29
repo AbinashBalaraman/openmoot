@@ -141,14 +141,14 @@ export function startMeetingModal() {
   );
 }
 
-export function endMeetingModal(open) {
+export function endMeetingModal(open, zone) {
   return (
-    head(`End ${open.name}?`, 'Close the meeting') +
+    head(`End ${open.name}?`) +
     `<form class="stack" data-form="end-meeting">` +
     `<input type="hidden" name="key" value="${esc(open.key || '')}">` +
-    `<p>Ending the meeting locks updates and writes a summary of who did what to the room feed. Leave the box empty for the automatic summary, or write your own.</p>` +
-    `<div class="field"><label for="em-summary">Custom summary (optional)</label><textarea id="em-summary" name="summary" rows="4" maxlength="4000" placeholder="Leave empty to use the automatic summary…" data-autofocus></textarea></div>` +
-    `<div class="form-row"><button type="button" class="btn btn-ghost" data-action="close-modal">Keep it open</button><button type="submit" class="btn btn-primary">End meeting</button></div>` +
+    `<p class="om-meeting-end-time">${esc(open.day)} · ${esc(open.opens)}–${esc(open.closes)} (${esc(zone)})</p><p class="om-meeting-end-explainer">Locks updates and posts a summary to the room. Leave blank for the automatic summary.</p>` +
+    `<div class="field"><label for="em-summary">Custom summary (optional)</label><textarea id="em-summary" name="summary" rows="3" maxlength="4000" placeholder="Leave empty to use the automatic summary…" data-autofocus></textarea></div>` +
+    `<p class="om-meeting-end-status" role="status" hidden></p><div class="form-row"><button type="button" class="btn btn-ghost" data-action="close-modal" data-end-dismiss>Keep it open</button><button type="button" class="btn btn-soft" data-action="check-meeting-end" hidden>Check status</button><button type="submit" class="btn btn-primary">End meeting</button></div>` +
     `</form>`
   );
 }
