@@ -1266,7 +1266,7 @@ function fileEditScope(form) {
   const current = () => app.modal === view && app.epoch === epoch && app.viewerKey === key &&
     app.state?.room?.code === room && app.state?.viewer?.id === viewer && app.tab === tab &&
     els.modalRoot.contains(form);
-  return {form, room, key, id, revision, current};
+  return {form, room, key, viewer, id, revision, current};
 }
 
 async function compareFileConflict(scope) {
@@ -1360,6 +1360,124 @@ async function compareFileConflict(scope) {
     notice.textContent = 'Editing base changed to revision '+latest.revision+'. Your draft is unchanged. Review it before deliberately saving a new revision.';
     returnToDraft();
   });
+}
+
+
+// Compare the exact native stored note, not an approximation of its
+// whitespace normalization. Text itself is never trimmed.
+function fileStoredNote(note){
+  return String(note??'').replace(/^[\x09-\x0d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\x09-\x0d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu,'')||'';
+}
+function fileEditSnapshot(form){
+  return {text:String(form.elements.namedItem('text')?.value??''),rawNote:String(form.elements.namedItem('note')?.value??'')};
+}
+function sameFileDraft(form,snapshot){
+  const d=fileEditSnapshot(form);return d.text===snapshot.text&&d.rawNote===snapshot.rawNote;
+}
+function validFileRevision(file,id,revision){
+  return file?.id===id&&file.revision===revision&&Number.isSafeInteger(file.current_revision)&&file.current_revision>=revision&&typeof file.text==='string'&&typeof file.name==='string';
+}
+function matchesFileContents(file,body){
+  return file?.text===body.text&&(file.note||'')===fileStoredNote(body.note);
+}
+function reviewFileSave(scope,attempt,acknowledged=false){
+  if(!scope.current())return;
+  const {form,id,revision,room,key,current}=scope;
+  const save=form.querySelector('[type=submit]'),draft=form.elements.namedItem('text'),note=form.elements.namedItem('note');
+  if(!save||!draft||!note)return;
+  form.dataset.fileConflict='1';save.disabled=true;
+  form.querySelector('.om-file-conflict')?.remove();
+  const panel=document.createElement('section');panel.className='om-file-conflict';panel.setAttribute('aria-labelledby','file-save-review-title');
+  const heading=document.createElement('h3');heading.id='file-save-review-title';heading.textContent=acknowledged?'Saved revision acknowledged':'Save not confirmed';
+  const notice=document.createElement('p');notice.setAttribute('role','status');
+  notice.textContent=acknowledged?'The submitted revision was saved. Your newer draft and note are unchanged. Check current revisions before choosing a new editing base.':'Your draft and note are unchanged. Check saved revisions before trying again.';
+  const controls=document.createElement('div');controls.className='form-row';
+  const mk=text=>{const b=document.createElement('button');b.type='button';b.className='btn btn-soft';b.textContent=text;return b;};
+  const check=mk('Check saved revisions'),compare=mk('Compare revisions'),keep=mk('Keep drafting'),base=mk('Use latest revision as editing base (keep my draft)'),view=mk('View matching saved revision');
+  compare.hidden=true;compare.setAttribute('aria-expanded','false');compare.setAttribute('aria-controls','file-save-comparison');
+  base.hidden=true;view.hidden=true;
+  const comparison=document.createElement('div');comparison.id='file-save-comparison';comparison.className='om-file-conflict-comparison';comparison.hidden=true;
+  controls.append(check,view,compare,keep);panel.append(heading,notice,controls,comparison,base);form.append(panel);
+  let observed=null,matching=null,readInProgress=false;
+  const attached=()=>current()&&panel.isConnected&&form.dataset.fileConflict==='1'&&Number(form.dataset.revision)===revision;
+  const draftMatches=file=>matchesFileContents(file,{text:draft.value,note:val(form,'note')});
+  function actions(){
+    if(!attached())return;
+    base.hidden=!observed||comparison.hidden;
+    base.disabled=!observed||draftMatches(observed)&&observed.revision>revision;
+    view.hidden=!matching||!draftMatches(matching)||!observed;
+  }
+  function reveal(on){
+    if(!attached())return;
+    comparison.hidden=!on;compare.setAttribute('aria-expanded',String(on));actions();
+  }
+  compare.onclick=()=>reveal(comparison.hidden);
+  keep.onclick=()=>{reveal(false);draft.focus({preventScroll:true});};
+  draft.addEventListener('input',actions);note.addEventListener('input',actions);
+  function card(label,file){
+    const div=document.createElement('section');div.className='om-file-conflict-revision';
+    const title=document.createElement('h4');title.textContent=label+' '+file.revision;
+    const detail=document.createElement('p');detail.textContent='Saved by '+(file.editor||'OpenMoot')+(file.note?' · Note: '+file.note:' · No change note');
+    const content=document.createElement('pre');content.textContent=file.text;content.tabIndex=0;content.setAttribute('aria-label',label+' '+file.revision+' contents');
+    div.append(title,detail,content);comparison.append(div);
+  }
+  check.onclick=async()=>{
+    if(!attached()||readInProgress)return;
+    if(navigator.onLine===false){notice.textContent='Reconnect and check saved revisions. Your draft is unchanged.';return;}
+    readInProgress=true;observed=null;matching=null;check.disabled=true;compare.hidden=true;reveal(false);comparison.replaceChildren();
+    notice.textContent='Checking immutable revisions and current file…';
+    try{
+      const latest=(await api('/files/'+id,{room,key,rejectRedirect:true})).file;
+      if(!attached())return;
+      if(!validFileRevision(latest,id,latest?.revision)||latest.current_revision!==latest.revision||latest.revision<revision)throw new Error('Current revision not verified.');
+      if(latest.can_edit!==true){closeModal();toast('File edit access changed. The editor was closed.','error');return;}
+      const expectedNext=revision+1;
+      const [oldResponse,nextResponse]=await Promise.all([
+        api('/files/'+id+'?revision='+revision,{room,key,rejectRedirect:true}),
+        latest.revision>=expectedNext?api('/files/'+id+'?revision='+expectedNext,{room,key,rejectRedirect:true}):Promise.resolve(null),
+      ]);
+      if(!attached())return;
+      const original=oldResponse?.file,next=nextResponse?.file;
+      if(!validFileRevision(original,id,revision)||original.name!==latest.name||original.current_revision>latest.revision||
+         latest.revision>=expectedNext&&(!validFileRevision(next,id,expectedNext)||next.name!==latest.name||next.current_revision>latest.revision)){
+        throw new Error('Current file changed while checking.');
+      }
+      matching=next&&matchesFileContents(next,attempt.body)?next:null;
+      observed=latest;
+      card('Original revision',original);
+      if(next&&next.revision!==latest.revision)card(matching?'Matching submitted contents in revision':'Next saved revision',next);
+      if(latest.revision!==original.revision)card('Latest observed revision',latest);
+      compare.hidden=false;compare.disabled=false;
+      if(latest.revision===revision){
+        notice.textContent='Revision '+revision+' is still current at this check. A delayed save may still arrive. Your draft is unchanged; review the current revision before deliberately saving again.';
+      }else if(matching){
+        notice.textContent='Revision '+matching.revision+' contains the submitted text and note. '+(acknowledged?'The original save was acknowledged. ':'This verifies the stored contents, not which request created them. ')+(latest.revision===matching.revision?'It is the latest observed revision. No new save is needed for those contents.':'The latest observed revision is '+latest.revision+'. Compare before making another change.')+' Your current draft and note are unchanged.';
+      }else{
+        notice.textContent='Latest observed revision is '+latest.revision+'. The next saved revision does not match the submitted contents and note. Your draft is unchanged. Compare the versions before choosing a new editing base.';
+      }
+      base.textContent='Use revision '+latest.revision+' as editing base (keep my draft)';
+      view.textContent='View matching saved revision '+(matching?.revision||'');
+      actions();
+    }catch(error){
+      if(!attached())return;
+      if(confirmedAuthLoss(error)){handleAuthLost(error);return;}
+      if(error instanceof ApiError&&[401,403,404].includes(error.status)){closeModal();toast('File access changed. The editor was closed.','error');return;}
+      notice.textContent='Could not verify the current and immutable revisions. Your draft remains unchanged. Check saved revisions again before saving.';
+    }finally{readInProgress=false;if(attached())check.disabled=false;}
+  };
+  base.onclick=()=>{
+    if(!attached()||!observed||comparison.hidden||base.disabled)return;
+    form.dataset.revision=String(observed.revision);delete form.dataset.fileConflict;save.disabled=false;
+    controls.remove();comparison.hidden=true;base.hidden=true;heading.textContent='Editing base updated';
+    notice.textContent='Editing base changed to revision '+observed.revision+'. Your draft is unchanged. Review it before deliberately saving a new revision.';
+    draft.focus({preventScroll:true});
+  };
+  view.onclick=()=>{
+    if(!attached()||!matching||!draftMatches(matching))return;
+    void openSharedFile(id,matching.revision);
+  };
+  // Never focus away from a newer draft the user is actively typing.
+  if(document.activeElement!==draft&&document.activeElement!==note){check.focus({preventScroll:true});panel.scrollIntoView({block:'nearest'});}
 }
 
 
@@ -4241,23 +4359,45 @@ const FORMS = {
   },
 
   'update-file'(form) {
-    const scope = fileEditScope(form);
-    if (!scope || form.dataset.fileConflict === '1' || app.busy) return;
+    const scope=fileEditScope(form);
+    if(!scope||form.dataset.fileConflict==='1'||app.busy)return;
     retireFileSuccessReceipts();
-    const {id, revision, current, room, key} = scope;
-    const body = { expected_revision: revision, text: String(new FormData(form).get('text') ?? ''), note: val(form, 'note') };
-    act(async () => {
-      try { return await api(`/files/${id}`, { method: 'PATCH', body, room, key }); }
-      catch (error) {
-        if (error instanceof ApiError && error.status === 409 && current()) {
-          await compareFileConflict(scope);
-          throw new Error('File changed. Your draft is still in the editor.');
+    const {id,revision,current,room,key,viewer}=scope;
+    const save=form.querySelector('[type=submit]');
+    const snapshot=fileEditSnapshot(form);
+    const body={expected_revision:revision,text:snapshot.text,note:val(form,'note')};
+    const attempt={snapshot,body};
+    form.querySelector('.om-file-conflict')?.remove();
+    void act(async()=>{
+      if(!current())return;
+      save.disabled=true;form.setAttribute('aria-busy','true');
+      let res;
+      try{
+        res=await api('/files/'+id,{method:'PATCH',body,room,key,rejectRedirect:true});
+        if(!current())return;
+        if(!validFileRevision(res?.file,id,revision+1)||res.file.editor_id!==viewer||!matchesFileContents(res.file,body)){
+          reviewFileSave(scope,attempt,false);return;
         }
-        throw error;
+      }catch(error){
+        if(!current())return;
+        if(confirmedAuthLoss(error))throw error;
+        if(error instanceof ApiError&&[401,403,404].includes(error.status)){closeModal();toast('File edit access changed. The editor was closed.','error');return;}
+        if(error instanceof ApiError&&error.status===409){await compareFileConflict(scope);return;}
+        if(error instanceof ApiError&&error.status>=400&&error.status<500){save.disabled=false;throw error;}
+        reviewFileSave(scope,attempt,false);return;
+      }finally{if(current())form.removeAttribute('aria-busy');}
+      if(!current())return;
+      if(!sameFileDraft(form,snapshot)){reviewFileSave(scope,attempt,true);return;}
+      try{await refreshState({inboxAfterWrite:true});}
+      catch(error){
+        if(!current())return;
+        if(confirmedAuthLoss(error))throw error;
+        reviewFileSave(scope,attempt,true);return;
       }
-    }, {
-      after: (_data, res) => { renderAll(); if(current())openSharedFile(id, res.file.revision); fileSuccessReceipt(`Saved revision ${res.file.revision}.`); },
-    });
+      if(!current())return;
+      if(!sameFileDraft(form,snapshot)){reviewFileSave(scope,attempt,true);return;}
+      renderAll();if(current()){fileSuccessReceipt('Saved revision '+res.file.revision+'.');void openSharedFile(id,res.file.revision);}
+    },{refresh:false});
   },
 
   'add-member'(form) {
