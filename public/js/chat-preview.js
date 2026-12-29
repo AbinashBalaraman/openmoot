@@ -145,7 +145,7 @@ export function mountChatPreview(root) {
         ${button('more','More conversations','id="moot-list-more" hidden')}
       </section><section class="moot-chat-thread" aria-label="Conversation">
         <header class="moot-thread-header">${button('back','<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>','class="moot-back" aria-label="Back to Chats"')}${button('meeting-reply-back','Back to Meetings','id="moot-meeting-reply-back" hidden')}<span id="moot-thread-avatar" aria-hidden="true"></span><div class="moot-thread-who"><h2 id="moot-thread-title" tabindex="-1">Choose a chat</h2><p id="moot-thread-scope"></p></div><div id="moot-thread-members" class="om-thread-members" hidden></div>
-          ${button('return-files','Back to files','id="moot-return-files" hidden')}${button('return-search','Back to search','id="moot-return-search" hidden')}${button('thread-search',searchIcon,'id="moot-thread-search" aria-label="Search" title="Search messages" hidden')}${button('details','<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>','id="moot-thread-info" aria-label="Open conversation details" title="Conversation details" aria-expanded="false" hidden')}</header>
+          ${button('return-private-group','Back to group','id="moot-private-return" hidden')}${button('return-files','Back to files','id="moot-return-files" hidden')}${button('return-search','Back to search','id="moot-return-search" hidden')}${button('thread-search',searchIcon,'id="moot-thread-search" aria-label="Search" title="Search messages" hidden')}${button('details','<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>','id="moot-thread-info" aria-label="Open conversation details" title="Conversation details" aria-expanded="false" hidden')}</header>
         <div id="moot-thread-tools"></div>
         <div class="moot-log" aria-label="Messages" tabindex="0">
           <div class="moot-history-controls">${button('older','Load earlier messages','id="moot-history-older" hidden')}</div>
@@ -415,6 +415,11 @@ async function refreshDirectory(v, more = false) {
     if(!visible(v)||controller.signal.aborted)return;
     if(!Array.isArray(g.groups)||g.groups.some(x=>!isGroup(x?.id)||!['group','channel'].includes(x.kind)||typeof x.title!=='string'||!Array.isArray(x.member_ids)||!x.member_ids.includes(v.identity.viewer)))throw new Error('Unverified group directory.');
     v.groups=g.groups;
+    if(v.selected?.privateReplyReturn&&!groupFor(v,v.selected.privateReplyReturn.group)){
+      const gone=v.selected.privateReplyReturn.group;v.selected.privateReplyReturn=null;
+      for(const entry of mobileNav?.steps||[])if(entry.thread?.id===gone){entry.thread=null;entry.kind='list';}
+      paintHeading(v);
+    }
     if(v.selected&&isGroup(v.selected.id)&&!groupFor(v,v.selected.id)) closeRevokedGroup(v,v.selected);
     for(const map of [v.drafts,v.positions])if(map)for(const key of map.keys())if(isGroup(key)&&!groupFor(v,key))map.delete(key);
     v.directoryDepth = depth;
@@ -443,6 +448,8 @@ function paintHeading(v) {
   if (!visible(v) || !t) return;
   v.root.querySelector('#moot-return-search').hidden=!t.returnSearch;
   v.root.querySelector('#moot-return-files').hidden=!t.returnFiles;
+  v.root.querySelector('#moot-private-return').hidden=!t.privateReplyReturn||isSmall()||!groupFor(v,t.privateReplyReturn.group);
+  v.root.querySelector('.moot-back').setAttribute('aria-label',t.privateReplyReturn&&groupFor(v,t.privateReplyReturn.group)?'Back to group':'Back to Chats');
   const meetingBack=t.id==='room'&&Boolean(v.meetingReplyReturn);
   v.root.querySelector('#moot-meeting-reply-back').hidden=!meetingBack;
   v.root.querySelector('.moot-back').hidden=meetingBack;
@@ -480,9 +487,11 @@ function paintSelection(v) {
   v.root.querySelector('.moot-log').hidden = !t;
   v.root.querySelector('#moot-history-older').hidden = !t?.older;
   paintHistoryControls(v,t);
-  if (!t) {v.root.querySelector('#moot-return-files').hidden=true;const f=v.root.querySelector('#moot-file-draft');if(f){f.replaceChildren();f._mootMarkup='';f.hidden=true;}return;}
+  if (!t) {v.root.querySelector('#moot-private-return').hidden=true;v.root.querySelector('#moot-return-files').hidden=true;const f=v.root.querySelector('#moot-file-draft');if(f){f.replaceChildren();f._mootMarkup='';f.hidden=true;}return;}
   v.root.querySelector('#moot-return-search').hidden=!t.returnSearch;
   v.root.querySelector('#moot-return-files').hidden=!t.returnFiles;
+  v.root.querySelector('#moot-private-return').hidden=!t.privateReplyReturn||isSmall()||!groupFor(v,t.privateReplyReturn.group);
+  v.root.querySelector('.moot-back').setAttribute('aria-label',t.privateReplyReturn&&groupFor(v,t.privateReplyReturn.group)?'Back to group':'Back to Chats');
   paintHeading(v);
   const composer = v.root.querySelector('#moot-compose');
   if(v.composition && v.composition.thread.id!==t.id) endDraftComposition(v);
@@ -701,7 +710,7 @@ function paintLog(v,t,{jump='preserve',id}={}) {
     const previousGap=previousMessage ? Date.parse(m.created_at)-Date.parse(previousMessage.created_at) : Infinity;
     const grouped=m.author_id && previousMessage?.author_id===m.author_id && previousGap>=0 && previousGap<=300000 &&
       ['chat','message','dm','reply',''].includes(m.kind||'') && ['chat','message','dm','reply',''].includes(previousMessage.kind||'');
-    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false});
+    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false});
     push('message:'+m.id,grouped ? html.replace('class="msg','class="msg moot-grouped') : html);
     previousMessage=m;
   }
@@ -748,7 +757,7 @@ function merge(t,msgs) {
   for(const m of msgs) if(m.deleted_at) rows.delete(m.id); else rows.set(m.id,m);
   t.messages=[...rows.values()].sort((a,b)=>a.id-b.id);
 }
-async function select(v,id,peer,moveFocus=true,fromHistory=false,userInitiated=false) {
+async function select(v,id,peer,moveFocus=true,fromHistory=false,userInitiated=false,restorePrivate=null) {
   if(!visible(v) || (peer ? !member(peer)||peer===v.identity.viewer||id!==chatId(v.identity.viewer,peer) : id!=='room'&&!groupFor(v,id))) return;
   if(userInitiated&&navigator.onLine===false&&v.selected?.id===id&&(v.request||v.selected.ready)){
     showSelectedThread(v,v.selected,moveFocus,fromHistory);
@@ -764,7 +773,8 @@ async function select(v,id,peer,moveFocus=true,fromHistory=false,userInitiated=f
   cancelInitialHistoryRetry(old);
   const t={id,peer, details:false, title:peer?member(peer).name:groupFor(v,id)?.title||'', ready:false,messages:[],firstUnread:(isGroup(id)?groupFor(v,id):peer?v.directory.find(x=>x.id===id):v.room)?.first_unread_id,
     older:false,newer:false,newCount:0,status:'',seen:new Set(),coveredThrough:null,
-    scroll:old?.id===id?old.scroll:v.positions?.get(id)||null};
+    scroll:restorePrivate?.scroll||(old?.id===id?old.scroll:v.positions?.get(id)||null)};
+  if(restorePrivate){t.privateReturnPosition=restorePrivate;t.reviewingJump=Boolean(restorePrivate.reviewingJump||!restorePrivate.scroll?.bottom);}
   if(old?.scroll) { v.positions ||= new Map(); v.positions.set(old.id,old.scroll); }
   v.selected=t;
   if(id!=='room') v.meetingReplyReturn=null;
@@ -808,7 +818,9 @@ function retryInitialHistory(v,t,{manual=false,reconnect=false,userInitiated=fal
     if(!t.historyRetryAt)return;
     if(Date.now()<t.historyRetryAt){armInitialHistoryRetry(v,t);return;}
   }
-  return reload(v,t,t.initialAnchorUnavailable?null:t.firstUnread||null,false,false,false,false,userInitiated);
+  const restored=t.privateReturnPosition;
+  const anchor=restored?Number(restored.scroll?.id)||null:t.firstUnread||null;
+  return reload(v,t,t.initialAnchorUnavailable?null:anchor,false,false,false,false,userInitiated);
 }
 function historyPage(t,controller,query='',limit=PAGE_SIZE){
   return api('/messages?conversation='+encodeURIComponent(t.id)+'&limit='+limit+query,{signal:controller.signal,rejectRedirect:navigator.onLine===false});
@@ -887,7 +899,8 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
     const r=await historyPage(t,controller,q);
     if(!active(v,t)||controller.signal.aborted) return;
     const msgs=parsePage(t,r);
-    rememberScroll(v,t);
+    const privatePosition=t.privateReturnPosition;
+    if(!privatePosition)rememberScroll(v,t);
     if(older){
       merge(t,msgs);
       if(t.messages.length>WINDOW_LIMIT){
@@ -919,6 +932,13 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
     t.status='';
     paintComposer(v,t);
     let focusId=around;
+    if(privatePosition){
+      t.privateReturnPosition=null;t.scroll=privatePosition.scroll;focusId=null;
+      if(t.scroll?.id&&!msgs.some(m=>String(m.id)===String(t.scroll.id))){
+        focusId=msgs.find(m=>m.id>Number(t.scroll.id))?.id??msgs.at(-1)?.id??null;
+        if(focusId)toast('Earlier reading position unavailable. Showing nearby messages.');
+      }
+    }
     if(quote&&around&&!msgs.some(message=>message.id===around)){
       focusId=msgs.find(message=>message.id>around)?.id??msgs.at(-1)?.id??null;
       toast(focusId?'Original message unavailable. Showing nearby messages.':'Original message unavailable. No nearby messages.');
@@ -2258,6 +2278,74 @@ function searchDialog(v,t,restore=false){
   if(stored)void run(stored.term,stored.cursors||[null],stored.id);
 }
 
+function privateReplyTarget(v,t,m){
+  const g=t&&groupFor(v,t.id);
+  if(!g||g.kind!=='group'||!m||m.conversation!==t.id||m.deleted_at||m.poll||
+    !['chat','message','reply','forward','attachment'].includes(m.kind)||
+    !m.author_id||m.author_id===v.identity?.viewer||!g.member_ids.includes(m.author_id))return null;
+  return member(m.author_id)||null;
+}
+function samePrivateReplySource(a,b){
+  if(!a||!b||a.deleted_at||b.deleted_at)return false;
+  if(!['id','conversation','author_id','kind','text','created_at','edited_at','reply_to'].every(k=>a[k]===b[k]))return false;
+  const am=chatAttachment(a),bm=chatAttachment(b);
+  return (!am&&!bm)||(am&&bm&&sameFileMeta(am,bm));
+}
+function returnPrivateGroup(v,t,fromHistory=false){
+  const back=t?.privateReplyReturn;
+  if(!active(v,t)||!back||!groupFor(v,back.group))return;
+  t.privateReplyReturn=null;
+  void select(v,back.group,null,true,fromHistory,false,back);
+}
+function privateReplyDialog(v,t,id){
+  if(!active(v,t)||!t.ready||t.revoked||navigator.onLine===false)return;
+  const source=t.messages.find(m=>m.id===id),peer=privateReplyTarget(v,t,source);
+  if(!peer)return;
+  const exact={...source},target={id:peer.id,name:peer.name};
+  showDialog('Reply privately','<div class="moot-private-destination">'+peopleAvatar(peer)+'<strong dir="auto">'+esc(peer.name)+'</strong></div><p class="moot-private-reply-note">Open a direct chat with this group message’s sender. Nothing from the group message is copied or sent. Your existing drafts remain unchanged.</p><p id="moot-private-reply-status" role="status"></p><button type="button" class="btn btn-primary" id="moot-private-reply-open">Open direct chat</button>');
+  const modal=app.modal,session=app.sessionAbort.signal,c=new AbortController(),status=document.getElementById('moot-private-reply-status'),go=document.getElementById('moot-private-reply-open');
+  if(!modal||!go||session.aborted)return;
+  const abort=()=>{c.abort();if(app.modal===modal)closeModal();};
+  modal.dispose=()=>{c.abort();session.removeEventListener('abort',abort);};
+  session.addEventListener('abort',abort,{once:true});
+  const current=()=>app.modal===modal&&!c.signal.aborted&&!session.aborted&&active(v,t)&&t.ready&&!t.revoked&&navigator.onLine!==false&&go.isConnected;
+  const targetStill=()=>privateReplyTarget(v,t,t.messages.find(m=>m.id===id))?.id===target.id&&member(target.id)?.name===target.name;
+  const unavailable=()=>{if(current()){status.textContent='This message or sender changed or is no longer available. Close and open the action again from the chat.';go.disabled=true;}};
+  go.addEventListener('click',async()=>{
+    if(!current()||go.disabled)return;
+    if(!targetStill()||!samePrivateReplySource(exact,t.messages.find(m=>m.id===id))){unavailable();return;}
+    go.disabled=true;status.textContent='Checking current sender…';
+    try{
+      const response=await api('/messages/'+id,{signal:c.signal,rejectRedirect:true});
+      if(!current())return;
+      if(!samePrivateReplySource(exact,response.message)){unavailable();return;}
+      // Canonical group IDs are route-safe (group: + lowercase ID); stock native paths retain the literal colon.
+      const r=await api('/chat-groups/'+t.id,{signal:c.signal,rejectRedirect:true});
+      if(!current())return;
+      const g=r.group;
+      if(g?.id!==t.id||g.kind!=='group'||!Array.isArray(g.member_ids)||!g.member_ids.includes(v.identity.viewer)||
+        !g.member_ids.includes(target.id)||!g.members?.some(m=>m.id===target.id&&m.name===target.name)||
+        !targetStill()||!samePrivateReplySource(exact,t.messages.find(m=>m.id===id))){unavailable();return;}
+      rememberScroll(v,t);
+      const back={group:t.id,scroll:t.scroll,reviewingJump:t.reviewingJump};
+      const dm=chatId(v.identity.viewer,target.id);
+      closeModal();
+      // The ordinary history/composer route is unchanged: no new draft
+      // text, reply reference or file is inserted, and no send is dispatched.
+      if(isSmall()){
+        mobileBase();writeMobileEntry('chat','thread',{thread:{id:dm,peer:target.id}});
+      }
+      const previous=v.positions?.get(dm);
+      void select(v,dm,target.id,true,isSmall(),true,previous?{scroll:previous,reviewingJump:!previous.bottom}:null);
+      const selected=v.selected;
+      if(selected?.id===dm){selected.privateReplyReturn=back;paintHeading(v);}
+    }catch(err){
+      if(!current())return;
+      handleError(err);
+      if(current()){status.textContent='Could not verify this sender. Nothing was sent. Close and try again.';go.disabled=true;}
+    }
+  });
+}
 function forwardDialog(v,t,m){
   if(navigator.onLine===false||!active(v,t)||isGroup(t.id)||!m||m.deleted_at||m.poll||!['chat','dm','forward','message','reply'].includes(m.kind))return;
   const others=members().filter(p=>p.id!==v.identity.viewer&&p.id!==t.peer);
@@ -2387,6 +2475,8 @@ export function chatPreviewAction(e){
     case 'return-search': if(t)searchDialog(v,t,true);break;
     case 'file-catalog': if(t)fileCatalog(v,t);break;
     case 'return-files': if(t)fileCatalog(v,t,true);break;
+    case 'reply-private': if(t)privateReplyDialog(v,t,Number(el.dataset.id));break;
+    case 'return-private-group': if(t)returnPrivateGroup(v,t);break;
     case 'search-hit':
       if(t) {
         const results=el.closest('#moot-results');
@@ -2510,7 +2600,8 @@ window.addEventListener('popstate',event=>{
   }
   mobileNav.current=to;
   if(!visible(v))return;
-  if(reopen) void select(v,thread.id,thread.peer,true,true);
+  if(reopen && v.selected?.privateReplyReturn?.group===thread.id && groupFor(v,thread.id))returnPrivateGroup(v,v.selected,true);
+  else if(reopen) void select(v,thread.id,thread.peer,true,true);
   else {
     if(to.kind==='thread'||to.kind==='meeting'){to.kind='list';to.thread=null;}
     if(v.mobileOpen)back(v,true);

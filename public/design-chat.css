@@ -580,3 +580,14 @@ html[data-om-design] #app .moot-thread-header #moot-return-files:not([hidden]){f
 #moot-catalog-results button {min-height:64px;gap:8px;}
 .moot-catalog-icon {display:grid;place-items:center;width:36px;height:36px;flex:none;color:var(--om-accent-text);}
 #moot-catalog-results .moot-row-text {min-width:0;overflow-wrap:anywhere;}
+
+html[data-om-design] #app .moot-thread-header #moot-private-return:not([hidden]){font-size:.75rem;max-width:84px;padding:4px;line-height:1.2;min-height:44px;}
+.moot-private-destination{display:flex;align-items:center;gap:10px;overflow-wrap:anywhere;min-width:0;}
+.moot-private-reply-note,#moot-private-reply-status{margin:0;font-size:.85rem;color:var(--om-muted);}
+#moot-private-reply-open{min-height:44px;width:100%;}
+@media(max-height:430px){
+  #modal-root .modal:has(#moot-private-reply-open){padding:10px 12px;max-height:calc(100dvh - 24px);}
+  #modal-root .modal:has(#moot-private-reply-open) .modal-head h2{font-size:1rem;}
+  #modal-root .modal:has(#moot-private-reply-open) .modal-head{margin-bottom:4px;}
+  .moot-private-reply-note,#moot-private-reply-status{font-size:.78rem;line-height:1.3;}
+}

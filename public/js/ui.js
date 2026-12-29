@@ -421,7 +421,7 @@ function renderChatAttachment(m, readOnly) {
     (a.preview_kind!=='none'?'<button type="button" class="btn btn-soft" data-chat-action="preview-chat-file" data-id="'+m.id+'" aria-label="Preview '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Preview</button>':'')+
     '<button type="button" class="btn btn-soft" data-chat-action="download-chat-file" data-id="'+m.id+'" aria-label="Download '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Download</button></div></div>';
 }
-export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowForward = true, canModerate } = {}) {
+export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowForward = true, allowPrivateReply = false, canModerate } = {}) {
   const viewer = state.viewer || {};
   const you = m.author_id && m.author_id === viewer.id;
   const deleted = Boolean(m.deleted_at);
@@ -477,6 +477,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
     actions =
       (bubble ? '<details class="moot-message-menu"><summary aria-label="Message actions">⋯</summary><div class="msg-actions">' : '<div class="msg-actions">') +
       (!allowReply||isDm && !bubble ? '' : `<button type="button" class="msg-action" data-action="reply" data-id="${m.id}">Reply</button>`) +
+      (bubble && allowPrivateReply ? '<button type="button" class="msg-action" data-chat-action="reply-private" data-id="'+m.id+'">Reply privately</button>' : '') +
       `<details class="react-menu"><summary class="msg-action">React +</summary><div class="react-pop" role="group" aria-label="Pick a reaction">${emojis}</div></details>` +
       (bubble ? `<button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${file?'Copy text':'Copy'}</button>` : '') +
       (bubble && allowForward && !m.poll && ['chat','dm','forward','message','reply'].includes(m.kind)
