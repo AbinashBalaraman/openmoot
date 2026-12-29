@@ -591,3 +591,6 @@ html[data-om-design] #app .moot-thread-header #moot-private-return:not([hidden])
   #modal-root .modal:has(#moot-private-reply-open) .modal-head{margin-bottom:4px;}
   .moot-private-reply-note,#moot-private-reply-status{font-size:.78rem;line-height:1.3;}
 }
+
+.moot-voice-start-over {min-height:44px;width:100%;}
+.moot-voice-start-over[hidden] {display:none;}

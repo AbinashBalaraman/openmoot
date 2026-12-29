@@ -5,7 +5,7 @@ const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
   roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false,
-  drafts: new Map(), work: new Map(), agentConnections:new Map(), filter: 'all', query: '', reads: null, request: null, search: null,
+  drafts: new Map(), work: new Map(), agentConnections:new Map(), voicePositions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
 const SEND_RETRY_MAX_AGE = 24 * 60 * 60 * 1000;
@@ -311,6 +311,7 @@ function reconcileRoster(v, roster) {
   const allowed = new Set([...roster.keys()].filter(id => id !== v.identity.viewer)
     .map(id => chatId(v.identity.viewer,id)).concat(v.groups.map(g=>g.id)));
   v.roster = roster;
+  for(const [id,entry] of v.voicePositions)if(entry.conversation!=='room'&&!allowed.has(entry.conversation))v.voicePositions.delete(id);
   v.directory = v.directory.filter(row => allowed.has(row.id));
   for (const cache of [v.drafts,v.positions]) {
     if (cache) for (const id of cache.keys()) if (id !== 'room' && !allowed.has(id)) cache.delete(id);
@@ -415,6 +416,7 @@ async function refreshDirectory(v, more = false) {
     if(!visible(v)||controller.signal.aborted)return;
     if(!Array.isArray(g.groups)||g.groups.some(x=>!isGroup(x?.id)||!['group','channel'].includes(x.kind)||typeof x.title!=='string'||!Array.isArray(x.member_ids)||!x.member_ids.includes(v.identity.viewer)))throw new Error('Unverified group directory.');
     v.groups=g.groups;
+    for(const [id,entry] of v.voicePositions)if(isGroup(entry.conversation)&&!groupFor(v,entry.conversation))v.voicePositions.delete(id);
     if(v.selected?.privateReplyReturn&&!groupFor(v,v.selected.privateReplyReturn.group)){
       const gone=v.selected.privateReplyReturn.group;v.selected.privateReplyReturn=null;
       for(const entry of mobileNav?.steps||[])if(entry.thread?.id===gone){entry.thread=null;entry.kind='list';}
@@ -850,6 +852,8 @@ async function reconcileVisible(v,t,controller){
       const msgs=parsePage(t,r);
       if(msgs.length<limit&&msgs.every(m=>m.id>=min&&m.id<=max)){
         rememberScroll(v,t);
+        const present=new Set(msgs.map(m=>m.id));
+        for(const [id,entry] of v.voicePositions)if(entry.conversation===t.id&&id>=min&&id<=max&&!present.has(id))v.voicePositions.delete(id);
         t.messages=t.messages.filter(m=>m.id<min||m.id>max);
         merge(t,msgs);
         paintLog(v,t,{jump:'forward'});
@@ -1372,15 +1376,95 @@ async function showFilePreview(v,t,id){
     }else fail();
   }catch(e){if(current()){handleError(e);fail();}}
 }
+function voiceFingerprint(op){
+  return [op.meta.name,op.meta.size,op.meta.voice_note?.mime_type,op.meta.voice_note?.duration_ms].join('|');
+}
+function voicePosition(v,op){
+  const entry=v.voicePositions.get(op.id);
+  if(!entry)return 0;
+  if(entry.conversation!==op.thread.id||entry.fingerprint!==voiceFingerprint(op)){v.voicePositions.delete(op.id);return 0;}
+  return entry.seconds;
+}
+function rememberVoicePosition(v,op,audio){
+  if(!op.voiceReady||op.voiceClosed||!still(v)||op.session.aborted||app.viewerKey!==op.key||
+    op.thread.revoked||op.thread.peer&&!member(op.thread.peer)||isGroup(op.thread.id)&&!groupFor(v,op.thread.id))return;
+  // A visible known deletion or replaced metadata must not revive progress.
+  const message=op.thread.messages.find(m=>m.id===op.id),meta=chatAttachment(message);
+  if(!meta||!sameFileMeta(meta,op.meta))return;
+  const max=Math.min(op.meta.voice_note.duration_ms/1000,Number.isFinite(audio.duration)?audio.duration:Infinity);
+  const seconds=audio.currentTime;
+  if(audio.ended||!Number.isFinite(seconds)||seconds<.25||seconds>=max-.25){v.voicePositions.delete(op.id);return;}
+  v.voicePositions.delete(op.id);
+  v.voicePositions.set(op.id,{conversation:op.thread.id,fingerprint:voiceFingerprint(op),seconds});
+  // Independent bounded session cache; no media data, storage, or timers.
+  if(v.voicePositions.size>32)v.voicePositions.delete(v.voicePositions.keys().next().value);
+}
+function waitVoiceMedia(audio,event,signal,ready){
+  if(ready())return Promise.resolve(true);
+  return new Promise(resolve=>{
+    const finish=ok=>{clearTimeout(timer);audio.removeEventListener(event,check);audio.removeEventListener('error',fail);signal.removeEventListener('abort',fail);resolve(ok);};
+    const check=()=>{if(ready())finish(true);},fail=()=>finish(false);
+    const timer=setTimeout(()=>finish(ready()),3000);
+    audio.addEventListener(event,check);audio.addEventListener('error',fail,{once:true});signal.addEventListener('abort',fail,{once:true});
+    if(signal.aborted)fail();
+  });
+}
+async function restoreVoicePosition(v,op,audio,status,restart){
+  const saved=voicePosition(v,op);
+  if(saved>0){
+    const loaded=await waitVoiceMedia(audio,'loadedmetadata',op.controller.signal,()=>audio.readyState>=1);
+    if(!currentFileRead(v,op))return false;
+    const max=Math.min(op.meta.voice_note.duration_ms/1000,Number.isFinite(audio.duration)?audio.duration:Infinity);
+    let resumed=false;
+    if(loaded&&saved<max-.25){
+      try{
+        audio.currentTime=saved;
+        resumed=await waitVoiceMedia(audio,'seeked',op.controller.signal,()=>!audio.seeking&&Math.abs(audio.currentTime-saved)<.25);
+      }catch{}
+    }
+    if(!currentFileRead(v,op))return false;
+    if(resumed){
+      status.textContent='Resumed at '+voiceDuration(saved*1000);
+      restart.hidden=false;
+    }else{
+      v.voicePositions.delete(op.id);
+      if(audio.error)return false;
+      let fromStart=false;
+      try{
+        audio.currentTime=0;
+        fromStart=await waitVoiceMedia(audio,'seeked',op.controller.signal,()=>!audio.seeking&&audio.currentTime<.25);
+      }catch{}
+      if(!currentFileRead(v,op))return false;
+      if(!fromStart){op.voiceReady=true;status.textContent='Resume unavailable. Press Play to listen.';return false;}
+      status.textContent='Could not resume here. Starting from the beginning.';
+    }
+  }
+  op.voiceReady=true;
+  return true;
+}
 async function downloadChatFile(v,t,id,play=false){
   const op=beginFileRead(v,t,id);if(!op)return;
   let url=null;
   if(play){
     if(!op.meta.voice_note){clearFileRead(v);return;}
-    showDialog('Voice message','<p id="moot-voice-play-status" role="status">Loading voice message…</p><audio id="moot-voice-player" controls preload="none" hidden aria-label="Voice message playback"></audio>');
+    showDialog('Voice message','<p id="moot-voice-play-status" role="status">Loading voice message…</p><audio id="moot-voice-player" controls preload="none" hidden aria-label="Voice message playback"></audio><button type="button" class="btn btn-soft moot-voice-start-over" id="moot-voice-start-over" hidden>Start over</button>');
     op.modal=app.modal;
     const audio=document.getElementById('moot-voice-player');
-    op.modal.dispose=()=>{audio.pause();audio.removeAttribute('src');audio.load();if(url)URL.revokeObjectURL(url);url=null;op.controller.abort();op.session.removeEventListener('abort',op.onSessionAbort);if(v.fileRead===op)v.fileRead=null;};
+    const restart=document.getElementById('moot-voice-start-over'),status=document.getElementById('moot-voice-play-status');
+    const remember=()=>{if(currentFileRead(v,op))rememberVoicePosition(v,op,audio);};
+    for(const event of ['timeupdate','pause','seeked'])audio.addEventListener(event,remember);
+    audio.addEventListener('ended',()=>{if(currentFileRead(v,op))v.voicePositions.delete(op.id);});
+    restart.addEventListener('click',async()=>{
+      if(!currentFileRead(v,op)||!op.voiceReady||restart.disabled)return;
+      restart.disabled=true;
+      let restarted=false;
+      try{audio.currentTime=0;restarted=await waitVoiceMedia(audio,'seeked',op.controller.signal,()=>!audio.seeking&&audio.currentTime<.25);}catch{}
+      if(!currentFileRead(v,op))return;
+      restart.disabled=false;
+      if(restarted){v.voicePositions.delete(op.id);restart.hidden=true;status.textContent='Voice message from the beginning';}
+      else {v.voicePositions.delete(op.id);op.voiceReady=false;audio.pause();status.textContent='Could not seek to the beginning. Close and listen again.';}
+    });
+    op.modal.dispose=()=>{rememberVoicePosition(v,op,audio);op.voiceClosed=true;audio.pause();audio.removeAttribute('src');audio.load();if(url)URL.revokeObjectURL(url);url=null;op.controller.abort();op.session.removeEventListener('abort',op.onSessionAbort);if(v.fileRead===op)v.fileRead=null;};
   }
   try {
     const res=await fetch('/api/v1'+chatFilePath(op,'download')+'&room='+encodeURIComponent(op.room),{
@@ -1388,6 +1472,7 @@ async function downloadChatFile(v,t,id,play=false){
       cache:'no-store',redirect:'error',credentials:'same-origin',
     });
     if(!currentFileRead(v,op))return;
+    if(play&&[401,403,404].includes(res.status))v.voicePositions.delete(op.id);
     if(res.status!==200||!/^application\/octet-stream$/i.test(res.headers.get('content-type')||''))throw Error('Download unavailable');
     const stated=res.headers.get('content-length');
     if(stated!==null&&Number(stated)!==op.meta.size)throw Error('Unconfirmed attachment size');
@@ -1409,8 +1494,9 @@ async function downloadChatFile(v,t,id,play=false){
       const audio=document.getElementById('moot-voice-player'),status=document.getElementById('moot-voice-play-status');
       if(!audio||app.modal!==op.modal)return;
       url=URL.createObjectURL(new Blob([bytes],{type:op.meta.voice_note.mime_type}));
-      audio.src=url;audio.hidden=false;status.textContent='Voice message';
-      audio.addEventListener('error',()=>{if(currentFileRead(v,op))status.textContent='Playback unavailable. Download the original voice message instead.';},{once:true});
+      audio.preload='metadata';audio.src=url;audio.hidden=false;status.textContent='Voice message';
+      audio.addEventListener('error',()=>{if(currentFileRead(v,op)){v.voicePositions.delete(op.id);op.voiceReady=false;status.textContent='Playback unavailable. Download the original voice message instead.';}},{once:true});
+      if(!await restoreVoicePosition(v,op,audio,status,document.getElementById('moot-voice-start-over'))||!currentFileRead(v,op))return;
       try{await audio.play();}catch{if(currentFileRead(v,op)&&!audio.error)status.textContent='Ready. Press Play to listen.';}
       return;
     }
@@ -1826,7 +1912,9 @@ function paintMemberPicker(v) {
   }
 }
 function closeRevokedGroup(v,t){
-  cancelVoice(v);clearFileRead(v);cancelInitialHistoryRetry(t);v.request?.abort();v.reads?.abort();v.search?.abort();
+  cancelVoice(v);clearFileRead(v);
+  for(const [id,entry] of v.voicePositions)if(entry.conversation===t.id)v.voicePositions.delete(id);
+  cancelInitialHistoryRetry(t);v.request?.abort();v.reads?.abort();v.search?.abort();
   v.drafts.delete(t.id);v.positions?.delete(t.id);
   if(app.modal&&document.querySelector('#modal-root .moot-modal'))closeModal();
   v.root.querySelector('.moot-log-records').replaceChildren();
@@ -2756,12 +2844,14 @@ async function waitOnce(v,n,signal) {
 export async function refreshPreviewMessage(id, { remove = false } = {}) {
   const v=view,t=v.selected;
   id=Number(id);
+  if(remove)v.voicePositions.delete(id);
   if(!active(v,t)||!t.messages.some(m=>m.id===id))return;
   try {
     if(remove) { t.messages=t.messages.filter(m=>m.id!==id); }
     else {
       const r=await api('/messages/'+id);
       if(!active(v,t)||r?.message?.id!==id||r.message.conversation!==t.id)return;
+      if(r.message.deleted_at)v.voicePositions.delete(id);
       merge(t,[r.message]);
     }
     rememberScroll(v,t);
@@ -2804,3 +2894,5 @@ function startSync(v,snapshot){
     if(v.sync===controller)v.sync=null;
   })();
 }
+
+window.addEventListener('offline',()=>{if(view.fileRead?.meta.voice_note&&view.fileRead.modal)clearFileRead(view);});
