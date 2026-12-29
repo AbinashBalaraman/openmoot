@@ -158,6 +158,44 @@ impl Engine {
         Ok(json!({"room_id":room,"viewer_id":viewer,"room":room_summary,"items":items,"next_cursor":next,
             "groups":group_info["groups"],"snapshot":{"message_after":message_after,"inbox_after":inbox_after}}))
     }
+    /// Literal text search over the same current ordinary conversation scope.
+    /// Never enumerate or activate group schema in a database without groups.
+    /// Results carry only normal message text and currently visible chat labels.
+    pub fn search_all_messages(&self,room:&str,viewer:&str,q:&str,limit:i64,before:Option<i64>)->AResult<Value>{
+        let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
+        self.ensure_member(room,viewer)?;
+        let term=crate::engine::require_text(Some(&json!(q)),"A search term",1,120)?;
+        let limit=limit.clamp(1,50);
+        let upper=match before{Some(n) if n>0=>n-1,Some(_)=>return Err(bad("before must be a positive message ID.")),None=>i64::MAX};
+        let literal=term.replace('\\',"\\\\").replace('%',"\\%").replace('_',"\\_");
+        let groups=if crate::chat_groups::schema_available(&self.conn).map_err(db_err)? {
+            " UNION ALL SELECT g.conversation,g.kind,g.title,NULL FROM chat_groups g
+              JOIN chat_group_members gm ON gm.room_id=g.room_id AND gm.conversation=g.conversation AND gm.member_id=?2
+              JOIN members m ON m.room_id=g.room_id AND m.id=gm.member_id
+              WHERE g.room_id=?1 AND (substr(g.conversation,1,6)='group:' OR substr(g.conversation,1,8)='channel:')"
+        }else{""};
+        let sql=format!("{PEERS}, allowed(conv,kind,title,peer_id) AS MATERIALIZED (
+            SELECT 'room','room',name,NULL FROM rooms WHERE id=?1
+            UNION ALL SELECT conv,'dm',name,peer_id FROM peers{groups}
+          ) SELECT m.id,m.conversation,a.kind,a.title,a.peer_id,m.author_name,m.created_at,m.text
+            FROM allowed a JOIN messages m ON m.room_id=?1 AND m.conversation=a.conv
+            WHERE m.id<=?3 AND m.deleted_at IS NULL AND m.text LIKE ?4 ESCAPE '\\'
+            ORDER BY m.id DESC LIMIT ?5");
+        let mut hits={
+            let mut st=tx.prepare(&sql).map_err(db_err)?;
+            let rows=st.query_map(params![room,viewer,upper,format!("%{}%",literal),limit+1],|r|Ok(json!({
+                "id":r.get::<_,i64>(0)?,"conversation":r.get::<_,String>(1)?,
+                "kind":r.get::<_,String>(2)?,"title":r.get::<_,String>(3)?,"peer_id":r.get::<_,Option<String>>(4)?,
+                "author":r.get::<_,String>(5)?,"created_at":r.get::<_,String>(6)?,"text":r.get::<_,String>(7)?
+            }))).map_err(db_err)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_err)?
+        };
+        // Defense in depth for the exact same current conversation contract.
+        for h in &hits {self.validate_conversation(room,viewer,h["conversation"].as_str().unwrap_or(""),None)?;}
+        let next=if hits.len()>limit as usize{hits.pop();hits.last().and_then(|h|h["id"].as_i64())}else{None};
+        tx.commit().map_err(db_err)?;
+        Ok(json!({"room_id":room,"viewer_id":viewer,"query":term,"hits":hits,"next_before":next}))
+    }
     pub fn acknowledge(&self,room:&str,viewer:&str,conversation:&str,through:i64)->AResult<Value>{
         if through<1 {return Err(bad("through_id must be a positive message ID."));}
         let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Immediate).map_err(db_err)?;
@@ -262,6 +300,32 @@ impl Engine {
         tx.commit().map_err(db_err)?;
         Ok(json!({"conversation":conv,"messages":msgs,"has_older":older,"has_newer":newer,
             "contains_earlier_history":contains_earlier}))
+    }
+}
+
+#[cfg(test)]
+mod all_search_tests {
+    use super::*;
+    #[test]
+    fn all_search_is_read_only_without_lazy_group_schema() {
+        let e=Engine::new(":memory:",0).unwrap();
+        let (room,owner)=e.create_room(None,"Room","UTC","Owner").unwrap();
+        let (guest,_)=e.add_human_guest(&room.id,&owner.id,"Guest","").unwrap();
+        let (peer,_)=e.add_human_guest(&room.id,&owner.id,"Peer","").unwrap();
+        let (foreign,outside)=e.create_room(None,"Elsewhere","UTC","Outside").unwrap();
+        let term="10%_ தமிழ்";
+        let visible=e.post_message(&room.id,&owner.id,&json!({"text":term})).unwrap()["id"].as_i64().unwrap();
+        let dm=e.post_message(&room.id,&guest.id,&json!({"text":term,"to":peer.id})).unwrap()["id"].as_i64().unwrap();
+        e.post_message(&room.id,&owner.id,&json!({"text":term,"to":peer.id})).unwrap();
+        e.post_message(&foreign.id,&outside.id,&json!({"text":term})).unwrap();
+        assert!(!crate::chat_groups::schema_available(&e.conn).unwrap());
+        let first=e.search_all_messages(&room.id,&guest.id,term,1,None).unwrap();
+        assert_eq!(first["hits"][0]["id"],dm);assert_eq!(first["next_before"],dm);
+        let older=e.search_all_messages(&room.id,&guest.id,term,1,Some(dm)).unwrap();
+        assert_eq!(older["hits"][0]["id"],visible);assert!(older["next_before"].is_null());
+        assert!(!crate::chat_groups::schema_available(&e.conn).unwrap());
+        assert_eq!(e.conn.query_row("SELECT count(*) FROM conversation_reads",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert!(e.search_all_messages(&room.id,&outside.id,term,5,None).is_err());
     }
 }
 
