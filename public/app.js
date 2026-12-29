@@ -715,7 +715,7 @@ function fileDraftForRefresh() {
   const name = form.elements.namedItem('name')?.value ?? '';
   const text = form.elements.namedItem('text')?.value ?? '';
   const mime = form.elements.namedItem('mime')?.value ?? 'text/plain';
-  return name || text || mime !== 'text/plain' ? form : null;
+  return name || text || mime !== 'text/plain' || form.dataset.unconfirmed==='1' ? form : null;
 }
 
 function focusedTaskHandoffId() {
@@ -3391,13 +3391,120 @@ function revealTextFileEditor(){
 function resetTextFileEditor(form,focus=true){
   if(!form?.isConnected)return;
   const panel=form.closest('#om-text-file-editor');if(!panel)return;
-  form.reset();delete form.dataset.unconfirmed;form.removeAttribute('aria-busy');
+  form.reset();delete form.dataset.unconfirmed;delete form._fileCreateAttempt;form.querySelector('.om-file-create-review')?.remove();form.removeAttribute('aria-busy');
   for(const e of form.querySelectorAll('input,textarea,select,button')){e.disabled=false;if('readOnly' in e)e.readOnly=false;}
   form.querySelector('.om-file-create-status').hidden=true;
   form.querySelector('[data-action="file-create-check"]').hidden=true;
   form.querySelector('[type=submit]').hidden=false;
   panel.open=false;panel.hidden=true;
   if(focus)document.getElementById('om-add-file')?.focus({preventScroll:true});
+}
+
+// The native create route allocates a new ID on every POST. A browser
+// transport error is not a reason to POST again. Retain the submitted
+// snapshot separately from any newer live draft in the same editor.
+function fileCreateSnapshot(form){
+  return {name:String(form.elements.namedItem('name')?.value??''),mime:String(form.elements.namedItem('mime')?.value??''),text:String(form.elements.namedItem('text')?.value??'')};
+}
+function sameFileCreateDraft(form,original){
+  const d=fileCreateSnapshot(form);return d.name===original.name&&d.mime===original.mime&&d.text===original.text;
+}
+function fileCreateReview(form,attempt){
+  if(!attempt.current())return;
+  form.dataset.unconfirmed='1';form._fileCreateAttempt=attempt;
+  const status=form.querySelector('.om-file-create-status'),submit=form.querySelector('[type=submit]'),check=form.querySelector('[data-action="file-create-check"]');
+  status.hidden=false;
+  status.textContent=attempt.savedId?'File creation acknowledged (#'+attempt.savedId+'). Your current draft is unchanged. Check the saved original before making a separate file.':'Save not confirmed. Check saved files before starting another. Your current draft is unchanged.';
+  submit.hidden=true;submit.disabled=true;check.hidden=false;check.disabled=false;check.textContent='Check saved files';
+  form.querySelector('.om-file-create-review')?.remove();
+  const panel=document.createElement('section');panel.className='om-file-create-review om-file-conflict';panel.setAttribute('aria-label','Submitted file review');
+  const title=document.createElement('h3');title.textContent='Submitted file: '+attempt.name;
+  const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Review submitted text and type';
+  const type=document.createElement('p');type.textContent=attempt.body.mime+' · '+attempt.size+' bytes';
+  const text=document.createElement('pre');text.className='file-reader';text.textContent=attempt.body.text;text.tabIndex=0;text.setAttribute('aria-label','Submitted file contents');
+  details.append(summary,type,text);
+  const results=document.createElement('div');results.className='om-file-create-results';results.setAttribute('aria-label','Saved file candidates');
+  const separate=document.createElement('button');separate.type='button';separate.className='btn btn-soft';separate.textContent='Start a separate file (keep draft)';separate.hidden=true;
+  panel.append(title,details,results,separate);form.append(panel);
+  attempt.panel=panel;attempt.results=results;attempt.separate=separate;attempt.checked=false;
+  const here=()=>attempt.current()&&form._fileCreateAttempt===attempt&&panel.isConnected;
+  separate.onclick=()=>{
+    if(!here()||!attempt.checked||app.busy)return;
+    const proposed=fileStoredNote(val(form,'name')).replace(/[\\/]/g,'-')||'Unnamed draft';
+    openModal(modals.confirmModal({title:'Start a separate file?',message:'“'+proposed+'” is a new file, not a retry. Any saved file stays, even if its name and contents match. Nothing is saved until you press Save file.',form:'confirm-separate-text-file',submitLabel:'Use separate draft',eyebrow:''}),{label:'Start a separate file?'});
+    app.modal.fileSeparate={form,attempt};app.modal.returnFocus=()=>separate;
+  };
+  const focused=document.activeElement;
+  if(![form.elements.namedItem('name'),form.elements.namedItem('mime'),form.elements.namedItem('text')].includes(focused)){
+    check.focus({preventScroll:true});status.scrollIntoView({block:'nearest'});
+  }
+}
+async function checkFileCreate(form,check){
+  const attempt=form?._fileCreateAttempt;
+  if(!attempt||!attempt.current()||!form.isConnected||form.dataset.unconfirmed!=='1'||app.busy||attempt.checking)return;
+  const here=()=>attempt.current()&&form._fileCreateAttempt===attempt&&attempt.panel?.isConnected;
+  const status=form.querySelector('.om-file-create-status');
+  if(navigator.onLine===false){status.textContent='Reconnect and check saved files. Your current draft is unchanged.';return;}
+  attempt.checking=true;attempt.checked=false;check.disabled=true;attempt.separate.hidden=true;attempt.results.replaceChildren();
+  status.textContent='Checking saved files and their original revisions…';
+  try{
+    const response=await api('/files',{room:attempt.room,key:attempt.key,rejectRedirect:true});
+    if(!here())return;
+    if(!Array.isArray(response?.files)||response.files.some(f=>!Number.isSafeInteger(f?.id)||f.id<1||typeof f.name!=='string'||typeof f.mime!=='string'))throw new Error('Unverified file list.');
+    const candidates=response.files.filter(f=>f.name===attempt.name&&f.mime===attempt.body.mime).sort((a,b)=>b.id-a.id);
+    // A bounded metadata shortlist; original text is read only for same
+    // name/type, never filtered by the editable latest revision's byte size.
+    const selected=candidates.slice(0,12);
+    if(attempt.savedId&&!selected.some(f=>f.id===attempt.savedId)){
+      const known=candidates.find(f=>f.id===attempt.savedId);
+      if(known){if(selected.length===12)selected.pop();selected.unshift(known);}
+    }
+    const records=[];
+    for(const item of selected){
+      const original=(await api('/files/'+item.id+'?revision=1',{room:attempt.room,key:attempt.key,rejectRedirect:true}))?.file;
+      if(!here())return;
+      if(!validFileRevision(original,item.id,1)||original.name!==attempt.name||original.mime!==attempt.body.mime)throw new Error('Unverified original revision.');
+      records.push({f:original,match:original.text===attempt.body.text&&original.size===attempt.size});
+    }
+    // The last original response may arrive after a membership change or a
+    // newly created same-name file. Recheck current authorized catalogue before
+    // showing candidates or enabling the deliberate separate-file choice.
+    const confirmed=await api('/files',{room:attempt.room,key:attempt.key,rejectRedirect:true});
+    if(!here())return;
+    if(!Array.isArray(confirmed?.files)||confirmed.files.some(f=>!Number.isSafeInteger(f?.id)||f.id<1||typeof f.name!=='string'||typeof f.mime!=='string'))throw new Error('Unverified current file list.');
+    const currentCandidates=confirmed.files.filter(f=>f.name===attempt.name&&f.mime===attempt.body.mime).sort((a,b)=>b.id-a.id);
+    if(currentCandidates.length!==candidates.length||currentCandidates.some((f,i)=>f.id!==candidates[i].id)){
+      status.textContent='Files changed while checking. Check saved files again. Nothing was saved again; your draft is unchanged.';return;
+    }
+    for(const r of records){
+      const live=currentCandidates.find(f=>f.id===r.f.id);
+      if(!live||!Number.isSafeInteger(live.revision)||live.revision<r.f.revision)throw new Error('Current file metadata not verified.');
+      r.f.current_revision=live.revision;
+    }
+    const matches=records.filter(r=>r.match);
+    for(const {f,match} of records.sort((a,b)=>Number(b.match)-Number(a.match))){
+      const card=document.createElement('section');card.className='om-file-conflict-revision';
+      const h=document.createElement('h4');h.textContent=(match?'Original text matches':'Original text differs')+' · file #'+f.id;
+      const note=document.createElement('p');note.textContent=(f.author||f.editor||'OpenMoot')+' · Original revision 1'+(f.current_revision>1?' · Current revision '+f.current_revision:'');
+      const view=document.createElement('button');view.type='button';view.className='btn btn-soft';view.textContent='View original revision 1 of file #'+f.id;
+      view.onclick=()=>{if(here())void openSharedFile(f.id,1);};
+      card.append(h,note,view);attempt.results.append(card);
+    }
+    const partial=selected.length<candidates.length;
+    const coverage=partial?' Checked '+selected.length+' of '+candidates.length+' files with this name and type; older originals were not checked.':' Checked all '+candidates.length+' files with this name and type.';
+    if(attempt.savedId){
+      status.textContent='File #'+attempt.savedId+' was acknowledged by the create response. '+(matches.some(r=>r.f.id===attempt.savedId)?'Its saved original matches the submitted text.':'Its matching original was not found at this check.')+coverage+' Your current draft is unchanged.';
+    }else if(matches.length){
+      status.textContent=matches.length+' saved original'+(matches.length===1?' matches':'s match')+' the submitted name, type and text. This verifies stored contents, not which request created them.'+coverage+' Your current draft is unchanged. Nothing was saved again.';
+    }else{
+      status.textContent='No matching original was found at this check.'+coverage+' A delayed save may still arrive; this does not prove none was created. Your current draft is unchanged.';
+    }
+    attempt.checked=true;attempt.separate.hidden=false;
+  }catch(error){
+    if(!here())return;
+    if(confirmedAuthLoss(error)){handleAuthLost(error);return;}
+    status.textContent='Could not verify the saved originals. Nothing was saved again. Your draft stays here; check again.';
+  }finally{attempt.checking=false;if(here())check.disabled=false;}
 }
 const ACTIONS = {
   'file-new-text'(){if(app.modal?.addFileMenu)revealTextFileEditor();},
@@ -3411,28 +3518,7 @@ const ACTIONS = {
     app.modal.returnFocus=()=>form.querySelector('[data-action="file-create-close"]');
     els.modalRoot.querySelector('form[data-form="discard-local-text-file"] button[data-action="close-modal"]')?.focus();
   },
-  async 'file-create-check'(el){
-    const form=el.form;
-    if(app.busy||app.tab!=='files'||!form?.isConnected||form.dataset.unconfirmed!=='1')return;
-    const scope=autoRefreshView();
-    el.disabled=true;
-    const status=form.querySelector('.om-file-create-status');
-    try{
-      await refreshState();
-      if(!scope()||!form.isConnected)return;
-      const name=form.elements.namedItem('name').value.trim().replace(/[\\/]/g,'-');
-      app.workspaceSearch ||= {};
-      app.workspaceSearch.files={query:name,mime:'all'};
-      renderAll();
-      status.textContent='Files refreshed for this name. Review the matching entries before starting another file. Nothing was saved again.';
-      document.getElementById('files-search')?.focus({preventScroll:true});
-      els.main.querySelector('#om-files-browse')?.scrollIntoView({block:'start'});
-    }catch(error){
-      if(!scope()||!form.isConnected)return;
-      if(confirmedAuthLoss(error)){handleAuthLost(error);return;}
-      status.textContent='Could not refresh the files. Nothing was saved again. Try checking later.';
-    }finally{if(scope()&&form.isConnected)el.disabled=false;}
-  },
+  async 'file-create-check'(el){await checkFileCreate(el.form,el);},
   async 'checkin-cancel'() {
     if(app.busy||app.tab!=='settings'||app.state?.viewer?.role!=='owner')return;
     const epoch=app.epoch;
@@ -4307,23 +4393,28 @@ const FORMS = {
     closeModal();resetTextFileEditor(form);
   },
 
+  'confirm-separate-text-file'(){
+    const view=app.modal?.fileSeparate,form=view?.form,attempt=view?.attempt;
+    if(app.busy||!form?.isConnected||!attempt?.current()||form._fileCreateAttempt!==attempt||!attempt.checked)return;
+    closeModal();delete form.dataset.unconfirmed;delete form._fileCreateAttempt;
+    attempt.panel?.remove();
+    const submit=form.querySelector('[type=submit]'),check=form.querySelector('[data-action="file-create-check"]'),status=form.querySelector('.om-file-create-status');
+    submit.hidden=false;submit.disabled=false;check.hidden=true;
+    status.hidden=false;status.textContent='Current draft is ready as a separate new file. Existing files stay unchanged. Review before pressing Save file.';
+    form.elements.namedItem('name')?.focus({preventScroll:true});
+  },
+
   'add-file'(form) {
     if(app.tab!=='files'||app.busy||!app.state||!form.isConnected||form.dataset.unconfirmed==='1')return;
     const sameView=autoRefreshView(),room=app.state.room.code,key=app.viewerKey,viewer=app.state.viewer.id;
     const current=()=>sameView()&&form.isConnected;
-    const body={name:val(form,'name'),mime:val(form,'mime')||'text/plain',text:String(new FormData(form).get('text')??'')};
-    const name=body.name.replace(/[\\/]/g,'-'), size=new TextEncoder().encode(body.text).length;
+    const snapshot=fileCreateSnapshot(form);
+    const body={name:val(form,'name'),mime:val(form,'mime')||'text/plain',text:snapshot.text};
+    const name=fileStoredNote(body.name).replace(/[\\/]/g,'-'),size=new TextEncoder().encode(body.text).length;
     const status=form.querySelector('.om-file-create-status'),submit=form.querySelector('[type=submit]');
     const explain=text=>{status.hidden=false;status.textContent=text;};
     if(!name||!size||size>200000){explain('Enter a file name and non-empty text up to 200 KB.');return;}
-    const unconfirmed=()=>{
-      form.dataset.unconfirmed='1';
-      explain('This file may already be saved. Check files before you start another. Your text stays here.');
-      for(const field of form.querySelectorAll('input,textarea'))field.readOnly=true;
-      form.elements.namedItem('mime').disabled=true;
-      submit.hidden=true;submit.disabled=true;
-      const check=form.querySelector('[data-action="file-create-check"]');check.hidden=false;check.focus();
-    };
+    const attempt={current,room,key,viewer,body,name,size,snapshot,savedId:null,checking:false};
     void act(async()=>{
       submit.disabled=true;form.setAttribute('aria-busy','true');status.hidden=true;
       let saved;
@@ -4332,22 +4423,28 @@ const FORMS = {
         if(!current())return;
         saved=result?.file;
         if(!Number.isSafeInteger(saved?.id)||saved.id<1||saved.name!==name||saved.mime!==body.mime||
-           saved.size!==size||saved.author_id!==viewer||saved.revision!==1){unconfirmed();return;}
+           saved.size!==size||saved.author_id!==viewer||saved.revision!==1||saved.preview!==Array.from(body.text).slice(0,200).join('')){
+          fileCreateReview(form,attempt);return;
+        }
+        attempt.savedId=saved.id;
       }catch(error){
         if(!current())return;
         if(error instanceof ApiError&&error.status>=400&&error.status<500){
           if(confirmedAuthLoss(error))throw error;
           explain(error.message||'The room rejected this file. Review your details.');submit.disabled=false;return;
         }
-        unconfirmed();return;
+        fileCreateReview(form,attempt);return;
       }finally{if(current())form.removeAttribute('aria-busy');}
+      if(!current())return;
+      if(!sameFileCreateDraft(form,snapshot)){fileCreateReview(form,attempt);return;}
       try{await refreshState({inboxAfterWrite:true});}
       catch(error){
         if(!current())return;
         if(confirmedAuthLoss(error))throw error;
-        resetTextFileEditor(form);toast('File saved. The list could not be refreshed.','error');return;
+        fileCreateReview(form,attempt);return;
       }
       if(!current())return;
+      if(!sameFileCreateDraft(form,snapshot)){fileCreateReview(form,attempt);return;}
       resetTextFileEditor(form,false);renderAll();
       const id='om-file-text-'+saved.id;let target=document.getElementById(id);
       if(!target||target.closest('[hidden]')){
