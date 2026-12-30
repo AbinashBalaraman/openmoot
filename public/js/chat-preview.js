@@ -5,7 +5,7 @@ import { esc, dayKey, fmtDateLong, fmtDateNum, fmtTime, msgTime, leftLabel, avat
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
-  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,fileForwardAvailable:false,directBlocksAvailable:false,reportsAvailable:false,directBlocks:new Map(),directBlockRead:null,directBlockRevision:0,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),replyReviewOp:null,quoteOpenOp:null,savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
+  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,fileForwardAvailable:false,directBlocksAvailable:false,reportsAvailable:false,directBlocks:new Map(),directBlockRead:null,directBlockRevision:0,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),replyReviewOp:null,quoteOpenOp:null,pendingReceiptRead:null,messageInfoOp:null,savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
   drafts: new Map(), recovery:null, work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,mentionPicker:null,mentionDismissed:null,rosterRevision:0,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
@@ -16,7 +16,7 @@ let hooks = {};
 export function configureChatPreview(options) { hooks = options; }
 export function clearRecoveredDrafts(){clearDraftRecovery(view.recovery?.record||null);view.recovery=null;}
 export function resetChatPreview() {
-  cancelVoice(view); clearFileRead(view);stopReplyReview(view);stopQuoteOpen(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.mentionPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.directBlockRead?.abort();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
+  cancelVoice(view); clearFileRead(view);stopReplyReview(view);stopQuoteOpen(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.mentionPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.directBlockRead?.abort();view.pendingReceiptRead?.abort();view.messageInfoOp?.abort();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
   cancelInitialHistoryRetry(view.selected);
   if (mobileEntry()) history.replaceState(null,'');
   mobileNav=null;
@@ -230,6 +230,7 @@ export function mountChatPreview(root) {
           <div id="moot-voice-recording" class="moot-voice-recording" hidden><span class="moot-voice-dot" aria-hidden="true"></span><span id="moot-voice-timer" role="status" aria-live="off"></span><span id="moot-voice-state" role="status"></span>${button('cancel-voice',closeIcon,'aria-label="Discard recording"')}${button('stop-voice',stopIcon,'id="moot-stop-voice" aria-label="Stop and keep recording"')}</div><div id="moot-file-draft" class="moot-file-draft" hidden></div><div id="moot-batch-draft" class="moot-batch-draft" hidden><span id="moot-batch-summary"></span>${button('review-batch','Review files','id="moot-batch-review" class="btn btn-soft"')}</div>
           <div id="moot-recovery-actions">
             ${button('retry-history','Retry history','id="moot-retry-history" hidden')}
+            ${button('check-send-receipt','Check send status','id="moot-check-send-receipt" hidden')}
             ${button('check-send-history','Check history','id="moot-check-send-history" hidden')}
             ${button('discard-pending-send','Discard pending attempt','id="moot-discard-pending-send" hidden')}
           </div>
@@ -973,7 +974,7 @@ function paintComposer(v,t) {
   const fileCapability=app.state?.chat_attachments_available===true;
   input.disabled=!allowedToPost;
   input.placeholder=allowedToPost?(d.file?'Caption…':'Message…'):groupFor(v,t.id)?.archived?'This conversation is read-only':'Only the channel creator can post';
-  const locked=!allowedToPost||(ownBlock&&!d.pending?.uncertain)||offline || !t.ready || t.revoked || Boolean(t.peer&&!member(t.peer)) || Boolean(d.pending?.saving) ||
+  const locked=!allowedToPost||(ownBlock&&!d.pending?.uncertain)||offline || !t.ready || t.revoked || Boolean(t.peer&&!member(t.peer)) || Boolean(d.pending?.saving||d.pending?.checking) ||
     v.composition?.draft===d || expired;
   const recording=Boolean(v.voice);
   const voiceFeature=fileCapability&&app.state?.voice_notes_available===true;
@@ -1019,10 +1020,12 @@ function paintComposer(v,t) {
   const retry=v.root.querySelector('#moot-retry-history');
   retry.hidden=t.ready||!t.historyError;
   retry.disabled=(offline&&!canTryLocalHistory())||Boolean(v.request);
+  const receiptCheck=v.root.querySelector('#moot-check-send-receipt');
+  receiptCheck.hidden=!d.pending?.uncertain||Boolean(d.pending?.saving);receiptCheck.disabled=offline||Boolean(d.pending?.checking);
   const check=v.root.querySelector('#moot-check-send-history');
   check.hidden=!expired;
-  check.disabled=offline;
-  v.root.querySelector('#moot-discard-pending-send').hidden=!expired;
+  check.disabled=offline||Boolean(d.pending?.checking);
+  const discard=v.root.querySelector('#moot-discard-pending-send');discard.hidden=!expired;discard.disabled=Boolean(d.pending?.checking);
   const reply=v.root.querySelector('#moot-reply');
   const review=d.replyReview,phase=review?.phase||'checking',parent=phase==='present'?review.source:null;
   const label=phase==='deleted'?'Original message deleted':phase==='unverified'?'Original message not verified':phase==='checking'?'Checking original message…':parent?.author||'Original message';
@@ -1032,14 +1035,19 @@ function paintComposer(v,t) {
   if (reply._mootMarkup!==html) { reply.innerHTML=html; reply._mootMarkup=html; }
   reply.hidden=!d.reply;
   v.root.querySelector('#moot-copy-draft').hidden=!(offline && d.text);
-  let text=offline?(canTryLocalHistory()&&t.historyError?t.historyError+' Your draft stays here.':'Offline. Your draft stays here until you reconnect.'):
-    expired?(d.pending.checked?'Recent history opened. Discard the pending attempt before sending a new draft.':
-      'The pending attempt is too old to retry. Check history or discard the attempt; your draft will stay.'):
+  const pending=d.pending,possiblySaved=Boolean(pending?.uncertain||pending?.saving&&pending.dispatched);
+  let text=offline?
+    (possiblySaved?(expired?'Offline. The earlier send may be saved and is too old to retry. Reconnect to check status.':'Offline. Earlier send not confirmed; it may already be saved. Reconnect to check status. Current draft stays here.'):
+      pending?.saving?'Offline while preparing attachment. No new upload started; draft kept.':
+      (canTryLocalHistory()&&t.historyError?t.historyError+' ':'Offline. ')+'Your draft is not queued. Reconnect and tap Send.'):
+    pending?.checking?'Checking earlier send on the server…':
+    expired?(pending.receiptChecked?d.status:pending.checked?'Recent history opened. The earlier send may already be saved. Check send status or discard the pending attempt.':
+      'The earlier send may be saved and is too old to retry. Check send status or history; your draft stays here.'):
     t.historyError||d.status||t.status||'';
   const status=v.root.querySelector('#moot-thread-status');
-  if(ownBlock&&!offline&&!expired&&!d.pending?.saving)text='You blocked new direct messages. Your draft stays here.'+(d.pending?.uncertain?' You can check the same previous send.':'');
+  if(ownBlock&&!offline&&!expired&&!pending?.saving&&!pending?.checking)text=/^(Earlier send|No confirmed receipt|Could not verify the earlier send)/.test(d.status||'')?d.status+' New DMs remain blocked.':'You blocked new direct messages. Your draft stays here.'+(pending?.uncertain?' Earlier send may already be saved; check send status.':'');
   if(v.recovery?.unsafe)text='Could not safely clear saved drafts. Turn off draft recovery or clear this tab’s browser data before sending.';
-  status.textContent=text;status.dataset.confirmed=String(text==='Sent');
+  status.textContent=text;status.dataset.confirmed=String(text==='Saved on server');
 }
 const PAGE_SIZE=50, WINDOW_LIMIT=150;
 const pinnedDirectSummary=(v,id)=>v.personalPins?.items.find(x=>x.kind==='dm'&&x.id===id);
@@ -1942,7 +1950,7 @@ async function send(v,t,form){
   if(navigator.onLine===false || !active(v,t)||t.revoked||!t.ready||form.dataset.conversation!==t.id||t.peer&&!member(t.peer)||(isGroup(t.id)&&!groupFor(v,t.id)?.can_post))return;
   const d=draft(v,t);
   if(v.voice||v.batchReview?.run||(directBlocked(v,t)&&!d.pending?.uncertain))return;
-  if(d.pending?.saving||v.composition?.draft===d||((d.pending?.file||d.file)&&app.state?.chat_attachments_available!==true))return;
+  if(d.pending?.saving||d.pending?.checking||v.composition?.draft===d||((d.pending?.file||d.file)&&app.state?.chat_attachments_available!==true))return;
   applyDraftConfirmation(v,t,d);
   syncDraftControl(v,t,d,form);
   let sent=d.pending?.uncertain?d.pending:null;
@@ -1962,7 +1970,7 @@ async function send(v,t,form){
   }
   // The server currently retains receipts. Do not revive a doubtful request after a long delay.
   if(sent.conversation!==t.id||pendingExpired(sent)){paintComposer(v,t);return;}
-  sent.saving=true; d.pending=sent; d.status=sent.file?'Preparing attachment…':'Sending…'; paintComposer(v,t);
+  sent.saving=true; sent.receiptChecked=false; d.pending=sent; d.status=sent.file?'Preparing attachment…':'Sending…'; paintComposer(v,t);
   if(!saveDraftRecovery(v)){sent.saving=false;d.pending=sent.uncertain?sent:null;d.status='Could not safely clear saved draft. Turn off recovery before sending.';paintComposer(v,t);return;}
   let requestStarted=Boolean(sent.uncertain);
   try{
@@ -1979,7 +1987,7 @@ async function send(v,t,form){
       sent.body.data_base64=btoa(binary);
     }
     d.attemptedRevision=sent.revision;
-    requestStarted=true;
+    requestStarted=true;sent.dispatched=true;
     d.status='Sending…';if(active(v,t))paintComposer(v,t);
     const r=await api(sent.file?'/chat-attachments':t.peer?'/dm':'/messages',{method:'POST',body:sent.body,rejectRedirect:true});
     if(!still(v))return;
@@ -1989,7 +1997,7 @@ async function send(v,t,form){
       if(!a||r.message.author_id!==v.identity.viewer||a.name!==sent.file.name||a.size!==sent.file.size||a.voice_note?.mime_type!==sent.file.voice_note?.mime_type||a.voice_note?.duration_ms!==sent.file.voice_note?.duration_ms)throw new ApiError('Attachment send not confirmed.',0);
     }
     d.pending=null;
-    d.status='Sent';
+    d.status='Saved on server';
     d.confirmed=sent;
     applyDraftConfirmation(v,t,d);saveDraftRecovery(v);
     if(active(v,t)){merge(t,[r.message]);t.messages=t.messages.slice(-150);t.newCount=0;paintComposer(v,t);paintLog(v,t,{jump:'latest'});}
@@ -2004,7 +2012,7 @@ async function send(v,t,form){
     if(isGroup(t.id)&&[403,404].includes(e.status))void refreshDirectory(v);
     sent.uncertain=requestStarted&&(!(e instanceof ApiError) || e.status===0 || e.status>=500);
     d.pending=sent.uncertain?sent:null;saveDraftRecovery(v);
-    d.status=sent.uncertain?(sent.file?'Attachment send not confirmed. Retry submits only the same file and caption to this chat.':'Send not confirmed. Retry submits only the original text to the same chat.'):
+    d.status=sent.uncertain?(sent.file?'Attachment send not confirmed. It may already be saved. Check send status or retry the same file and caption.':'Send not confirmed. It may already be saved. Check send status or retry the same text.'):
       (requestStarted?e.message||'Could not send. Draft kept.':'Could not read the selected file. Draft kept.');
     if(visible(v)&&v.selected?.id===t.id){paintComposer(v,v.selected);if(!sent.uncertain&&sent.body.reply_to&&d.reply===sent.body.reply_to&&e.status===400)void checkReplySource(v,t,{force:true});}
   }
@@ -4902,16 +4910,106 @@ function forwardDialog(v,t,m){
     });
   });
 }
+// A fresh current scope check before presenting a held server receipt.
+async function currentSendScope(v,t,call,current){
+  const roster=verifiedBatchRoster(v,await call('/members?view=directory'));
+  if(!current())throw new Error('Conversation changed.');
+  if(t.peer){
+    const peer=roster.get(t.peer);if(!peer||!member(t.peer))throw new Error('Conversation unavailable.');
+    return 'Direct message with '+peer.name+' · Tag '+pickerCompareTag(t.peer);
+  }
+  if(isGroup(t.id)){
+    const r=await call('/chat-groups/'+t.id);const g=r?.group;
+    if(!current()||!g||g.id!==t.id||!Array.isArray(g.member_ids)||!g.member_ids.includes(v.identity.viewer)||typeof g.title!=='string'||!['group','channel'].includes(g.kind)||!groupFor(v,t.id))throw new Error('Conversation unavailable.');
+    return (g.kind==='channel'?'Channel: ':'Group: ')+g.title+' · Tag '+pickerCompareTag('chat:'+t.id);
+  }
+  if(t.id!=='room')throw new Error('Conversation unavailable.');
+  return 'Room chat: '+(app.state.room.name||'Workspace');
+}
+function parseOwnSendReceipt(v,t,ticket,r){
+  if(r?.room_id!==app.state.room.id||r.viewer_id!==v.identity.viewer||r.conversation!==t.id||r.client_message_id!==ticket.body.client_message_id||!['saved','deleted','missing'].includes(r.state))throw new Error('Unverified send receipt.');
+  if(r.state==='missing'){if(r.message_id!==undefined||r.created_at!==undefined||r.kind!==undefined||r.deleted_at!==undefined)throw new Error('Unverified send receipt.');return r;}
+  if(!Number.isSafeInteger(r.message_id)||r.message_id<=0||typeof r.created_at!=='string'||typeof r.kind!=='string'||Boolean(ticket.file)!==(r.kind==='attachment')||(r.state==='saved'?r.deleted_at!==null:typeof r.deleted_at!=='string'))throw new Error('Unverified send receipt.');
+  return r;
+}
+async function checkPendingReceipt(v,t){
+  if(!active(v,t)||navigator.onLine===false||t.revoked)return;
+  const d=draft(v,t),ticket=d.pending;
+  if(!ticket?.uncertain||ticket.saving||ticket.checking||ticket.conversation!==t.id)return;
+  v.pendingReceiptRead?.abort();const c=new AbortController();let timedOut=false;const timer=setTimeout(()=>{timedOut=true;c.abort();},10000);
+  v.pendingReceiptRead=c;ticket.checking=true;paintComposer(v,t);
+  const current=()=>active(v,t)&&!t.revoked&&d.pending===ticket&&v.pendingReceiptRead===c&&!c.signal.aborted;
+  const call=path=>api(path,{signal:c.signal,rejectRedirect:true});
+  const path='/conversations/send-receipt?'+new URLSearchParams({conversation:t.id,client_message_id:ticket.body.client_message_id});
+  try{
+    const first=parseOwnSendReceipt(v,t,ticket,await call(path));if(!current())return;
+    await currentSendScope(v,t,call,current);if(!current())return;
+    const r=parseOwnSendReceipt(v,t,ticket,await call(path));if(!current())return;
+    if(first.state!=='missing'&&r.state!=='missing'&&first.message_id!==r.message_id)throw new Error('Send receipt changed.');
+    if(r.state==='missing'){
+      ticket.receiptChecked=true;d.status='No confirmed receipt yet. The earlier send may already be saved. '+(pendingExpired(ticket)?'It is too old to retry.':'You may explicitly retry the same send.');
+      return;
+    }
+    d.pending=null;d.confirmed=ticket;d.status=r.state==='deleted'?'Earlier send was saved, then deleted on the server.':'Earlier send confirmed saved on server.';
+    applyDraftConfirmation(v,t,d);saveDraftRecovery(v);
+    // No implicit history open, ACK, send, or reconstruction from text.
+  }catch(e){if(current()||timedOut&&active(v,t)&&d.pending===ticket&&v.pendingReceiptRead===c){if(!timedOut)handleError(e);if(active(v,t)&&d.pending===ticket){ticket.receiptChecked=true;d.status='Could not verify the earlier send. It may already be saved. Check again before choosing what to do.';}}}
+  finally{
+    clearTimeout(timer);ticket.checking=false;
+    if(v.pendingReceiptRead===c)v.pendingReceiptRead=null;
+    if(active(v,t))paintComposer(v,t);
+  }
+}
+function infoTime(value){
+  const date=new Date(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(value)?value+'Z':value);
+  if(!Number.isFinite(date.getTime()))throw new Error('Unverified server time.');
+  let zone=app.state.room.timezone||'UTC';
+  try{new Intl.DateTimeFormat('en-US',{timeZone:zone});}catch{zone='UTC';}
+  return new Intl.DateTimeFormat('en-US',{timeZone:zone,year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'}).format(date)+' · '+zone;
+}
+function messageInfoDialog(v,t,id){
+  if(!batchThreadCurrent(v,t))return;
+  const source=t.messages.find(m=>m.id===id&&!m.deleted_at&&m.author_id===v.identity.viewer);if(!source)return;
+  showDialog('Message info','<div class="moot-message-info"><p id="moot-message-info-status" role="status">Checking server status…</p><div id="moot-message-info-detail" hidden></div><p>Saved on server is not proof of device delivery, reading, or an agent response.</p><button type="button" class="btn btn-soft" id="moot-message-info-check">Check again</button></div>');
+  const root=document.querySelector('#modal-root .moot-message-info'),modal=app.modal,session=app.sessionAbort.signal;
+  const status=root.querySelector('[role=status]'),detail=root.querySelector('#moot-message-info-detail'),check=root.querySelector('#moot-message-info-check');
+  let c=null,timer=null;
+  const current=()=>batchThreadCurrent(v,t)&&!session.aborted&&app.modal===modal&&root.isConnected;
+  const abort=()=>{clearTimeout(timer);c?.abort();c=null;};
+  const op={abort(){abort();if(current()){detail.hidden=true;detail.replaceChildren();check.disabled=false;status.textContent=navigator.onLine===false?'Offline. Reconnect to verify current server status.':'Connection changed. Check current server status again.';}}};v.messageInfoOp?.abort();v.messageInfoOp=op;session.addEventListener('abort',abort,{once:true});
+  modal.dispose=()=>{abort();session.removeEventListener('abort',abort);if(v.messageInfoOp===op)v.messageInfoOp=null;};
+  function parse(r){
+    const m=r?.message;if(!m||m.id!==id||m.conversation!==t.id||m.author_id!==v.identity.viewer||typeof m.created_at!=='string'||!(m.deleted_at===null||typeof m.deleted_at==='string')||!(m.edited_at===null||typeof m.edited_at==='string'))throw new Error('Unverified saved message.');return m;
+  }
+  async function read(){
+    if(!current())return;
+    abort();detail.hidden=true;detail.replaceChildren();check.disabled=true;
+    if(navigator.onLine===false){status.textContent='Offline. Reconnect to verify current server status.';check.disabled=false;return;}
+    status.textContent='Checking this message on the server…';const request=new AbortController();c=request;timer=setTimeout(()=>request.abort(),10000);
+    const valid=()=>current()&&c===request&&!request.signal.aborted;
+    const call=path=>api(path,{signal:request.signal,rejectRedirect:true});
+    try{
+      parse(await call('/messages/'+id));if(!valid())return;
+      const scope=await currentSendScope(v,t,call,valid);if(!valid())return;
+      const m=parse(await call('/messages/'+id));if(!valid())return;
+      status.textContent=m.deleted_at?'Deleted on server (checked).':'Saved on server (checked).';
+      detail.innerHTML='<p><strong>Chat:</strong> <span dir="auto">'+esc(scope)+'</span></p><p><strong>Saved at:</strong> '+esc(infoTime(m.created_at))+'</p>'+(m.deleted_at?'<p><strong>Deleted at:</strong> '+esc(infoTime(m.deleted_at))+'</p>':m.edited_at?'<p><strong>Edited at:</strong> '+esc(infoTime(m.edited_at))+'</p>':'');
+      detail.hidden=false;
+    }catch(e){if(current()&&c===request){if(!request.signal.aborted)handleError(e);if(current())status.textContent='Could not verify current server status. The message may be unavailable. Check again.';}}
+    finally{if(c===request){clearTimeout(timer);c=null;if(current())check.disabled=false;}}
+  }
+  check.onclick=()=>void read();void read();
+}
 async function checkPendingHistory(v,t) {
-  if(!active(v,t)||!pendingExpired(draft(v,t).pending)||navigator.onLine===false)return;
+  if(!active(v,t)||!pendingExpired(draft(v,t).pending)||draft(v,t).pending?.checking||navigator.onLine===false)return;
   const d=draft(v,t), ticket=d.pending;
   t.reviewingJump=true;
   t.scroll=null;
   const opened=await reload(v,t);
-  if(opened&&active(v,t)&&d.pending===ticket&&!t.status&&!t.historyError){ticket.checked=true;paintComposer(v,t);}
+  if(opened&&active(v,t)&&d.pending===ticket&&!t.status&&!t.historyError){ticket.checked=true;ticket.receiptChecked=false;paintComposer(v,t);}
 }
 function confirmDiscardPending(v,t) {
-  if(!active(v,t)||!pendingExpired(draft(v,t).pending))return;
+  if(!active(v,t)||!pendingExpired(draft(v,t).pending)||draft(v,t).pending?.checking)return;
   const d=draft(v,t), ticket=d.pending;
   showDialog('Discard pending attempt?',`<p>This does not delete a message that may already have arrived. Your current draft will stay here. Sending again is a separate action.</p>
     <button type="button" data-autofocus id="moot-confirm-discard-pending">Discard pending attempt</button>`);
@@ -4967,6 +5065,7 @@ export function chatPreviewAction(e){
     case 'back': back(v);break;
     case 'more': void refreshDirectory(v,true);break;
     case 'retry-history': if(t)void retryInitialHistory(v,t,{manual:true,userInitiated:true});break;
+    case 'check-send-receipt': if(t)void checkPendingReceipt(v,t);break;
     case 'check-send-history': if(t)void checkPendingHistory(v,t);break;
     case 'discard-pending-send': if(t)confirmDiscardPending(v,t);break;
     case 'older': if(t?.older)void reload(v,t,null,true);break;
@@ -5052,6 +5151,7 @@ export function chatPreviewAction(e){
     case 'select-forward-messages': if(t)selectForwardMessages(v,t,Number(el.dataset.id));break;
     case 'check-file-forward': if(t&&v.batchForwardPending?.file)batchForwardStatus(v,t,v.batchForwardPending);break;
     case 'forward-file': if(t)forwardFile(v,t,t.messages.find(m=>m.id===Number(el.dataset.id)));break;
+    case 'message-info': if(t)messageInfoDialog(v,t,Number(el.dataset.id));break;
     case 'forward-message': if(t)forwardDialog(v,t,t.messages.find(m=>m.id===Number(el.dataset.id)));break;
     case 'from-info-search': if(t){closeModal();searchDialog(v,t);}break;
     case 'jump-message':
@@ -5348,7 +5448,7 @@ export function pauseChatPreview() {
   view.summary=null; view.directoryQueued=view.moreQueued=false;
   view.rosterRequest?.controller.abort(); view.rosterRequest=null;
   view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);
-  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.directBlockRead?.abort();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
+  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.directBlockRead?.abort();view.pendingReceiptRead?.abort();view.messageInfoOp?.abort();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
   const picker=view.memberPicker;
   if(picker?.controller){
     picker.controller.abort();picker.controller=null;picker.checking=false;picker.failed=!picker.ready;

@@ -529,7 +529,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
 
   let actions = '';
   if (!deleted && readOnly) {
-    if (bubble) actions = `<details class="moot-message-menu"><summary aria-label="Message actions">⋯</summary><div class="msg-actions"><button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${file?'Copy text':'Copy'}</button></div></details>`;
+    if (bubble) actions = `<details class="moot-message-menu"><summary aria-label="Message actions">⋯</summary><div class="msg-actions"><button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${file?'Copy text':'Copy'}</button>${you?`<button type="button" class="msg-action" data-chat-action="message-info" data-id="${m.id}">Message info</button>`:""}</div></details>`;
   } else if (!deleted) {
     const emojis = (state.reactions_allowed || []).map((e) => {
       const mine=(m.your_reactions||[]).includes(e);
@@ -560,6 +560,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
         ? `<button type="button" class="msg-action" id="${thread === 'search' ? 'search-' : ''}chat-task-source-${m.id}" data-action="chat-create-source-task" data-id="${m.id}">Create task from message</button>` : '') +
       (allowEdit && you && m.kind !== 'meeting-summary' && (!bubble||(!m.poll&&(['chat','dm','message','reply','forward'].includes(m.kind)||Boolean(file)))) ? `<button type="button" class="msg-action" data-action="edit-msg" data-id="${m.id}">${bubble&&file?'Edit caption':'Edit'}</button>` : '') +
       (canDelete && m.kind !== 'meeting-summary' ? `<button type="button" class="msg-action" data-action="delete-msg" data-id="${m.id}">Delete</button>` : '') +
+      (bubble && you ? `<button type="button" class="msg-action" data-chat-action="message-info" data-id="${m.id}">Message info</button>` : '') +
       (bubble && reportAvailable ? `<button type="button" class="msg-action" data-chat-action="report-message" data-id="${m.id}">Report message</button>` : '') +
       (bubble && directBlockAvailable && !you ? `<button type="button" class="msg-action" data-chat-action="direct-block-dialog">Direct message safety</button>` : '') +
       `</div>${bubble ? '</details>' : ''}`;
@@ -583,6 +584,6 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
     `${!deleted&&bubble&&mentionSummary?`<div class="moot-message-tags">${esc(mentionSummary)}</div>`:''}${poll}${requestLine}${linkChip}` +
     `${reactions ? `<div class="reactions" aria-label="Reactions">${reactions}</div>` : ''}` +
     `${!deleted&&reactionStatus?`<div class="moot-reaction-review"><p role="status">${esc(reactionStatus.text)}</p>${reactionStatus.check?`<button type="button" class="btn btn-soft" data-chat-action="check-reaction-state" data-id="${m.id}"${readOnly?' disabled':''}>Check reactions</button>`:''}</div>`:''}` +
-    `${bubble ? `<footer class="moot-bubble-footer">${!deleted&&personalSaved?'<span class="moot-personal-saved-mark" role="img" aria-label="Saved for you" title="Saved for you"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M4 2h8v12l-4-3-4 3z"/></svg></span>':''}<time class="msg-time" datetime="${esc(m.created_at)}">${esc(msgTime(m.created_at, nowMs))}</time>${you&&!deleted?'<span class="moot-saved-mark" role="img" aria-label="Saved to room" title="Saved to room (not a read receipt)"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8 3 3 6-6"/></svg></span>':''}</footer></div>` : ''}${actions}</article>`
+    `${bubble ? `<footer class="moot-bubble-footer">${!deleted&&personalSaved?'<span class="moot-personal-saved-mark" role="img" aria-label="Saved for you" title="Saved for you"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M4 2h8v12l-4-3-4 3z"/></svg></span>':''}<time class="msg-time" datetime="${esc(m.created_at)}">${esc(msgTime(m.created_at, nowMs))}</time>${you&&!deleted?'<span class="moot-saved-mark" role="img" aria-label="Saved on server" title="Saved on server (not a delivery or read receipt)"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8 3 3 6-6"/></svg></span>':''}</footer></div>` : ''}${actions}</article>`
   );
 }

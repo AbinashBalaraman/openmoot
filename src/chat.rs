@@ -76,6 +76,30 @@ pub(crate) fn record(db:&Connection, room:&str, viewer:&str, conv:&str, id:&str,
     Ok(())
 }
 
+// The sender's own immutable, conversation-scoped send ID. Reading this
+// receipt never compares or exposes another person's read position, any
+// message body, or a delivery claim. An absent receipt is not evidence that
+// the message was never saved (e.g. a hard purge or a restored older DB).
+impl Engine {
+ pub(crate) fn own_send_receipt(&self,room:&str,viewer:&str,conv:&str,id:&str)->AResult<Value>{
+    let input=json!({"client_message_id":id});
+    let id=client_id(&input)?.ok_or_else(||bad("An exact send ID is required."))?;
+    if conv.is_empty()||conv.len()>256{return Err(bad("An exact conversation is required."))}
+    let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
+    if self.validate_conversation(room,viewer,conv,None)?!=conv{return Err(bad("An exact conversation is required."))}
+    let mid:Option<i64>=tx.query_row("SELECT message_id FROM chat_send_receipts WHERE room_id=?1 AND member_id=?2 AND conversation=?3 AND client_id=?4",params![room,viewer,conv,id],|r|r.get(0)).optional().map_err(db_err)?;
+    let result=if let Some(mid)=mid{
+        let row=self.visible_message_row(room,viewer,mid)?;
+        if row.conversation!=conv||row.author_id.as_deref()!=Some(viewer){return Err(conflict("The send receipt cannot be verified."))}
+        json!({"room_id":room,"viewer_id":viewer,"conversation":conv,"client_message_id":id,"state":if row.deleted_at.is_some(){"deleted"}else{"saved"},
+            "message_id":mid,"kind":row.kind,"created_at":row.created_at,"deleted_at":row.deleted_at})
+    }else{
+        json!({"room_id":room,"viewer_id":viewer,"conversation":conv,"client_message_id":id,"state":"missing"})
+    };
+    tx.commit().map_err(db_err)?;Ok(result)
+ }
+}
+
 const PEERS: &str = "WITH peers AS (
     SELECT m.id AS peer_id,m.name,CASE WHEN hg.member_id IS NULL THEN m.kind ELSE 'guest' END AS role,
     CASE WHEN m.id<?2 THEN 'dm:'||m.id||'|'||?2 ELSE 'dm:'||?2||'|'||m.id END AS conv
@@ -587,4 +611,35 @@ mod directory_name_tests{
         assert_eq!(e.conversations(&room.id,&owner.id,1,None).unwrap()["items"],plain["items"]);
         assert!(search(&"x".repeat(121),"active","all",1,None,None).is_err());
     }
+}
+
+#[cfg(test)]
+mod own_send_receipt_tests{
+ use super::*;
+ #[test]
+ fn own_receipt_exact_scope_and_tombstone_never_recipient_state(){
+  let e=Engine::new(":memory:",0).unwrap();
+  let (room,owner)=e.create_room(None,"Receipt fixture","UTC","Owner").unwrap();
+  let (peer,_)=e.add_human_guest(&room.id,&owner.id,"Peer","").unwrap();
+  let (other,_)=e.add_human_guest(&room.id,&owner.id,"Other","").unwrap();
+  let conv=e.validate_conversation(&room.id,&owner.id,"",Some(&peer.id)).unwrap();
+  let cid="same-client-id";
+  assert_eq!(e.own_send_receipt(&room.id,&owner.id,&conv,cid).unwrap()["state"],"missing");
+  let a=e.post_message(&room.id,&owner.id,&json!({"conversation":conv,"text":"private body","client_message_id":cid})).unwrap()["id"].as_i64().unwrap();
+  let b=e.post_message(&room.id,&peer.id,&json!({"conversation":conv,"text":"peer body","client_message_id":cid})).unwrap()["id"].as_i64().unwrap();
+  let first=e.own_send_receipt(&room.id,&owner.id,&conv,cid).unwrap();
+  assert_eq!(first["message_id"],a);assert_eq!(first["state"],"saved");
+  assert!(!first.to_string().contains("private body"));assert!(first.get("through_id").is_none());
+  assert_eq!(e.own_send_receipt(&room.id,&peer.id,&conv,cid).unwrap()["message_id"],b);
+  assert_eq!(e.own_send_receipt(&room.id,&owner.id,"room",cid).unwrap()["state"],"missing");
+  assert!(e.own_send_receipt(&room.id,&other.id,&conv,cid).is_err());
+  assert!(e.own_send_receipt(&room.id,&owner.id,&conv,"invalid space").is_err());
+  e.delete_message(&room.id,&owner.id,a).unwrap();
+  let deleted=e.own_send_receipt(&room.id,&owner.id,&conv,cid).unwrap();
+  assert_eq!(deleted["message_id"],a);assert_eq!(deleted["state"],"deleted");
+  e.conn.execute("DELETE FROM messages WHERE id=?1",[a]).unwrap();
+  assert_eq!(e.own_send_receipt(&room.id,&owner.id,&conv,cid).unwrap()["state"],"missing");
+  e.remove_member(&room.id,&owner.id,&peer.id).unwrap();
+  assert!(e.own_send_receipt(&room.id,&owner.id,&conv,cid).is_err());
+ }
 }

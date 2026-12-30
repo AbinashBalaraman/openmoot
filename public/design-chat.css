@@ -918,3 +918,14 @@ html[data-om-design] #app #moot-reply .moot-check-reply{min-width:44px;min-heigh
 #modal-root .moot-report-case:last-child{border-bottom:0}
 #modal-root .moot-report-case button{justify-self:start}
 #modal-root .moot-report-panel [aria-label="Report cases"]{max-height:min(55vh,400px)}
+
+#modal-root .moot-message-info{display:grid;gap:8px;min-width:0}
+#modal-root .moot-message-info p{margin:0;overflow-wrap:anywhere}
+#modal-root .moot-message-info button,#moot-check-send-receipt{min-height:44px}
+#modal-root #moot-message-info-detail{display:grid;gap:5px}
+#modal-root #moot-message-info-detail[hidden]{display:none}
+@media(max-height:500px){
+ #modal-root .modal:has(.moot-message-info) .modal-head{margin-bottom:4px;gap:6px}
+ #modal-root .modal:has(.moot-message-info) .modal-head h2{font-size:1rem}
+ #modal-root .moot-message-info{gap:4px}
+}
