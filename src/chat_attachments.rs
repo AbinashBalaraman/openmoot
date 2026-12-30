@@ -243,6 +243,43 @@ impl Engine {
         Ok(json!({"message":message, "client_message_id":cid}))
     }
 
+    // Called only inside the forwarding review/write transaction. Never
+    // returns bytes to the client or treats a guessed ID as authorization.
+    pub(crate) fn forward_file_source(&self, room:&str, viewer:&str, conv:&str, id:i64) -> AResult<(Value,Vec<u8>)> {
+        qualified()?;
+        if self.validate_conversation(room,viewer,conv,None).map_err(|_|unavailable())?!=conv ||
+            !verify_schema(&self.conn).map_err(db_err)? {return Err(unavailable());}
+        let mut file=self.conn.query_row(
+            "SELECT a.message_id,a.name,a.size,a.preview_kind,a.bytes FROM chat_attachments a JOIN messages m
+              ON m.id=a.message_id AND m.room_id=a.room_id AND m.conversation=a.conversation AND m.author_id=a.author_id
+             WHERE a.message_id=?1 AND a.room_id=?2 AND a.conversation=?3 AND m.kind='attachment'
+               AND m.deleted_at IS NULL AND a.size BETWEEN 1 AND ?4 AND length(a.bytes)=a.size",
+            params![id,room,conv,MAX_BYTES as i64],|r|Ok((metadata(r)?,r.get::<_,Vec<u8>>(4)?)))
+            .optional().map_err(db_err)?.ok_or_else(unavailable)?;
+        crate::voice_notes::project(&self.conn,id,&mut file.0)?;
+        if file.0.get("voice_note").is_some(){return Err(bad("Voice messages cannot be forwarded here."));}
+        let name=safe_name(file.0["name"].as_str().ok_or_else(unavailable)?)?;
+        // Do not widen preview permissions beyond the ordinary attachment validator.
+        if file.0["preview_kind"]!=preview_kind(name,&file.1){return Err(unavailable());}
+        Ok(file)
+    }
+
+    pub(crate) fn insert_forwarded_file(&self,room:&str,viewer:&str,member_name:&str,dest:&str,file:&Value,data:&[u8])->AResult<i64>{
+        let name=file["name"].as_str().ok_or_else(unavailable)?;
+        let size=data.len() as i64;
+        let (count,bytes):(i64,i64)=self.conn.query_row(
+            "SELECT count(*),coalesce(sum(size),0) FROM chat_attachments WHERE room_id=?1",[room],|r|Ok((r.get(0)?,r.get(1)?))).map_err(db_err)?;
+        if count>=ROOM_ITEMS||size>ROOM_BYTES-bytes{return Err(conflict("This room's chat attachment quota is full (64 files or 8 MiB)."));}
+        let now=self.now_iso();
+        self.conn.execute("INSERT INTO messages(room_id,conversation,author_id,author_name,text,kind,created_at)
+            VALUES(?1,?2,?3,?4,?5,'attachment',?6)",params![room,dest,viewer,member_name,format!("Attachment: {name}"),now]).map_err(db_err)?;
+        let id=self.conn.last_insert_rowid();
+        self.conn.execute("INSERT INTO chat_attachments(message_id,room_id,conversation,author_id,name,bytes,size,preview_kind)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![id,room,dest,viewer,name,data,size,file["preview_kind"].as_str().ok_or_else(unavailable)?]).map_err(db_err)?;
+        self.conn.execute("UPDATE members SET last_seen_at=?1,active_at=?1 WHERE id=?2 AND room_id=?3",params![now,viewer,room]).map_err(db_err)?;
+        Ok(id)
+    }
+
     /// This deliberately adds metadata only to an authenticated currently
     /// visible, nondeleted attachment message. No payload in ordinary states.
     pub(crate) fn chat_attachment_metadata(&self, row: &RawMessage, viewer: Option<&str>) -> AResult<Option<Value>> {

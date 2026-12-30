@@ -42,7 +42,7 @@ fn stored(db:&Connection,room:&str,viewer:&str,id:&str)->AResult<Option<Receipt>
  let r:Option<(String,String,[u8;16],[u8;32],String)>=db.query_row("SELECT source_conversation,destination,salt,body_tag,output_ids FROM forward_batch_receipts WHERE room_id=?1 AND viewer_id=?2 AND request_id=?3",params![room,viewer,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional().map_err(db_err)?;
  r.map(|(source,dest,salt,tag,raw)|{
   let outputs:Vec<i64>=serde_json::from_str(&raw).map_err(|_|bad("Invalid forwarding receipt."))?;
-  if !(2..=10).contains(&outputs.len())||outputs.iter().any(|id|*id<=0)||outputs.windows(2).any(|p|p[0]>=p[1]){return Err(bad("Invalid forwarding receipt."))}
+  if !(1..=10).contains(&outputs.len())||outputs.iter().any(|id|*id<=0)||outputs.windows(2).any(|p|p[0]>=p[1]){return Err(bad("Invalid forwarding receipt."))}
   Ok(Receipt{source,dest,salt,tag,outputs})
  }).transpose()
 }
@@ -83,7 +83,7 @@ impl Engine{
   let id=request_id(id)?;let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
   self.batch_actor(room,viewer)?;
   let r=if verify_schema(&tx).map_err(db_err)?{stored(&tx,room,viewer,id)?}else{None};
-  let out=match r{Some(r)=>self.batch_receipt_current(room,viewer,id,&r)?,None=>json!({"viewer_id":viewer,"request_id":id,"state":"missing"})};
+  let out=match r{Some(r) if r.outputs.len()>=2=>self.batch_receipt_current(room,viewer,id,&r)?,Some(_)=>return Err(conflict("This request is not a text batch.")),None=>json!({"viewer_id":viewer,"request_id":id,"state":"missing"})};
   tx.commit().map_err(db_err)?;Ok(out)
  }
  pub(crate) fn forward_batch(&self,room:&str,viewer:&str,body:&Value)->AResult<Value>{
@@ -108,7 +108,7 @@ impl Engine{
   // deleting a forwarded message cannot make an earlier successful send new.
   if available{if let Some(r)=stored(&tx,room,viewer,id)?{
    let out=self.batch_receipt_current(room,viewer,id,&r)?;
-   if r.source!=source||r.dest!=dest||digest(&r.salt,body)!=r.tag{return Err(conflict("This request ID already belongs to a different batch."))}
+   if r.outputs.len()<2||r.source!=source||r.dest!=dest||digest(&r.salt,body)!=r.tag{return Err(conflict("This request ID already belongs to a different batch."))}
    tx.commit().map_err(db_err)?;return Ok(out)
   }}
   self.batch_scope(room,viewer,source)?;self.batch_scope(room,viewer,dest)?;
@@ -140,6 +140,63 @@ impl Engine{
   let out=json!({"viewer_id":viewer,"request_id":id,"state":"committed","destination":dest,"output_ids":outputs});
   tx.commit().map_err(db_err)?;Ok(out)
  }
+ // File forwards share the existing immutable minimal intent receipt table;
+ // cardinality one is reserved for the new route, never an old text batch.
+ fn file_scopes(&self,room:&str,viewer:&str,source:&str,dest:&str)->AResult<()>{
+  if !dest.starts_with("dm:")||source==dest{return Err(bad("Choose a different direct conversation."))}
+  self.batch_scope(room,viewer,source)?;self.batch_scope(room,viewer,dest)
+ }
+ fn file_token(source:&str,id:i64,file:&Value,data:&[u8])->String{
+  let hash=format!("{:x}",Sha256::digest(data));
+  format!("{:x}",Sha256::digest(json!(["file-forward-v1",source,id,file,hash]).to_string().as_bytes()))
+ }
+ pub(crate) fn forward_file_review(&self,room:&str,viewer:&str,source:&str,dest:&str,id:i64)->AResult<Value>{
+  let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
+  self.batch_actor(room,viewer)?;self.file_scopes(room,viewer,source,dest)?;
+  let (file,data)=self.forward_file_source(room,viewer,source,id)?;
+  let token=Self::file_token(source,id,&file,&data);
+  let audience=self.batch_audience_current(room,viewer,dest)?;
+  tx.commit().map_err(db_err)?;
+  Ok(json!({"viewer_id":viewer,"source_conversation":source,"file":file,"file_token":token,"audience":audience}))
+ }
+ pub(crate) fn forward_file_receipt(&self,room:&str,viewer:&str,id:&str)->AResult<Value>{
+  let id=request_id(id)?;
+  let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
+  self.batch_actor(room,viewer)?;
+  let r=if verify_schema(&tx).map_err(db_err)?{stored(&tx,room,viewer,id)?}else{None};
+  let out=match r{Some(r) if r.outputs.len()==1=>self.batch_receipt_current(room,viewer,id,&r)?,
+   Some(_)=>return Err(conflict("This request is not a file forward.")),
+   None=>json!({"viewer_id":viewer,"request_id":id,"state":"missing"})};
+  tx.commit().map_err(db_err)?;Ok(out)
+ }
+ pub(crate) fn forward_file(&self,room:&str,viewer:&str,body:&Value)->AResult<Value>{
+  let object=body.as_object().ok_or_else(||bad("Confirm one file and direct recipient."))?;
+  if object.len()!=6||object.keys().any(|k|!matches!(k.as_str(),"request_id"|"source_conversation"|"destination"|"audience_token"|"message_id"|"file_token")){return Err(bad("Confirm only the exact file and direct recipient."))}
+  let id=request_id(body["request_id"].as_str().ok_or_else(||bad("Use one request ID."))?)?;
+  let source=conv_id(&body["source_conversation"])?;let dest=conv_id(&body["destination"])?;
+  let mid=body["message_id"].as_i64().filter(|n|*n>0).ok_or_else(||bad("Select one file message."))?;
+  for field in ["audience_token","file_token"]{if !body[field].as_str().is_some_and(|s|s.len()==64&&s.bytes().all(|c|c.is_ascii_hexdigit())){return Err(bad("Review the current file and recipient first."))}}
+  let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Immediate).map_err(db_err)?;
+  let member=self.batch_actor(room,viewer)?;
+  let available=verify_schema(&tx).map_err(db_err)?;
+  if available{if let Some(r)=stored(&tx,room,viewer,id)?{
+   let out=self.batch_receipt_current(room,viewer,id,&r)?;
+   if r.outputs.len()!=1||r.source!=source||r.dest!=dest||digest(&r.salt,body)!=r.tag{return Err(conflict("This request ID already belongs to a different forward."))}
+   tx.commit().map_err(db_err)?;return Ok(out)
+  }}
+  self.file_scopes(room,viewer,source,dest)?;
+  let audience=self.batch_audience_current(room,viewer,dest)?;
+  if audience["audience_token"]!=body["audience_token"]{return Err(conflict("The audience changed. Review the current destination again."))}
+  let (file,data)=self.forward_file_source(room,viewer,source,mid)?;
+  if body["file_token"].as_str()!=Some(Self::file_token(source,mid,&file,&data).as_str()){return Err(conflict("The original file changed. Review it again."))}
+  if !available{tx.execute_batch(SCHEMA).map_err(db_err)?;}
+  let output=self.insert_forwarded_file(room,viewer,&member.name,dest,&file,&data)?;
+  let outputs=vec![output];let salt:[u8;16]=rand::random();let tag=digest(&salt,body);
+  tx.execute("INSERT INTO forward_batch_receipts(room_id,viewer_id,request_id,source_conversation,destination,salt,body_tag,output_ids) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![room,viewer,id,source,dest,salt,tag,json!(outputs).to_string()]).map_err(db_err)?;
+  let out=json!({"viewer_id":viewer,"request_id":id,"state":"committed","destination":dest,"output_ids":outputs});
+  tx.commit().map_err(db_err)?;Ok(out)
+ }
+
 }
 
 #[cfg(all(test,not(feature="sqlite-sqlcipher")))]

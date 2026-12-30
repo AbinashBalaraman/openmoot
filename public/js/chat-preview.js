@@ -5,7 +5,7 @@ import { esc, dayKey, fmtDateLong, fmtDateNum, fmtTime, msgTime, leftLabel, avat
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
-  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),replyReviewOp:null,quoteOpenOp:null,savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
+  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,fileForwardAvailable:false,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),replyReviewOp:null,quoteOpenOp:null,savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
   drafts: new Map(), recovery:null, work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,mentionPicker:null,mentionDismissed:null,rosterRevision:0,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
@@ -665,7 +665,7 @@ async function refreshDirectory(v, more = false) {
     let head, cursor = null;
     for (let i=0; i<Math.ceil(depth/DIRECTORY_BATCH)+2; i++) {
       const limit = Math.min(DIRECTORY_BATCH,depth - ordered.size);
-      const r = await api('/conversations?limit='+limit+'&archive='+archiveMode+'&unread_view='+unreadMode+(nameTerm?'&name='+encodeURIComponent(nameTerm):'')+(cursor ? '&cursor='+encodeURIComponent(cursor):'&personal_pins=1&personal_saved=1&forward_batches=1'),
+      const r = await api('/conversations?limit='+limit+'&archive='+archiveMode+'&unread_view='+unreadMode+(nameTerm?'&name='+encodeURIComponent(nameTerm):'')+(cursor ? '&cursor='+encodeURIComponent(cursor):'&personal_pins=1&personal_saved=1&forward_batches=1&forward_files=1'),
         {signal:controller.signal,rejectRedirect:true});
       if (!visible(v) || controller.signal.aborted) return;
       if ((r.room_code && r.room_code!==v.identity.room) || (app.state.room.id && r.room_id!==app.state.room.id) ||
@@ -684,7 +684,7 @@ async function refreshDirectory(v, more = false) {
       seen.add(cursor);
     }
     if(typeof head.personal_saved_available==='boolean')v.savedAvailable=head.personal_saved_available&&!app.demo;
-    v.batchForwardAvailable=head.forward_batches_available===true&&!app.demo;
+    v.batchForwardAvailable=head.forward_batches_available===true&&!app.demo;v.fileForwardAvailable=head.forward_files_available===true&&!app.demo;
     const pins=parsePersonalPins(v,head.personal_pins,true),archive=parseArchiveProjection(v,head.personal_archive,archiveMode),unread=parseUnreadProjection(v,head.personal_unread,unreadMode);
     if(nameTerm){const revision=v.rosterRevision;const roster=await readPickerRoster(v,controller.signal);if(!visible(v)||controller.signal.aborted)return;if(v.rosterRevision===revision)reconcileRoster(v,roster);}
     else if (!v.roster || [...ordered.values(),...pins.items.filter(item=>item.kind==='dm')].some(item => !member(item.peer.id))) await refreshRoster(v);
@@ -1110,7 +1110,7 @@ function paintLog(v,t,{jump='preserve',id}={}) {
     const previousGap=previousMessage ? Date.parse(m.created_at)-Date.parse(previousMessage.created_at) : Infinity;
     const grouped=m.author_id && previousMessage?.author_id===m.author_id && previousGap>=0 && previousGap<=300000 &&
       ['chat','message','dm','reply',''].includes(m.kind||'') && ['chat','message','dm','reply',''].includes(previousMessage.kind||'');
-    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id,mentionSummary:mentionSummary(v,t,m.text,m),replySourceState:v.deletedKnown.get(m.reply_to)===t.id?'deleted':null,batchForwardAvailable:v.batchForwardAvailable,batchForwardPending:Boolean(v.batchForwardPending)});
+    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id,mentionSummary:mentionSummary(v,t,m.text,m),replySourceState:v.deletedKnown.get(m.reply_to)===t.id?'deleted':null,batchForwardAvailable:v.batchForwardAvailable,fileForwardAvailable:v.fileForwardAvailable,batchForwardPending:Boolean(v.batchForwardPending)});
     push('message:'+m.id,grouped ? html.replace('class="msg','class="msg moot-grouped') : html);
     previousMessage=m;
   }
@@ -3146,14 +3146,14 @@ function detailBody(t) {
     files+button('link-catalog','Links')+button('from-info-search','Search messages')+button('pinned','Pinned messages')+(view.savedAvailable?button('saved-messages','Saved messages'):'');
   if(t.peer){
     const peer=member(t.peer),compare=peer?pickerRecords(view,members()).get(peer.id):null;
-    return `${personalControls}<p>Other room members can’t open this DM in the app. It isn’t end-to-end encrypted. The person operating this server can access stored messages.</p>
+    return `${personalControls}${view.batchForwardPending?.file?button('check-file-forward','Check previous forward'):''}<p>Other room members can’t open this DM in the app. It isn’t end-to-end encrypted. The person operating this server can access stored messages.</p>
       <p><strong>${esc(role(peer))}</strong>${peer?.app ? ' · '+esc(peer.app):''}</p>
       ${compare?.tag?`<p class="moot-contact-compare">${compare.blocked?'Contact tag conflict. Ask the owner to rename a contact.':'Contact tag <strong dir="ltr">'+esc(compare.tag)+'</strong> · Comparison only, not identity verification.'}</p>`:''}
       ${canReadAgentStatus(peer)?`<section class="om-notify-card" aria-label="Connection method"><h3>Connection method</h3><div class="moot-agent-connection-status" role="status" aria-live="polite">${agentConnectionSummary(view.agentConnections.get(peer.id),peer.id)}</div>${button('agent-connection-options','Check connection','data-member="'+esc(peer.id)+'" class="btn btn-soft"')}</section><section class="om-notify-card" aria-label="Notification readiness"><h3>Notification readiness</h3><div class="moot-notification-status" role="status" aria-live="polite">${notificationReadinessMarkup(agentStatus(peer.id))}</div>${button('agent-notification-status','Check readiness','data-member="'+esc(peer.id)+'" class="btn btn-soft"')}</section>`:''}
       ${files}${button('link-catalog','Links')}${button('from-info-search','Search this direct message')}${button('pinned','Pinned messages')}${view.savedAvailable?button('saved-messages','Saved messages'):''}${appearance}`;
   }
   const pins=app.state.pins||[];
-  return `${personalControls}<p>Shared with everyone in ${esc(name)}.</p><div class="moot-quick-menu">
+  return `${personalControls}${view.batchForwardPending?.file?button('check-file-forward','Check previous forward'):''}<p>Shared with everyone in ${esc(name)}.</p><div class="moot-quick-menu">
     ${button('goto','Contacts','data-tab="people"')}
     ${files}
     ${button('link-catalog','Links')}
@@ -4225,15 +4225,15 @@ function verifiedBatchRoster(v,payload){
   if(roster.size!==payload.members.length||!roster.has(v.identity.viewer))throw new Error('Unverified current contacts.');return roster;
 }
 function matchBatchPerson(a,b){return a&&b&&a.id===b.id&&a.name===b.name&&batchRole(a)===batchRole(b)&&a.app===b.app;}
-async function batchForwardDestination(v,t,records,chosen){
+async function batchForwardDestination(v,t,records,chosen,file=null){
   if(!active(v,t)||t.revoked)return;
-  const d=batchForwardModal(v,t,'Forward messages',`<p>${chosen.size} texts selected. Choose the exact conversation that will receive the copies.</p>
+  const d=batchForwardModal(v,t,file?'Forward file':'Forward messages',`<p>${file?'Choose one direct contact to receive '+esc(file.name)+'.':chosen.size+' texts selected. Choose the exact conversation that will receive the copies.'}</p>
     <label for="moot-forward-batch-query">Find a destination</label><input id="moot-forward-batch-query" type="search" autocomplete="off" data-autofocus>
     <p class="moot-forward-batch-note">Tags distinguish similar names; they do not verify identity.</p>
     <div class="moot-forward-batch-list" role="group" aria-label="Current destinations"></div><p role="status" class="moot-forward-batch-status"></p>
-    <button type="button" id="moot-forward-batch-back">Back</button>`);
+    ${file?'':'<button type="button" id="moot-forward-batch-back">Back</button>'}`);
   const query=d.root.querySelector('input'),list=d.root.querySelector('.moot-forward-batch-list'),status=d.root.querySelector('[role=status]');
-  d.root.querySelector('#moot-forward-batch-back').onclick=()=>{if(d.current())batchForwardSelection(v,t,records,chosen);};
+  if(!file)d.root.querySelector('#moot-forward-batch-back').onclick=()=>{if(d.current())batchForwardSelection(v,t,records,chosen);};
   let eligible=new Map(),busy=false,loaded=false;
   function paint(){
     const term=pickerFold(query.value).trim(),rows=[...eligible.entries()].filter(([,r])=>pickerFold(r.label).includes(term));
@@ -4247,7 +4247,9 @@ async function batchForwardDestination(v,t,records,chosen){
     const dest=button.dataset.forwardDest,row=eligible.get(dest);if(!row)return;
     busy=true;paint();status.textContent='Checking this destination…';
     try{
-      const a=batchAudience(v,await d.call('/forward-batches/audience?destination='+encodeURIComponent(dest)),dest);
+      const review=file?await d.call('/forward-files/review?'+new URLSearchParams({source:t.id,destination:dest,message_id:String(file.message_id)})):null;
+      if(file&&(!review||review.viewer_id!==v.identity.viewer||review.source_conversation!==t.id||review.file?.message_id!==file.message_id||review.file.name!==file.name||review.file.size!==file.size||review.file.preview_kind!==file.preview_kind||review.file.voice_note||!/^([a-f0-9]{64})$/.test(review.file_token)))throw new Error('Unverified current file.');
+      const a=batchAudience(v,file?review.audience:await d.call('/forward-batches/audience?destination='+encodeURIComponent(dest)),dest);
       if(!d.current())return;
       if(row.member&&!matchBatchPerson(a.recipients[0],row.member))throw new Error('Contact changed.');
       if(dest==='room'&&row.label!=='Everyone in '+a.room_name)throw new Error('Room name changed.');
@@ -4260,8 +4262,8 @@ async function batchForwardDestination(v,t,records,chosen){
       if(t.peer&&(!roster.has(t.peer)||!currentRoster.has(t.peer)))throw new Error('Source conversation changed.');
       const matches=rs=>dest==='room'?rs.size===a.recipients.length+1&&a.recipients.every(p=>matchBatchPerson(p,rs.get(p.id))):matchBatchPerson(a.recipients[0],rs.get(a.recipients[0].id));
       if(!matches(roster)||!matches(currentRoster))throw new Error('Audience changed.');
-      batchForwardConfirm(v,t,records,chosen,a);
-    }catch(e){if(d.current()){handleError(e);status.textContent='The destination could not be verified. Go back to review current contacts.';}}
+      if(file)fileForwardConfirm(v,t,file,a,review.file_token);else batchForwardConfirm(v,t,records,chosen,a);
+    }catch(e){if(d.current()){handleError(e);status.textContent=file?'The file or recipient could not be verified. Close and review again.':'The destination could not be verified. Go back to review current contacts.';}}
     finally{busy=false;if(d.current())paint();}
   });
   busy=true;paint();status.textContent='Checking current contacts…';
@@ -4270,14 +4272,36 @@ async function batchForwardDestination(v,t,records,chosen){
     if(!d.current())return;
     if(t.peer&&!roster.has(t.peer))throw new Error('Source conversation changed.');
     const rows=pickerRecords(v,[...roster.values()]);eligible=new Map();
-    if(t.id!=='room')eligible.set('room',{label:'Everyone in '+(app.state.room.name||'the workspace')});
+    if(!file&&t.id!=='room')eligible.set('room',{label:'Everyone in '+(app.state.room.name||'the workspace')});
     for(const row of rows.values()){
       const m=row.member;if(m.id===t.peer||row.blocked)continue;
       eligible.set(chatId(v.identity.viewer,m.id),{member:m,label:batchPersonLabel(m)+' · Tag '+pickerCompareTag(m.id)});
     }
     loaded=true;status.textContent='';
-  }catch(e){if(d.current()){handleError(e);status.textContent='Could not check current contacts. Go back and try again.';}}
+  }catch(e){if(d.current()){handleError(e);status.textContent=file?'Could not check current contacts. Close and try again.':'Could not check current contacts. Go back and try again.';}}
   finally{busy=false;if(d.current())paint();}
+}
+function forwardFile(v,t,m){
+  if(!batchThreadCurrent(v,t)||isGroup(t.id)||!v.fileForwardAvailable||navigator.onLine===false)return;
+  if(v.batchForwardPending){batchForwardStatus(v,t,v.batchForwardPending);return;}
+  const file=chatAttachment(m);if(!file||file.voice_note)return;
+  void batchForwardDestination(v,t,null,null,{...file});
+}
+function fileForwardConfirm(v,t,file,a,token){
+  if(!batchThreadCurrent(v,t))return;
+  const dest=a.destination,label=batchPersonLabel(a.recipients[0])+' · Tag '+pickerCompareTag(a.recipients[0].id);
+  const review=batchForwardModal(v,t,'Confirm file forwarding',`<p class="moot-forward-batch-target"><strong>To: <span dir="auto">${esc(label)}</span></strong></p>
+    <p><strong dir="auto">${esc(file.name)}</strong> · ${esc(chatFileSize(file.size))}</p>
+    <p>Send a separate copy of the exact file to this contact. It uses room storage. Original caption, author, reply and reactions are not copied.</p>
+    ${t.peer?'<p class="moot-forward-batch-warning">This shares a file from a private chat with someone else.</p>':''}
+    <div class="moot-forward-batch-actions"><button type="button" id="moot-forward-batch-back">Back</button><button type="button" class="btn btn-primary" id="moot-forward-batch-send">Forward file</button></div><p role="status" class="moot-forward-batch-status"></p>`,[t.id,dest]);
+  review.root.querySelector('#moot-forward-batch-back').onclick=()=>{if(review.current())void batchForwardDestination(v,t,null,null,file);};
+  review.root.querySelector('#moot-forward-batch-send').onclick=()=>{
+    if(!review.current()||!active(v,t)||navigator.onLine===false||v.batchForwardPending)return;
+    const body={request_id:batchNonce(),source_conversation:t.id,destination:dest,audience_token:a.audience_token,message_id:file.message_id,file_token:token};
+    const op={body,request:body.request_id,source:t.id,dest,label,count:1,file:true,rejected:false,revoked:false,attempts:0};
+    v.batchForwardPending=op;batchForwardRepaint(v);batchForwardStatus(v,t,op,true);
+  };
 }
 function batchForwardConfirm(v,t,records,chosen,a){
   if(!batchThreadCurrent(v,t))return;
@@ -4303,8 +4327,8 @@ function batchForwardReceipt(v,r,op){
 }
 function batchForwardStatus(v,t,op,dispatch=false){
   if(!active(v,t)||v.batchForwardPending!==op)return;
-  const d=batchForwardModal(v,t,'Forwarding status',`<p>${op.count} text messages. If delivery is not confirmed, reopen Check previous forward in this tab. If you reload, check the destination before sending again.</p><p class="moot-forward-batch-target" hidden></p><p role="status" class="moot-forward-batch-status"></p>
-    <div class="moot-forward-batch-actions"><button type="button" id="moot-forward-batch-check">Check status</button><button type="button" class="btn btn-primary" id="moot-forward-batch-retry" hidden>Retry same batch</button><button type="button" id="moot-forward-batch-review-again" hidden>Start new review</button></div>`);
+  const d=batchForwardModal(v,t,'Forwarding status',`<p>${op.file?'One file':op.count+' text messages'}. If delivery is not confirmed, reopen Check previous forward${op.file?' in conversation details':''} in this tab. If you reload, check the destination before sending again.</p><p class="moot-forward-batch-target" hidden></p><p role="status" class="moot-forward-batch-status"></p>
+    <div class="moot-forward-batch-actions"><button type="button" id="moot-forward-batch-check">Check status</button><button type="button" class="btn btn-primary" id="moot-forward-batch-retry" hidden>${op.file?'Retry same file':'Retry same batch'}</button><button type="button" id="moot-forward-batch-review-again" hidden>Start new review</button></div>`);
   const status=d.root.querySelector('[role=status]'),target=d.root.querySelector('.moot-forward-batch-target'),check=d.root.querySelector('#moot-forward-batch-check'),retry=d.root.querySelector('#moot-forward-batch-retry'),again=d.root.querySelector('#moot-forward-batch-review-again');
   let busy=false;
   const current=()=>d.current()&&v.batchForwardPending===op;
@@ -4320,7 +4344,7 @@ function batchForwardStatus(v,t,op,dispatch=false){
   async function reconcile(){
     status.textContent='Checking the delivery receipt…';
     let r;
-    try{r=await d.call('/forward-batches/receipt/'+encodeURIComponent(op.request));}
+    try{r=await d.call((op.file?'/forward-files':'/forward-batches')+'/receipt/'+encodeURIComponent(op.request));}
     catch(e){
       if(!current())return;
       // A receipt may become unavailable before the server handles its GET.
@@ -4334,16 +4358,16 @@ function batchForwardStatus(v,t,op,dispatch=false){
     // Do not show a stale receipt after current contact removal. This is a
     // metadata-only read, never a hidden source/destination history/ACK.
     if(!await currentScope()||!current())return;
-    if(committed){v.batchForwardPending=null;closeModal();batchForwardRepaint(v);toast('Forwarded '+op.count+' messages.');void refreshDirectory(v);return;}
+    if(committed){v.batchForwardPending=null;closeModal();batchForwardRepaint(v);toast(op.file?'File forwarded.':'Forwarded '+op.count+' messages.');void refreshDirectory(v);return;}
     target.textContent='Previously reviewed: '+op.label;target.hidden=false;
     if(op.rejected){status.textContent=(op.rejection||'The batch was rejected and no receipt exists. Review the current messages and audience again.')+(op.attempts>1?' Check the destination first; an earlier unconfirmed request might still finish.':'');again.hidden=false;}
-    else{status.textContent='No receipt yet. Retry uses the identical request, so a late delivery cannot duplicate this batch.';retry.hidden=!op.body;}
+    else{status.textContent='No receipt yet. Retry uses the identical request, so a late delivery cannot duplicate this forward.';retry.hidden=!op.body;}
   }
   async function run(send){
     if(!current()||busy||navigator.onLine===false||send&&(!op.body||op.revoked||op.rejected))return;
     setBusy();
     try{
-      if(send){op.attempts++;status.textContent='Forwarding the selected messages…';try{const r=await d.call('/forward-batches',{method:'POST',body:op.body});if(!current())return;batchForwardReceipt(v,r,op);}catch(e){if(!current())return;handleError(e);if(!current())return;if(e.status>=400&&e.status<500){op.rejected=true;const why=e.jsonError;op.rejection=['The audience changed. Review the current destination again.','A selected message changed. Review the current text again.','A selected message is no longer available.'].includes(why)?why:'The batch was rejected. Review the current messages and audience again.';}}}
+      if(send){op.attempts++;status.textContent=op.file?'Forwarding the file…':'Forwarding the selected messages…';try{const r=await d.call(op.file?'/forward-files':'/forward-batches',{method:'POST',body:op.body});if(!current())return;batchForwardReceipt(v,r,op);}catch(e){if(!current())return;handleError(e);if(!current())return;if(e.status>=400&&e.status<500){op.rejected=true;const why=e.jsonError;op.rejection=['The audience changed. Review the current destination again.','A selected message changed. Review the current text again.','A selected message is no longer available.','The original file changed. Review it again.','No visible attachment in this conversation.',"This room's chat attachment quota is full (64 files or 8 MiB)."].includes(why)?why:op.file?'The file was rejected. Review the current file and recipient again.':'The batch was rejected. Review the current messages and audience again.';}}}
       if(current())await reconcile();
     }catch(e){if(current()){handleError(e);if(current()){status.textContent='Delivery not confirmed. Check status again before retrying.';if(op.revoked){status.textContent='A forwarding conversation is no longer available. Delivery cannot be checked here.';again.hidden=false;}}}}
     finally{if(current())ready();}
@@ -4360,7 +4384,7 @@ function batchForwardStatus(v,t,op,dispatch=false){
       if(op.rejected&&op.body&&!op.revoked&&t.id===op.source){
         status.textContent='Checking the selected original messages…';
         const updates=[];
-        for(const item of op.body.messages){
+        for(const item of op.file?[{id:op.body.message_id}]:op.body.messages){
           const original=t.messages.find(m=>m.id===item.id);if(!original)continue;
           try{
             const r=await d.call('/messages/'+item.id);
@@ -4380,7 +4404,7 @@ function batchForwardStatus(v,t,op,dispatch=false){
         if(active(v,t))paintLog(v,t);
       }
       if(!current())return;
-      v.batchForwardPending=null;closeModal();batchForwardRepaint(v);toast('Reopen message actions to review a current batch.');
+      v.batchForwardPending=null;closeModal();batchForwardRepaint(v);toast(op.file?'Reopen message actions to review the current file.':'Reopen message actions to review a current batch.');
     }catch(e){if(current()){handleError(e);if(current()){status.textContent='Could not refresh the selected originals. Try starting a new review again.';again.hidden=false;}}}
     finally{if(current())ready();}
   };
@@ -4813,6 +4837,8 @@ export function chatPreviewAction(e){
       break;
     }
     case 'select-forward-messages': if(t)selectForwardMessages(v,t,Number(el.dataset.id));break;
+    case 'check-file-forward': if(t&&v.batchForwardPending?.file)batchForwardStatus(v,t,v.batchForwardPending);break;
+    case 'forward-file': if(t)forwardFile(v,t,t.messages.find(m=>m.id===Number(el.dataset.id)));break;
     case 'forward-message': if(t)forwardDialog(v,t,t.messages.find(m=>m.id===Number(el.dataset.id)));break;
     case 'from-info-search': if(t){closeModal();searchDialog(v,t);}break;
     case 'jump-message':
