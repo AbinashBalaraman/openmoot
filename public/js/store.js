@@ -200,6 +200,17 @@ function escapeAttr(v) {
 const VIEWER_PREFIX = 'openmoot.viewer.';
 const CONN_KEY = 'openmoot.connection';
 const TAB_CONN_KEY = 'openmoot.tab-connection';
+export const TAB_DRAFT_RECOVERY_KEY = 'openmoot.tab-drafts.v1';
+export const TAB_DRAFT_MARKER_PREFIX = 'openmoot-draft-tab:';
+export function clearTabDraftStorage(){
+  let cleared=false;try{sessionStorage.removeItem(TAB_DRAFT_RECOVERY_KEY);cleared=sessionStorage.getItem(TAB_DRAFT_RECOVERY_KEY)===null;}catch{}
+  try{if(window.name.startsWith(TAB_DRAFT_MARKER_PREFIX))window.name='';}catch{}
+  return cleared;
+}
+export function canRememberTabDrafts(){
+  const conn=savedConnection();
+  return !app.demo&&Boolean(tabRemembersKey&&conn&&app.state?.room?.code===conn.room&&app.viewerKey===conn.key);
+}
 // undefined = not yet picked. null = intentionally signed out in this tab.
 let tabConnection;
 let tabRemembersKey = false;
@@ -248,6 +259,7 @@ export function savedConnection() {
 }
 
 export function saveConnection(conn, { remember = false } = {}) {
+  if(!conn)clearTabDraftStorage();
   const previous = savedConnection();
   const previousWasSaved = tabRemembersKey;
   tabConnection = conn;

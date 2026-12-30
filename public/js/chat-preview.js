@@ -1,11 +1,12 @@
-import { app, api, ApiError, openModal, closeModal, toast } from './store.js';
+import { app, api, ApiError, openModal, closeModal, toast, canRememberTabDrafts } from './store.js';
+import { takeDraftRecovery, enableDraftRecovery, persistDraftRecovery, clearDraftRecovery, draftConversation, safeDraftText } from './draft-recovery.js';
 import { esc, dayKey, fmtDateLong, fmtDateNum, fmtTime, msgTime, leftLabel, avatarFor, renderMessage, messageLinkParts, CHAT_FILE_LIMIT, safeChatFileName, chatAttachment, chatFileSize, chatFileIcon, voiceDuration, notificationReadiness, notificationReadinessMarkup, agentJoinInstructions, agentProviders, agentProvider, agentProviderHint, agentOAuthForProvider, agentOAuthReadiness, chatgptWebSetupMarkup, agentProviderSetup } from './ui.js';
 
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
   roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),replyReviewOp:null,quoteOpenOp:null,savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
-  drafts: new Map(), work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,mentionPicker:null,mentionDismissed:null,rosterRevision:0,
+  drafts: new Map(), recovery:null, work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,mentionPicker:null,mentionDismissed:null,rosterRevision:0,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
 const SEND_RETRY_MAX_AGE = 24 * 60 * 60 * 1000;
@@ -13,6 +14,7 @@ const HISTORY_RETRY_DELAYS = [1500, 3000, 6000, 12000];
 let view = blank();
 let hooks = {};
 export function configureChatPreview(options) { hooks = options; }
+export function clearRecoveredDrafts(){clearDraftRecovery(view.recovery?.record||null);view.recovery=null;}
 export function resetChatPreview() {
   cancelVoice(view); clearFileRead(view);stopReplyReview(view);stopQuoteOpen(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.mentionPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
   cancelInitialHistoryRetry(view.selected);
@@ -36,9 +38,75 @@ const isGroup = id => typeof id==='string' && /^(group|channel):[a-z0-9-]+$/.tes
 const groupFor=(v,id)=>v.groups.find(g=>g.id===id);
 const threadTitle = t => isGroup(t.id) ? groupFor(view,t.id)?.title || t.title : t.peer ? (member(t.peer)?.name || t.title || 'Unavailable member') : (app.state?.room?.name || 'Room chat');
 const draft = (v,t) => {
-  if (!v.drafts.has(t.id)) v.drafts.set(t.id,{text:'',start:0,end:0,revision:0,reply:null,replyReview:null,pending:null,file:null,batch:null});
+  if (!v.drafts.has(t.id)) v.drafts.set(t.id,{text:'',start:0,end:0,revision:0,reply:null,replyReview:null,pending:null,file:null,batch:null,attemptedRevision:null});
   return v.drafts.get(t.id);
 };
+function initDraftRecovery(v){
+  if(v.recovery)return;
+  const record=takeDraftRecovery();
+  v.recovery={record,pending:new Map(record?.items.map(r=>[r.conversation,r])||[]),saved:new Map(),restored:new Set(),removed:0,conflicts:0,skipped:false,error:'',unsafe:false};
+  if(record)restoreDraftRows(v,false);
+}
+function draftPeer(v,id){if(typeof id!=='string'||!id.startsWith('dm:')||!draftConversation(id,v.identity.viewer))return null;return id.slice(3).split('|').find(x=>x!==v.identity.viewer)||null;}
+function authorizedDraft(v,id){if(id==='room')return true;const peer=draftPeer(v,id);return peer?Boolean(v.roster?.has(peer)):isGroup(id)&&Boolean(groupFor(v,id));}
+function restoreDraftRows(v,directory){
+  const r=v.recovery;if(!r?.record)return;
+  for(const [id,row] of [...r.pending]){
+    if(id!=='room'&&(!directory||!v.roster))continue;
+    r.pending.delete(id);
+    if(!authorizedDraft(v,id)||!safeDraftText(row.text)){r.removed++;continue;}
+    const d=draft(v,{id});
+    if(d.text||d.file||d.pending||d.batch||d.reply){r.conflicts++;continue;}
+    d.text=row.text;d.start=d.end=row.text.length;d.reply=row.reply;d.replyReview=row.reply?{id:row.reply,phase:'checking',source:null,checked:0}:null;d.revision++;d.syncRevision=d.revision;d.status='Recovered unsent draft.';r.restored.add(id);
+    if(active(v,v.selected)&&v.selected.id===id){paintComposer(v,v.selected);if(v.selected.ready&&d.reply)void checkReplySource(v,v.selected,{force:true});}
+  }
+}
+function saveDraftRecovery(v){
+  const r=v.recovery;if(!r||!r.record)return !r?.unsafe;
+  if(!still(v))return false;
+  const rows=[];let excluded=false;
+  // Pending startup rows remain local and hidden until fresh exact scope
+  // validation. Do not lose them just because the directory is loading.
+  for(const item of r.pending.values())rows.push(item);
+  for(const [id,d] of v.drafts){
+    if(r.pending.has(id)||!authorizedDraft(v,id)||!d.text.trim())continue;
+    if(d.file||d.batch||d.pending||d.confirmed||d.attemptedRevision===d.revision||v.composition?.draft===d||v.voice?.thread?.id===id||!safeDraftText(d.text)){excluded=true;continue;}
+    rows.push({conversation:id,text:d.text,reply:d.reply||null});
+  }
+  const result=persistDraftRecovery(r.record,rows);
+  if(!result.ok){r.unsafe=!result.safe;r.error='Draft recovery is unavailable in this tab. Keep or copy your current drafts before leaving.'+(!result.cleared?' Browser did not confirm clearing local copies; clear this tab’s browser data.':'');r.record=null;r.saved.clear();r.pending.clear();r.restored.clear();paintDraftRecoveryStatus(v);return !r.unsafe;}
+  r.record=result.record;r.saved=new Map(result.items.map(x=>[x.conversation,x]));r.skipped=excluded||result.skipped;
+  for(const id of [...r.restored])if(!r.saved.has(id)&&!v.drafts.get(id)?.text)r.restored.delete(id);
+  return true;
+}
+function draftRecoveryStatus(v){
+  const r=v.recovery;if(!r)return '';
+  if(r.error)return r.error;
+  if(!r.record)return '';
+  if(r.pending.size)return 'Checking current access to locally saved drafts…';
+  const out=[];if(r.restored.size)out.push('Recovered '+r.restored.size+' unsent draft'+(r.restored.size===1?'':'s')+' in this tab.');
+  if(r.removed)out.push('Unavailable saved drafts were cleared.');
+  if(r.conflicts)out.push('A newer live draft was kept instead of an older saved one.');
+  if(r.skipped)out.push('Some drafts are not eligible for reload recovery.');
+  return out.join(' ');
+}
+function paintDraftRecoveryStatus(v){const line=v.root?.querySelector('#moot-draft-recovery-status');if(line){const text=draftRecoveryStatus(v);line.textContent=text;line.hidden=!text;}}
+function draftRecoveryDialog(v){
+  if(!visible(v)||app.demo)return;
+  const r=v.recovery;saveDraftRecovery(v);
+  showDialog('Draft recovery',`<div class="moot-draft-recovery"><p><strong id="moot-draft-recovery-current"></strong></p><p>Keep unfinished plain-text messages and their original reply ID after reloading this same tab. Nothing is sent automatically.</p><p>Only enable on a trusted remembered browser. Text is stored locally in this tab, not on the server, and is not encrypted. Avoid writing secrets here. A fresh tab does not normally recover these drafts; browser duplicate, close/restore or app downgrade behavior can vary.</p><p>Files, captions, voice notes, batches, edits, uncommitted typing and attempted or unconfirmed sends are not included. Long or additional drafts may exceed browser limits. Turning off clears saved copies, not your current live text. Disconnect clears them.</p><div id="moot-draft-recovery-detail" role="status"></div><p class="moot-draft-recovery-action-note">Local unencrypted text. Trusted browser only.</p><button type="button" class="btn btn-primary" id="moot-draft-recovery-toggle"></button><div id="moot-draft-recovery-list"></div></div>`);
+  const modal=app.modal,root=document.querySelector('#modal-root .moot-draft-recovery'),toggle=root.querySelector('#moot-draft-recovery-toggle'),detail=root.querySelector('#moot-draft-recovery-detail'),list=root.querySelector('#moot-draft-recovery-list');
+  const current=()=>visible(v)&&v.recovery===r&&app.modal===modal&&root.isConnected;
+  function render(){if(!current())return;const on=Boolean(r.record),available=canRememberTabDrafts();root.querySelector('#moot-draft-recovery-current').textContent=on?'On for this tab':'Off';toggle.textContent=on?'Turn off and clear saved copies':'Enable draft recovery';toggle.disabled=!on&&!available;
+    detail.textContent=draftRecoveryStatus(v)||(!available?'Remember this room on a trusted browser first.':on?'Eligible plain-text drafts are kept locally.':'No drafts are saved for reload recovery.');
+    const ids=on?[...r.saved.keys()]:[...v.drafts.keys()].filter(id=>{const d=v.drafts.get(id);return d?.text&&!d.file&&!d.batch&&!d.pending;});
+    const rows=ids.filter(id=>!r.pending.has(id)&&authorizedDraft(v,id)&&v.drafts.get(id)?.text).map(id=>{const peer=draftPeer(v,id),m=peer?member(peer):null,name=id==='room'?app.state.room.name:m?.name||groupFor(v,id)?.title||'Chat',tag=m?pickerCompareTag(m.id):null;return `<li><button type="button" data-recovered-draft="${esc(id)}"><strong dir="auto">${esc(name)}</strong><small>${tag?'Contact tag '+esc(tag)+' · ':''}Open unsent draft</small></button></li>`;});
+    list.innerHTML=rows.length?'<h3>'+(on?'Saved in this tab':'Current unsent drafts (not saved for reload)')+'</h3><ul>'+rows.join('')+'</ul>':'';
+  }
+  toggle.onclick=()=>{if(!current())return;if(r.record){const result=clearDraftRecovery(r.record);r.unsafe=!result.safe;r.record=null;r.pending.clear();r.saved.clear();r.restored.clear();r.removed=r.conflicts=0;r.skipped=false;r.error=result.cleared?'Saved copies cleared. Current live text stays here.':result.safe?'Recovery is off, but the browser did not confirm clearing local copies. Clear this tab’s browser data.':'Could not safely clear saved copies. Clear this tab’s browser data before sending.';}else{const record=enableDraftRecovery();if(record){r.record=record;r.unsafe=false;r.error='';saveDraftRecovery(v);}else r.error='Could not enable draft recovery in this tab.';}paintDraftRecoveryStatus(v);render();};
+  list.onclick=e=>{const b=e.target.closest('button[data-recovered-draft]');if(!current()||!b)return;const id=b.dataset.recoveredDraft;if(r.record&&!r.saved.has(id)||!authorizedDraft(v,id)||!v.drafts.get(id)?.text)return;closeModal();void select(v,id,draftPeer(v,id),true,false,true);};render();
+}
+
 function handleError(e) {
   if (e instanceof ApiError && e.status === 401 &&
       ['That API key is not valid.','That API key belongs to a different room.'].includes(e.jsonError)) hooks.authLost?.(e);
@@ -123,6 +191,7 @@ export function mountChatPreview(root) {
     v = view;
     v.identity = { epoch: app.epoch, room: app.state.room.code, viewer: app.state.viewer.id };
   }
+  initDraftRecovery(v);
   if (v.root !== root || !root.querySelector('.moot-chat')) {
     v.root = root;
     root.innerHTML = `<div class="moot-chat">
@@ -140,7 +209,7 @@ export function mountChatPreview(root) {
           </button>
         </div>
         <p id="moot-archive-note" class="moot-archive-note" hidden>Archived chats stay here even when messages arrive. Your history and pins are kept.</p>
-        <p role="status" id="moot-list-status"></p>
+        <p role="status" id="moot-list-status"></p><p id="moot-draft-recovery-status" role="status" hidden></p>
         <ul class="moot-rows" aria-label="Chats"></ul>
         <div class="om-add-agent-row" id="moot-add-agent" hidden></div>
         ${button('more','More conversations','id="moot-list-more" hidden')}
@@ -428,6 +497,7 @@ async function chooseDirectoryName(v,el){
 const personalPinGlyph='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 9V4l1-1H7l1 1v5c0 2-3 3-3 5h14c0-2-3-3-3-5ZM12 14v7"/></svg>';
 function paintList(v, { preserveScroll = false } = {}) {
   if (!visible(v)) return;
+  saveDraftRecovery(v);paintDraftRecoveryStatus(v);
   paintChatInbox();
   const archivedView=v.archiveMode==='archived',archiveAvailable=v.archiveInfo?.available===true;
   const nav=v.root.querySelector('#moot-archive-nav');nav.hidden=!archiveAvailable;nav.textContent=archivedView?'Chats':'Archived';nav.setAttribute('aria-label',archivedView?'Back to active Chats':'Archived chats');
@@ -626,7 +696,7 @@ async function refreshDirectory(v, more = false) {
     if(!visible(v)||controller.signal.aborted)return;
     if(!Array.isArray(g.groups)||g.groups.some(x=>!isGroup(x?.id)||!['group','channel'].includes(x.kind)||typeof x.title!=='string'||!Array.isArray(x.member_ids)||!x.member_ids.includes(v.identity.viewer)))throw new Error('Unverified group directory.');
     const previousGroup=v.selected&&groupFor(v,v.selected.id);const previousPosting=previousGroup?.can_post;
-    v.groups=g.groups;
+    v.groups=g.groups;restoreDraftRows(v,true);
     for(const [id,e] of v.messageEdits)if(isGroup(e.conversation)&&!groupFor(v,e.conversation))v.messageEdits.delete(id);
     prunePersonalPins(v,'group',new Set(g.groups.map(x=>x.id)));
     pruneArchiveKnown(v,'group',new Set(g.groups.map(x=>x.id)));
@@ -651,7 +721,7 @@ async function refreshDirectory(v, more = false) {
         const t=v.selected;paintComposer(v,t);if(t.ready){rememberScroll(v,t);paintLog(v,t);}
       }
     }
-    for(const map of [v.drafts,v.positions])if(map)for(const key of map.keys())if(isGroup(key)&&!groupFor(v,key))map.delete(key);
+    for(const map of [v.drafts,v.positions])if(map)for(const key of map.keys())if(isGroup(key)&&!groupFor(v,key))map.delete(key);saveDraftRecovery(v);
     v.directoryDepth = depth;
     v.nameReady=true;v.nameFailed=false;v.next = cursor;
     v.error = '';
@@ -891,6 +961,7 @@ function paintComposer(v,t) {
   const send=v.root.querySelector('#moot-send');
   paintWorkActions(v,t);
   applyDraftConfirmation(v,t,d);
+  saveDraftRecovery(v);
   syncDraftControl(v,t,d,composer);
   input.setAttribute('aria-label',t.peer ? 'Direct message to '+threadTitle(t):'Message for everyone in '+threadTitle(t));
   const offline = navigator.onLine===false;
@@ -907,7 +978,7 @@ function paintComposer(v,t) {
   const mic=v.root.querySelector('#moot-record-voice');
   const wantsMic=voiceFeature&&allowedToPost&&!d.text.trim()&&!d.file&&!d.pending&&!d.batch&&!recording;
   mic.hidden=!wantsMic;mic.disabled=locked;mic.setAttribute('aria-label',canRecord?'Record voice message':'Voice recording unavailable');mic.title=canRecord?'Record a voice message':'Voice recording unavailable in this browser';
-  send.hidden=wantsMic;send.disabled=locked||recording||Boolean((d.pending?.file||d.file)&&!fileCapability)||Boolean(d.reply&&!d.pending&&d.replyReview?.phase!=='present');
+  send.hidden=wantsMic;send.disabled=locked||recording||v.recovery?.unsafe===true||Boolean((d.pending?.file||d.file)&&!fileCapability)||Boolean(d.reply&&!d.pending&&d.replyReview?.phase!=='present');
   input.disabled=!allowedToPost||recording;
   const recorder=v.root.querySelector('#moot-voice-recording');
   recorder.hidden=!recording;
@@ -963,6 +1034,7 @@ function paintComposer(v,t) {
       'The pending attempt is too old to retry. Check history or discard the attempt; your draft will stay.'):
     t.historyError||d.status||t.status||'';
   const status=v.root.querySelector('#moot-thread-status');
+  if(v.recovery?.unsafe)text='Could not safely clear saved drafts. Turn off draft recovery or clear this tab’s browser data before sending.';
   status.textContent=text;status.dataset.confirmed=String(text==='Sent');
 }
 const PAGE_SIZE=50, WINDOW_LIMIT=150;
@@ -1886,6 +1958,7 @@ async function send(v,t,form){
   // The server currently retains receipts. Do not revive a doubtful request after a long delay.
   if(sent.conversation!==t.id||pendingExpired(sent)){paintComposer(v,t);return;}
   sent.saving=true; d.pending=sent; d.status=sent.file?'Preparing attachment…':'Sending…'; paintComposer(v,t);
+  if(!saveDraftRecovery(v)){sent.saving=false;d.pending=sent.uncertain?sent:null;d.status='Could not safely clear saved draft. Turn off recovery before sending.';paintComposer(v,t);return;}
   let requestStarted=Boolean(sent.uncertain);
   try{
     if(sent.file&&sent.body.data_base64===undefined){
@@ -1900,6 +1973,7 @@ async function send(v,t,form){
       for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
       sent.body.data_base64=btoa(binary);
     }
+    d.attemptedRevision=sent.revision;
     requestStarted=true;
     d.status='Sending…';if(active(v,t))paintComposer(v,t);
     const r=await api(sent.file?'/chat-attachments':t.peer?'/dm':'/messages',{method:'POST',body:sent.body,rejectRedirect:true});
@@ -1912,7 +1986,7 @@ async function send(v,t,form){
     d.pending=null;
     d.status='Sent';
     d.confirmed=sent;
-    applyDraftConfirmation(v,t,d);
+    applyDraftConfirmation(v,t,d);saveDraftRecovery(v);
     if(active(v,t)){merge(t,[r.message]);t.messages=t.messages.slice(-150);t.newCount=0;paintComposer(v,t);paintLog(v,t,{jump:'latest'});}
     else if(visible(v)&&v.selected?.id===t.id) { paintSelection(v); void reload(v,v.selected,null,false,true); }
     if(visible(v))void refreshDirectory(v);
@@ -1924,7 +1998,7 @@ async function send(v,t,form){
     if(e.status===404&&!sent.file)t.revoked=true;
     if(isGroup(t.id)&&[403,404].includes(e.status))void refreshDirectory(v);
     sent.uncertain=requestStarted&&(!(e instanceof ApiError) || e.status===0 || e.status>=500);
-    d.pending=sent.uncertain?sent:null;
+    d.pending=sent.uncertain?sent:null;saveDraftRecovery(v);
     d.status=sent.uncertain?(sent.file?'Attachment send not confirmed. Retry submits only the same file and caption to this chat.':'Send not confirmed. Retry submits only the original text to the same chat.'):
       (requestStarted?e.message||'Could not send. Draft kept.':'Could not read the selected file. Draft kept.');
     if(visible(v)&&v.selected?.id===t.id){paintComposer(v,v.selected);if(!sent.uncertain&&sent.body.reply_to&&d.reply===sent.body.reply_to&&e.status===400)void checkReplySource(v,t,{force:true});}
@@ -2715,7 +2789,7 @@ function workspaceOptions(){
   const row=(act,label,glyph,tab='')=>button(act,glyph+'<strong>'+label+'</strong>'+arrowIcon,tab?'data-tab="'+tab+'"':'');
   showDialog('Account', '<div class="om-account-summary">'+peopleAvatar(v)+'<div><strong dir="auto">'+esc(v.name||'Member')+'</strong><small dir="auto">'+esc(room.name||'Workspace')+'</small></div></div><div class="om-account-rows">'+
     row('goto','Profile &amp; appearance',icon('<circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>'),'more')+
-    row('goto','Inbox',inboxIcon,'inbox')+(view.savedAvailable?row('saved-messages','Saved messages',icon('<path d="M6 3h12v18l-6-4-6 4z"/>')):'')+row('goto','Contacts',roomIcon,'people')+
+    row('goto','Inbox',inboxIcon,'inbox')+(!app.demo?row('draft-recovery','Draft recovery',icon('<path d="M6 3h12v18l-6-4-6 4z"/>')):'')+(view.savedAvailable?row('saved-messages','Saved messages',icon('<path d="M6 3h12v18l-6-4-6 4z"/>')):'')+row('goto','Contacts',roomIcon,'people')+
     (v.role==='owner'&&!app.demo?row('pending-contact','Pending invitations',plusIcon):'')+
     row('goto','Workspace settings',icon('<path d="M3 7h7m4 0h7M3 17h12m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="17" cy="17" r="2"/>'),'settings')+
     row('switch-workspace','Switch workspace',icon('<path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/>'))+'</div>');
@@ -4630,6 +4704,7 @@ export function chatPreviewAction(e){
     case 'new': newChat(v);break;
     case 'quick-actions': quickActions(v);break;
     case 'workspace-options': workspaceOptions();break;
+    case 'draft-recovery': draftRecoveryDialog(v);break;
     case 'saved-messages': if(v.savedAvailable)savedMessagesDialog(v);break;
     case 'save-message':if(t&&v.savedAvailable)void saveCurrentMessage(v,t,el);break;
     case 'switch-workspace': closeModal();v.root.querySelector('[data-action=workspace-menu]').click();break;

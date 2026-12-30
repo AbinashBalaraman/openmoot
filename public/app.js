@@ -752,6 +752,7 @@ let dmRequest = null;
 let searchRequest = null;
 let filesAttachmentBrowse=null;
 function resetSession({ keepDemo = false } = {}) {
+  chatPreview.clearRecoveredDrafts();
   checkinSettings.resetCheckinEditor();
   clearFilesAttachmentBrowse();
   peopleDirectoryRead=null;peopleDirectoryStatus='loading';
