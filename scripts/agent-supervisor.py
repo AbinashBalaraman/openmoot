@@ -25,8 +25,10 @@ bridge = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bridge)
 Stop, Retry = bridge.Stop, bridge.Retry
 class ItemDenied(Exception): pass
+class ReceiverWaitUnsupported(Exception): pass
 MAX_ID = bridge.MAX_ID
 POLL_SECONDS = 1
+RECEIVER_WAIT_SECONDS = 8
 BATCH_SIZE = 12
 MAX_PENDING = 1000
 STATES = ("queued", "launching", "succeeded", "suppressed", "uncertain", "dismissed")
@@ -198,8 +200,11 @@ def valid_event(item, room, member):
     return item
 
 
-def collect(db, receiver, hook, room, member):
-    status, data = request(receiver, "/events", hook, max_bytes=524288)
+def collect(db, receiver, hook, room, member, wait=0):
+    path="/events" if not wait else "/events?wait="+str(wait)
+    status, data = request(receiver, path, hook, max_bytes=524288)
+    if wait and status in (404,405,501):
+        raise ReceiverWaitUnsupported()
     if status in (401,403):
         raise Stop("Local receiver authorization rejected.")
     if status!=200:
@@ -363,11 +368,26 @@ def run(a):
         with db:db.execute("UPDATE events SET state='uncertain',note='Supervisor stopped during runtime; inspect before retrying' WHERE state='launching'")
         print("OpenMoot local supervisor enabled; awaiting authorized notifications.",flush=True)
         delay=1
+        wait_supported=True
         while True:
             try:
-                # A receiver outage doesn't prevent already durably recorded work.
-                try: received=collect(db,receiver,hook,a.room,member)
+                # Existing durable work must not wait behind an idle long poll.
+                # Old receivers retain the exact immediate GET and backoff path,
+                # detected once per running supervisor by their unknown-route error.
+                waited=False
+                try:
+                    if not a.once and wait_supported and not db.execute("SELECT 1 FROM events WHERE state='queued' LIMIT 1").fetchone():
+                        began=time.monotonic()
+                        try:
+                            received=collect(db,receiver,hook,a.room,member,wait=RECEIVER_WAIT_SECONDS)
+                            waited=time.monotonic()-began>=RECEIVER_WAIT_SECONDS-.1
+                        except ReceiverWaitUnsupported:
+                            wait_supported=False
+                            received=collect(db,receiver,hook,a.room,member)
+                    else:
+                        received=collect(db,receiver,hook,a.room,member)
                 except Retry:
+                    # A receiver outage doesn't prevent already durable work.
                     if a.once: raise
                     received=0
                 # Briefly coalesce a burst instead of opening a separate
@@ -379,7 +399,12 @@ def run(a):
                     except Retry: pass
                 did=run_batch(db,lock,endpoint,a.room,member,key,cfg,reporter,a.group_policy)
                 if a.once and not did and not received: return
-                if not did and not received:time.sleep(delay);delay=min(10,delay+POLL_SECONDS)
+                if not did and not received:
+                    # An ordinary empty wait already slept without busy
+                    # polling. Unexpected fast empty replies/backpressure
+                    # retain adaptive backoff instead of spinning.
+                    if waited:delay=1
+                    else:time.sleep(delay);delay=min(10,delay+POLL_SECONDS)
                 else:delay=1
             except Retry:
                 if a.once: raise
