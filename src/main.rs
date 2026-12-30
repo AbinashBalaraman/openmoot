@@ -17,6 +17,7 @@ mod hosted_startup;
 mod chat;
 mod chat_groups;
 mod personal_chat_pins;
+mod personal_chat_archive;
 mod attachments;
 mod chat_attachments;
 mod voice_notes;
@@ -980,6 +981,7 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
                 json!({"method":"DELETE","path":"/api/v1/chat-groups/:id/members/:member-id","summary":"Creator removes a noncreator member, or a member leaves"}),
                 json!({"method":"GET","path":"/api/v1/conversations","summary":"Page through your authorized conversation summaries and get viewer-scoped sync cursors"}),
                 json!({"method":"GET|PATCH","path":"/api/v1/conversations/pins","summary":"Read or explicitly set your personal Chats list pins (up to 10), separate from shared message pins"}),
+                json!({"method":"GET|PATCH","path":"/api/v1/conversations/archive","summary":"Read or explicitly set your personal archive state of one current conversation; keep history, unread and pins"}),
                 json!({"method":"GET","path":"/api/v1/agent-connection-options","summary":"Current owner-selected or agent-self available OAuth onboarding methods and consent status"}),
                 #[cfg(not(feature="sqlite-sqlcipher"))]
                 json!({"method":"GET","path":"/api/v1/agent-notifications/status","summary":"Current authenticated local readiness reports (owner selects a current agent, agent self)"}),
@@ -1576,10 +1578,14 @@ fn dispatch_api(
             ("DELETE", ["chat-groups", id, "members", target]) => e.remove_chat_group_member(&room.id,&member.id,id,target),
             ("GET", ["conversations"]) => {
                 let limit=qget(query,"limit").map(|s|s.parse::<i64>().map_err(|_|bad("Invalid limit."))).transpose()?.unwrap_or(30);
-                e.conversations_with_pins(&room.id,&member.id,limit,qget(query,"cursor").as_deref(),qget(query,"personal_pins").is_some_and(|s|s=="1"||s=="true"))
+                let archive=qget(query,"archive");
+                if archive.as_deref().is_some_and(|s|!matches!(s,"active"|"archived")){return Err(bad("Choose active or archived conversations."));}
+                e.conversations_personal_view(&room.id,&member.id,limit,qget(query,"cursor").as_deref(),qget(query,"personal_pins").is_some_and(|s|s=="1"||s=="true"),archive.as_deref())
             }
-            ("GET", ["conversations","pins"]) => e.personal_chat_pins(&room.id,&member.id),
-            ("PATCH", ["conversations","pins"]) => e.set_personal_chat_pin(&room.id,&member.id,body),
+            ("GET", ["conversations","pins"]) => e.personal_chat_pins_with_archive(&room.id,&member.id,qget(query,"archive_status").is_some_and(|s|s=="1")),
+            ("PATCH", ["conversations","pins"]) => e.set_personal_chat_pin_with_archive(&room.id,&member.id,body,qget(query,"archive_status").is_some_and(|s|s=="1")),
+            ("GET", ["conversations","archive"]) => e.personal_chat_archive(&room.id,&member.id,&qget(query,"conversation").ok_or_else(||bad("A conversation ID is required."))?),
+            ("PATCH", ["conversations","archive"]) => e.set_personal_chat_archive(&room.id,&member.id,body),
             ("POST", ["conversations","read"]) => {
                 let conv=body["conversation"].as_str().filter(|s|!s.is_empty()).ok_or_else(||bad("A conversation ID is required."))?;
                 let through=body["through_id"].as_i64().ok_or_else(||bad("through_id must be a positive message ID."))?;

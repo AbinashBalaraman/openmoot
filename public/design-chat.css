@@ -758,3 +758,10 @@ html[data-om-design] #app .moot-chat-list .om-directory-search-row .moot-search-
 /* Private Chats ordering, visually distinct from shared Pinned messages. */
 .moot-personal-pin-indicator{display:inline-flex;flex:none;color:var(--om-accent-text,var(--moot-ink));align-items:center}
 #modal-root .moot-personal-pin-control,.moot-thread-detail .moot-personal-pin-control{min-height:44px;width:100%;text-align:start;font-weight:650}
+/* Personal archive hides list rows without changing shared history or pins. */
+html[data-om-design] #app .moot-archive-nav{font-size:.78rem;padding-inline:5px;white-space:nowrap;color:var(--om-accent-text);font-weight:650}
+html[data-om-design] #app .moot-archive-note{padding:2px 12px 6px;font-size:.78rem;line-height:1.35;color:var(--om-muted);overflow-wrap:anywhere}
+#modal-root .moot-personal-chat-actions,.moot-thread-detail .moot-personal-chat-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:6px;min-width:0}
+#modal-root .moot-personal-chat-actions:empty,.moot-thread-detail .moot-personal-chat-actions:empty{display:none}
+#modal-root .moot-personal-chat-actions button,.moot-thread-detail .moot-personal-chat-actions button{min-width:0;min-height:44px;width:100%;text-align:center;font-size:.85rem;font-weight:650;padding-inline:5px}
+html[data-om-design] #app .moot-list-actions .moot-quick[hidden]{display:none}

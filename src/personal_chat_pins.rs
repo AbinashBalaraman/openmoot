@@ -95,11 +95,15 @@ impl Engine {
         let items:Vec<_>=rows.into_iter().map(|(_,value)|value).collect();
         Ok(json!({"room_id":room,"viewer_id":viewer,"available":enabled,"max_pins":MAX_PINS,"items":items}))
     }
-    pub(crate) fn personal_chat_pins(&self,room:&str,viewer:&str)->AResult<Value>{
+    pub(crate) fn personal_chat_pins(&self,room:&str,viewer:&str)->AResult<Value>{self.personal_chat_pins_with_archive(room,viewer,false)}
+    pub(crate) fn personal_chat_pins_with_archive(&self,room:&str,viewer:&str,with_archive:bool)->AResult<Value>{
         let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
-        let result=self.personal_pins_current(room,viewer)?;tx.commit().map_err(db_err)?;Ok(result)
+        let mut result=self.personal_pins_current(room,viewer)?;
+        if with_archive{self.annotate_personal_pin_archives(room,viewer,&mut result)?;}
+        tx.commit().map_err(db_err)?;Ok(result)
     }
-    pub(crate) fn set_personal_chat_pin(&self,room:&str,viewer:&str,body:&Value)->AResult<Value>{
+    pub(crate) fn set_personal_chat_pin(&self,room:&str,viewer:&str,body:&Value)->AResult<Value>{self.set_personal_chat_pin_with_archive(room,viewer,body,false)}
+    pub(crate) fn set_personal_chat_pin_with_archive(&self,room:&str,viewer:&str,body:&Value,with_archive:bool)->AResult<Value>{
         let fields=body.as_object().ok_or_else(||bad("Supply conversation and active."))?;
         if fields.len()!=2||fields.keys().any(|k|!matches!(k.as_str(),"conversation"|"active")){return Err(bad("Supply only conversation and active."))}
         let conv=body["conversation"].as_str().filter(|s|!s.is_empty()&&s.len()<=256).ok_or_else(||bad("Use an exact conversation ID."))?;
@@ -132,6 +136,7 @@ impl Engine {
             tx.execute(&format!("DELETE FROM {table} WHERE room_id=?1 AND viewer_id=?2 AND {column}=?3"),params![room,viewer,key]).map_err(db_err)?;
         }
         let mut result=self.personal_pins_current(room,viewer)?;
+        if with_archive{self.annotate_personal_pin_archives(room,viewer,&mut result)?;}
         result["conversation"]=json!(conv);result["active"]=json!(active);
         tx.commit().map_err(db_err)?;Ok(result)
     }
