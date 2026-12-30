@@ -2,7 +2,7 @@ import { boundedDraftImage } from './pictures.js';
 import { observeAvatarRoster } from './profile-avatars.js';
 import { app, api, ApiError, openModal, closeModal, toast, canRememberTabDrafts } from './store.js';
 import { takeDraftRecovery, enableDraftRecovery, persistDraftRecovery, clearDraftRecovery, draftConversation, safeDraftText } from './draft-recovery.js';
-import { esc, dayKey, fmtDateLong, fmtDateNum, fmtTime, msgTime, leftLabel, avatarFor, renderMessage, messageLinkParts, CHAT_FILE_LIMIT, safeChatFileName, chatAttachment, chatFileSize, chatFileIcon, voiceDuration, notificationReadiness, notificationReadinessMarkup, agentJoinInstructions, agentProviders, agentProvider, agentProviderHint, agentOAuthForProvider, agentOAuthReadiness, chatgptWebSetupMarkup, agentProviderSetup } from './ui.js';
+import { esc, dayKey, fmtDateLong, fmtDateNum, fmtTime, msgTime, leftLabel, avatarFor, renderMessage, messageLinkParts, messageMentionParts, readableMentionText, messageHasReadableMentions, mentionMessageSupported, CHAT_FILE_LIMIT, safeChatFileName, chatAttachment, chatFileSize, chatFileIcon, voiceDuration, notificationReadiness, notificationReadinessMarkup, agentJoinInstructions, agentProviders, agentProvider, agentProviderHint, agentOAuthForProvider, agentOAuthReadiness, chatgptWebSetupMarkup, agentProviderSetup } from './ui.js';
 
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
@@ -18,7 +18,7 @@ let hooks = {};
 export function configureChatPreview(options) { hooks = options; }
 export function clearRecoveredDrafts(){clearDraftRecovery(view.recovery?.record||null);view.recovery=null;}
 export function resetChatPreview() {
-  cancelVoice(view); clearFileRead(view);stopReplyReview(view);stopQuoteOpen(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.mentionPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.directBlockRead?.abort();view.pendingReceiptRead?.abort();view.messageInfoOp?.abort();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
+  cancelVoice(view); clearFileRead(view);stopReplyReview(view);stopQuoteOpen(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.mentionPicker?.controller?.abort();view.mentionInfo?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.directBlockRead?.abort();view.pendingReceiptRead?.abort();view.messageInfoOp?.abort();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
   cancelInitialHistoryRetry(view.selected);
   if (mobileEntry()) history.replaceState(null,'');
   mobileNav=null;
@@ -878,8 +878,8 @@ function endDraftComposition(v) {
     if(active(v,v.selected)&&v.selected.id===edit.thread.id)paintComposer(v,v.selected);
   },0);
 }
-function replyExcerpt(m){
-  const f=chatAttachment(m);let text=m.text||'';
+function replyExcerpt(v,t,m){
+  const f=chatAttachment(m);let text=readableMentionText(m,mentionDisplayContacts(v,t));
   if(f&&(text==='Attachment: '+f.name||f.voice_note&&text==='Voice message'))text=f.voice_note?'Voice message':'File: '+f.name;
   return Array.from(text).slice(0,110).join('');
 }
@@ -1031,7 +1031,7 @@ function paintComposer(v,t) {
   const reply=v.root.querySelector('#moot-reply');
   const review=d.replyReview,phase=review?.phase||'checking',parent=phase==='present'?review.source:null;
   const label=phase==='deleted'?'Original message deleted':phase==='unverified'?'Original message not verified':phase==='checking'?'Checking original message…':parent?.author||'Original message';
-  const detail=parent?replyExcerpt(parent):phase==='deleted'?'Cancel the reply to send without quoting.':phase==='unverified'?'Check the original or cancel the reply. Your draft is kept.':'Your draft stays here.';
+  const detail=parent?replyExcerpt(v,t,parent):phase==='deleted'?'Cancel the reply to send without quoting.':phase==='unverified'?'Check the original or cancel the reply. Your draft is kept.':'Your draft stays here.';
   const pendingNote=d.pending?.uncertain&&phase!=='present'?' Retry checks the same previous attempt, not a new reply.':'';
   const html=d.reply?`<span class="moot-reply-quote${parent?'':' moot-reply-warning'}"><strong dir="auto">${esc(label)}</strong><small dir="auto">${esc(detail+pendingNote)}</small></span>${phase==='unverified'?button('check-reply-source','Check','class="moot-check-reply" aria-label="Check original message"'):''}${button('cancel-reply',closeIcon,'aria-label="Cancel reply"')}`:'';
   if (reply._mootMarkup!==html) { reply.innerHTML=html; reply._mootMarkup=html; }
@@ -1112,6 +1112,7 @@ function paintLog(v,t,{jump='preserve',id}={}) {
       wanted.push(node);
     }
   };
+  const mentionContacts=mentionDisplayContacts(v,t);
   let day='', previousMessage=null, cutoffShown=false;
   for (const m of t.messages) {
     if(m.earlier_history===true && !cutoffShown){
@@ -1124,7 +1125,7 @@ function paintLog(v,t,{jump='preserve',id}={}) {
     const previousGap=previousMessage ? Date.parse(m.created_at)-Date.parse(previousMessage.created_at) : Infinity;
     const grouped=m.author_id && previousMessage?.author_id===m.author_id && previousGap>=0 && previousGap<=300000 &&
       ['chat','message','dm','reply',''].includes(m.kind||'') && ['chat','message','dm','reply',''].includes(previousMessage.kind||'');
-    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id,mentionSummary:mentionSummary(v,t,m.text,m),replySourceState:v.deletedKnown.get(m.reply_to)===t.id?'deleted':null,batchForwardAvailable:v.batchForwardAvailable,fileForwardAvailable:v.fileForwardAvailable,directBlockAvailable:Boolean(t.peer&&v.directBlocksAvailable),reportAvailable:Boolean(v.reportsAvailable&&app.state.viewer.role==='guest'&&m.author_id&&m.author_id!==v.identity.viewer&&member(m.author_id)&&['chat','dm','reply','message','forward','attachment'].includes(m.kind)),batchForwardPending:Boolean(v.batchForwardPending)});
+    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id,mentionContacts,replySourceState:v.deletedKnown.get(m.reply_to)===t.id?'deleted':null,batchForwardAvailable:v.batchForwardAvailable,fileForwardAvailable:v.fileForwardAvailable,directBlockAvailable:Boolean(t.peer&&v.directBlocksAvailable),reportAvailable:Boolean(v.reportsAvailable&&app.state.viewer.role==='guest'&&m.author_id&&m.author_id!==v.identity.viewer&&member(m.author_id)&&['chat','dm','reply','message','forward','attachment'].includes(m.kind)),batchForwardPending:Boolean(v.batchForwardPending)});
     push('message:'+m.id,grouped ? html.replace('class="msg','class="msg moot-grouped') : html);
     previousMessage=m;
   }
@@ -1138,10 +1139,11 @@ function paintLog(v,t,{jump='preserve',id}={}) {
     const candidate=[...(row?.querySelectorAll('button,summary')||[])].find(node=>
       focused.tagName===node.tagName && focused.dataset.action===node.dataset.action &&
       focused.dataset.chatAction===node.dataset.chatAction && focused.dataset.emoji===node.dataset.emoji &&
-      focused.dataset.option===node.dataset.option &&
+      focused.dataset.option===node.dataset.option && focused.dataset.mentionId===node.dataset.mentionId &&
       (node.tagName!=='SUMMARY'||node.parentElement.className===focused.parentElement?.className));
     (candidate||row?.querySelector('.moot-message-menu summary')||log).focus({preventScroll:true});
   }
+  invalidateMentionDetails(v);
   v.root.querySelector('#moot-history-older').hidden=navigator.onLine===false||!t.older;
   const offsets=id==null?(old?.anchors?.length?old.anchors:[old]):[{id,offset:14}];
   let row,offset=0;
@@ -2556,6 +2558,74 @@ function mentionPeople(v,t,roster=v.roster,groups=v.groups){
   const g=isGroup(t.id)?groups.find(g=>g.id===t.id):null;
   if(t.id!=='room'&&!g)return [];
   return [...roster.values()].filter(m=>stableMentionId(m.id)&&(!g||g.member_ids.includes(m.id)));
+}
+// Only current entitled room/group/channel people are used for readable
+// labels. A DM, missing group, or unavailable roster never falls back to
+// some other member directory. Exact stable IDs are the wire, not names.
+function mentionDisplayContacts(v,t,roster=v.roster,groups=v.groups){
+  if(!t||t.peer||t.revoked||t.id!=='room'&&!isGroup(t.id))return null;
+  const g=isGroup(t.id)?groups.find(x=>x.id===t.id):null;
+  if(isGroup(t.id)&&(!g||!g.member_ids.includes(v.identity.viewer)))return null;
+  const all=mentionPeople(v,t,roster,groups),cohorts=new Map(),records=new Map();
+  for(const m of all){const key=pickerFold(m.name);if(!cohorts.has(key))cohorts.set(key,[]);cohorts.get(key).push(m);}
+  for(const cohort of cohorts.values()){
+    const candidates=cohort.map(m=>[m,pickerCompareTag(m.id)]),counts=new Map();
+    for(const [,tag] of candidates)counts.set(tag,(counts.get(tag)||0)+1);
+    const signature=JSON.stringify([...cohort].sort((a,b)=>a.id.localeCompare(b.id)).map(m=>[m.id,m.name,role(m),m.app||'']));
+    for(const [m,tag] of candidates)records.set(m.id,{name:m.name,role:role(m),app:m.app||'',ambiguous:cohort.length>1,compareTag:counts.get(tag)===1?tag:null,signature});
+  }
+  return records;
+}
+function currentMentionPart(m,contacts,id){
+  return mentionMessageSupported(m)&&messageMentionParts(m.text,contacts).find(p=>p.mentionId===id&&p.contact)||null;
+}
+function invalidateMentionDetails(v){
+  const op=v.mentionInfo;if(!op?.verified||app.modal!==op.modal||!op.detail.isConnected)return;
+  const m=op.thread.messages.find(x=>x.id===op.message),part=currentMentionPart(m,mentionDisplayContacts(v,op.thread),op.target);
+  if(!active(v,op.thread)||!part||part.contact.signature!==op.verified.signature||!sameReplySource(m,op.verified.source)){
+    op.verified=null;op.detail.replaceChildren();op.detail.hidden=true;op.status.textContent='This tag or contact changed. Check the current tag again.';op.check.hidden=false;
+  }
+}
+function mentionDetails(v,t,msgId,target){
+  const original=t.messages.find(m=>m.id===msgId),shown=currentMentionPart(original,mentionDisplayContacts(v,t),target);
+  if(!active(v,t)||!shown||!stableMentionId(target)||!Number.isSafeInteger(msgId))return;
+  showDialog('Mention details','<p id="moot-mentioned-status" role="status">Checking current contact…</p><div id="moot-mentioned-detail" hidden></div><button type="button" class="btn btn-soft" id="moot-mentioned-check" hidden>Check current tag</button>');
+  const modal=app.modal,session=app.sessionAbort.signal,op={modal,thread:t,message:msgId,target,status:document.getElementById('moot-mentioned-status'),detail:document.getElementById('moot-mentioned-detail'),check:document.getElementById('moot-mentioned-check'),verified:null,controller:null,timer:null};
+  v.mentionInfo=op;
+  const current=()=>v.mentionInfo===op&&active(v,t)&&!t.revoked&&app.modal===modal&&!session.aborted&&op.status.isConnected;
+  const abort=()=>{op.controller?.abort();clearTimeout(op.timer);if(v.mentionInfo===op)v.mentionInfo=null;session.removeEventListener('abort',abort);};
+  modal.dispose=abort;session.addEventListener('abort',abort,{once:true});
+  async function read(){
+    if(!current()||op.controller)return;
+    op.verified=null;op.detail.replaceChildren();op.detail.hidden=true;op.check.hidden=true;op.check.disabled=true;
+    if(navigator.onLine===false){op.status.textContent='Reconnect to verify this current tag.';op.check.hidden=false;op.check.disabled=false;return;}
+    op.status.textContent='Checking current contact…';const c=new AbortController();op.controller=c;op.timer=setTimeout(()=>c.abort(),10000);
+    const present=()=>current()&&op.controller===c&&!c.signal.aborted;
+    const call=path=>api(path,{signal:c.signal,rejectRedirect:true}),revision=v.rosterRevision,observedGroups=v.groups;
+    const unavailable=()=>{op.status.textContent='This tag or current contact is unavailable in this chat.';op.check.hidden=false;};
+    try{
+      const first=replySourceProjection(t,msgId,await call('/messages/'+msgId));if(!present())return;
+      const r1=await readPickerRoster(v,c.signal);if(!present())return;
+      const g1=isGroup(t.id)?await mentionGroupList(v,c.signal):observedGroups;if(!present())return;
+      const final=replySourceProjection(t,msgId,await call('/messages/'+msgId));if(!present())return;
+      const r2=await readPickerRoster(v,c.signal);if(!present())return;
+      const g2=isGroup(t.id)?await mentionGroupList(v,c.signal):observedGroups;if(!present())return;
+      const a=currentMentionPart(first,mentionDisplayContacts(v,t,r1,g1),target),b=currentMentionPart(final,mentionDisplayContacts(v,t,r2,g2),target);
+      const local=mentionDisplayContacts(v,t)?.get(target),same=a&&b&&a.contact.signature===b.contact.signature&&sameReplySource(first,final);
+      if(!same||((v.rosterRevision!==revision||v.groups!==observedGroups)&&local?.signature!==b.contact.signature)){
+        unavailable();if(v.rosterRevision===revision)reconcileRoster(v,r2);if(isGroup(t.id))void refreshDirectory(v);return;
+      }
+      if(v.rosterRevision===revision)reconcileRoster(v,r2);
+      if(!present())return;
+      const m=t.messages.find(x=>x.id===msgId);
+      if(!sameReplySource(m,final)||!currentMentionPart(m,mentionDisplayContacts(v,t),target)){unavailable();return;}
+      const p=b.contact;
+      op.detail.innerHTML='<p><strong dir="auto">'+esc(p.name)+'</strong></p><p>'+esc([p.role,p.app].filter(Boolean).join(' · '))+'</p><p>Comparison tag: <strong dir="ltr">'+esc(p.compareTag||'Tag conflict')+'</strong></p><p>Current contact name, not the original display name. The exact saved tag is unchanged. Comparison tags do not verify identity. Opening details does not send a message or alert.</p>';
+      op.detail.hidden=false;op.status.textContent='Current contact for this tag.';op.verified={signature:p.signature,source:final};
+    }catch(e){if(current()){if(!c.signal.aborted)handleError(e);if(current())unavailable();}}
+    finally{if(op.controller===c){clearTimeout(op.timer);op.controller=null;if(current()){op.check.disabled=false;if(!op.verified)op.check.hidden=false;}}}
+  }
+  op.check.onclick=()=>void read();void read();
 }
 function mentionSummary(v,t,text,m=null){
   if(!t||t.peer||!v.roster||typeof text!=='string'||m?.deleted_at)return '';
@@ -5155,6 +5225,7 @@ export function chatPreviewAction(e){
     case 'check-file-forward': if(t&&v.batchForwardPending?.file)batchForwardStatus(v,t,v.batchForwardPending);break;
     case 'forward-file': if(t)forwardFile(v,t,t.messages.find(m=>m.id===Number(el.dataset.id)));break;
     case 'message-info': if(t)messageInfoDialog(v,t,Number(el.dataset.id));break;
+    case 'mention-details': if(t)mentionDetails(v,t,Number(el.dataset.id),el.dataset.mentionId);break;
     case 'forward-message': if(t)forwardDialog(v,t,t.messages.find(m=>m.id===Number(el.dataset.id)));break;
     case 'from-info-search': if(t){closeModal();searchDialog(v,t);}break;
     case 'jump-message':
@@ -5162,8 +5233,9 @@ export function chatPreviewAction(e){
     case 'copy-message': {
       const message=t?.messages.find(m=>m.id===Number(el.dataset.id)&&!m.deleted_at);
       if(message) {
-        const display=()=>{if(active(v,t))showDialog('Copy message',`<label for="moot-copy-text">Message text</label><textarea id="moot-copy-text" readonly data-autofocus>${esc(message.text)}</textarea>`);};
-        if(navigator.clipboard?.writeText)void navigator.clipboard.writeText(message.text).then(()=>{if(active(v,t))toast('Copied.');},display);
+        const original=messageHasReadableMentions(message,mentionDisplayContacts(v,t));
+        const display=()=>{if(active(v,t))showDialog('Copy message',`<label for="moot-copy-text">${original?'Original message text (including exact tag codes)':'Message text'}</label><textarea id="moot-copy-text" readonly data-autofocus>${esc(message.text)}</textarea>`);};
+        if(navigator.clipboard?.writeText)void navigator.clipboard.writeText(message.text).then(()=>{if(active(v,t))toast(original?'Copied original text, including exact tags.':'Copied.');},display);
         else display();
       }
       break;

@@ -56,11 +56,58 @@ export function messageLinkParts(value){
   if(offset<text.length)parts.push({text:text.slice(offset)});
   return parts.length?parts:[{text}];
 }
-export function renderMessageText(value){
-  return messageLinkParts(value).map(part=>part.href?
-    '<a class="om-message-link" href="'+esc(part.href)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" title="Open '+esc(part.href)+' in a new tab" aria-label="'+esc(part.text)+' (opens in a new tab; destination '+esc(part.host)+')">'+esc(part.text)+'</a>':
-    esc(part.text)).join('');
+// A readable label is a view of the existing stable literal, not a new
+// mention binding. Only ordinary current room/group messages opt in. Never
+// change any saved, copied or edited text, or classify inside URL-like words.
+const MENTION_TOKEN=/(?:tag)?@\{(m-[0-9a-f]{16})\}/gu;
+const MENTION_BEFORE_UNSAFE=/[\p{L}\p{N}_@\\/#%.-]$/u,MENTION_AFTER_UNSAFE=/^[\p{L}\p{N}_{}@\\/#%]/u;
+const URLISH_MENTION_WORD=/(?:[a-z][a-z0-9+.-]*:\/\/|(?:^|[([{<])(?:mailto:|www\.))/iu;
+export function mentionMessageSupported(m){
+  if(!m||m.deleted_at||!['chat','message','reply','attachment'].includes(m.kind))return false;
+  const f=chatAttachment(m);return !f||m.text!=='Attachment: '+f.name&&!(f.voice_note&&m.text==='Voice message');
 }
+function mentionLabel(contact){
+  return contact?'@'+contact.name+(contact.ambiguous?(contact.compareTag?' · Tag '+contact.compareTag:' · Tag conflict'):''):'@Contact unavailable';
+}
+export function messageMentionParts(value,contacts){
+  const base=messageLinkParts(value);
+  if(!(contacts instanceof Map))return base;
+  return base.flatMap(part=>{
+    if(part.href)return [part];
+    const text=part.text,parts=[];let offset=0;
+    for(const match of text.matchAll(MENTION_TOKEN)){
+      const start=match.index,end=start+match[0].length,id=match[1],contact=contacts.get(id)||null;
+      if(MENTION_BEFORE_UNSAFE.test(text.slice(0,start))||MENTION_AFTER_UNSAFE.test(text.slice(end)))continue;
+      // A raw legacy bare token is displayed only when its exact current
+      // member can be resolved. Generated prefixed tokens have a neutral
+      // unavailable label rather than a historical/raw name guess.
+      if(!contact&&!match[0].startsWith('tag@'))continue;
+      const word=(text.slice(0,start).match(/\S*$/u)?.[0]||'')+match[0]+(text.slice(end).match(/^\S*/u)?.[0]||'');
+      if(URLISH_MENTION_WORD.test(word))continue;
+      if(start>offset)parts.push({text:text.slice(offset,start)});
+      parts.push({text:match[0],mentionId:id,contact,label:mentionLabel(contact)});offset=end;
+    }
+    if(offset<text.length)parts.push({text:text.slice(offset)});
+    return parts.length?parts:[part];
+  });
+}
+export function readableMentionText(m,contacts){
+  return messageMentionParts(m?.text,mentionMessageSupported(m)?contacts:null).map(p=>p.label??p.text).join('');
+}
+export function messageHasReadableMentions(m,contacts){
+  return mentionMessageSupported(m)&&messageMentionParts(m.text,contacts).some(p=>p.mentionId);
+}
+export function renderMessageText(value,contacts=null,messageId=null,readOnly=false){
+  return messageMentionParts(value,contacts).map(part=>{
+    if(part.href)return '<a class="om-message-link" href="'+esc(part.href)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" title="Open '+esc(part.href)+' in a new tab" aria-label="'+esc(part.text)+' (opens in a new tab; destination '+esc(part.host)+')">'+esc(part.text)+'</a>';
+    if(!part.mentionId)return esc(part.text);
+    const c=part.contact;
+    if(!c||!Number.isSafeInteger(messageId))return '<span class="moot-message-mention moot-mention-unavailable" dir="auto">'+esc(part.label)+'</span>';
+    const label='Mention details for '+c.name+' · '+c.role+(c.app?' · '+c.app:'')+' · '+(c.compareTag?'Tag '+c.compareTag:'Tag conflict')+' (current contact)';
+    return '<button type="button" class="moot-message-mention" data-chat-action="mention-details" data-id="'+messageId+'" data-mention-id="'+esc(part.mentionId)+'" aria-label="'+esc(label)+'" title="Current contact; original tag unchanged"'+(readOnly?' disabled':'')+'><span dir="auto">@'+esc(c.name)+'</span>'+(c.ambiguous?'<small dir="ltr">'+(c.compareTag?'Tag '+esc(c.compareTag):'Tag conflict')+'</small>':'')+'</button>';
+  }).join('');
+}
+
 
 
 export function tz() {
@@ -483,11 +530,13 @@ function renderChatAttachment(m, readOnly) {
     (a.preview_kind!=='none'?'<button type="button" class="btn btn-soft" data-chat-action="preview-chat-file" data-id="'+m.id+'" aria-label="Preview '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Preview</button>':'')+
     '<button type="button" class="btn btn-soft" data-chat-action="download-chat-file" data-id="'+m.id+'" aria-label="Download '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Download</button></div></div>';
 }
-export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null, reactionStatus = null, personalSavedAvailable = false, personalSaved = false, personalSaveBusy = false, mentionSummary = '', replySourceState = null, batchForwardAvailable = false, batchForwardPending = false, fileForwardAvailable = false, directBlockAvailable = false, reportAvailable = false } = {}) {
+export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null, reactionStatus = null, personalSavedAvailable = false, personalSaved = false, personalSaveBusy = false, mentionContacts = null, replySourceState = null, batchForwardAvailable = false, batchForwardPending = false, fileForwardAvailable = false, directBlockAvailable = false, reportAvailable = false } = {}) {
   const viewer = state.viewer || {};
   const you = m.author_id && m.author_id === viewer.id;
   const deleted = Boolean(m.deleted_at);
   const file=bubble?chatAttachment(m):null;
+  const tagContacts=bubble&&mentionMessageSupported(m)?mentionContacts:null;
+  const copyOriginal=messageHasReadableMentions(m,tagContacts);
   const kindClass = m.kind === 'meeting-summary' ? ' msg--summary' : m.kind === 'request' ? ' msg--request' : m.kind === 'reminder' ? ' msg--reminder' : m.kind === 'forward' ? ' msg--forward' : '';
   const cls = `msg${you ? ' msg--you' : ''}${kindClass}`;
   const author = m.author || 'Someone';
@@ -513,8 +562,9 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
     const parent = (parents || []).find((x) => x.id === m.reply_to && x.conversation === m.conversation && !x.deleted_at);
     const quote = parent ? `${esc(parent.author)}: ${esc(String(parent.text).slice(0, 64))}` : 'Original message unavailable';
     if(bubble){
-      const excerpt=parent?Array.from(String(parent.text||'')).slice(0,120).join('').replace(/\s+/gu,' ').trim():'';
-      const shortened=parent&&Array.from(String(parent.text||'')).length>120;
+      const quoteText=parent?readableMentionText(parent,mentionContacts):'';
+      const excerpt=parent?Array.from(quoteText).slice(0,120).join('').replace(/\s+/gu,' ').trim():'';
+      const shortened=parent&&Array.from(quoteText).length>120;
       const content=parent?`<strong>${esc(parent.author||'Original message')}</strong><span dir="auto">${esc(excerpt)}${shortened?'…':''}</span>`:'<strong>Original message</strong><span>Open source message</span>';
       replyLine=replySourceState==='deleted'?'<div class="reply-to moot-quote moot-quote--static"><strong>Original message deleted</strong><span>Reply history only</span></div>':!readOnly && /^\d+$/.test(String(m.reply_to))
         ? `<button type="button" class="reply-to moot-quote" data-chat-action="jump-message" data-id="${m.reply_to}" aria-label="View original message${parent?': '+esc(parent.author||'')+' — '+esc(excerpt):''}">${content}</button>`
@@ -530,7 +580,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
 
   let actions = '';
   if (!deleted && readOnly) {
-    if (bubble) actions = `<details class="moot-message-menu"><summary aria-label="Message actions">⋯</summary><div class="msg-actions"><button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${file?'Copy text':'Copy'}</button>${you?`<button type="button" class="msg-action" data-chat-action="message-info" data-id="${m.id}">Message info</button>`:""}</div></details>`;
+    if (bubble) actions = `<details class="moot-message-menu"><summary aria-label="Message actions">⋯</summary><div class="msg-actions"><button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${copyOriginal?'Copy original text':file?'Copy text':'Copy'}</button>${you?`<button type="button" class="msg-action" data-chat-action="message-info" data-id="${m.id}">Message info</button>`:""}</div></details>`;
   } else if (!deleted) {
     const emojis = (state.reactions_allowed || []).map((e) => {
       const mine=(m.your_reactions||[]).includes(e);
@@ -543,7 +593,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
       (!allowReply||isDm && !bubble ? '' : `<button type="button" class="msg-action" data-action="reply" data-id="${m.id}">Reply</button>`) +
       (bubble && allowPrivateReply ? '<button type="button" class="msg-action" data-chat-action="reply-private" data-id="'+m.id+'">Reply privately</button>' : '') +
       `<details class="react-menu"><summary class="msg-action">React +</summary><div class="react-pop" role="group" aria-label="Pick a reaction">${emojis}</div></details>` +
-      (bubble ? `<button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${file?'Copy text':'Copy'}</button>` : '') +
+      (bubble ? `<button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${copyOriginal?'Copy original text':file?'Copy text':'Copy'}</button>` : '') +
       (bubble && allowForward && !m.poll && ['chat','dm','forward','message','reply'].includes(m.kind)
         ? `<button type="button" class="msg-action" data-chat-action="forward-message" data-id="${m.id}">Forward</button>` : '') +
       (bubble && allowForward && fileForwardAvailable && file && !file.voice_note
@@ -581,8 +631,8 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
     `<span class="msg-author">${esc(author)}</span>${badges.join('')}` +
     `${bubble ? '' : `<time class="msg-time" datetime="${esc(m.created_at)}">${esc(msgTime(m.created_at, nowMs))}</time>`}</header>` +
     `${bubble ? '<div class="om-bubble-content">' : ''}${replyLine}` +
-    `${file?renderChatAttachment(m,readOnly):''}${!file||(m.text!=='Attachment: '+file.name&&!(file.voice_note&&m.text==='Voice message'))?`<div class="msg-text${deleted ? ' msg-text--deleted' : ''}">${deleted?esc(m.text):renderMessageText(m.text)}</div>`:''}` +
-    `${!deleted&&bubble&&mentionSummary?`<div class="moot-message-tags">${esc(mentionSummary)}</div>`:''}${poll}${requestLine}${linkChip}` +
+    `${file?renderChatAttachment(m,readOnly):''}${!file||(m.text!=='Attachment: '+file.name&&!(file.voice_note&&m.text==='Voice message'))?`<div class="msg-text${deleted ? ' msg-text--deleted' : ''}">${deleted?esc(m.text):renderMessageText(m.text,tagContacts,m.id,readOnly)}</div>`:''}` +
+    `${poll}${requestLine}${linkChip}` +
     `${reactions ? `<div class="reactions" aria-label="Reactions">${reactions}</div>` : ''}` +
     `${!deleted&&reactionStatus?`<div class="moot-reaction-review"><p role="status">${esc(reactionStatus.text)}</p>${reactionStatus.check?`<button type="button" class="btn btn-soft" data-chat-action="check-reaction-state" data-id="${m.id}"${readOnly?' disabled':''}>Check reactions</button>`:''}</div>`:''}` +
     `${bubble ? `<footer class="moot-bubble-footer">${!deleted&&personalSaved?'<span class="moot-personal-saved-mark" role="img" aria-label="Saved for you" title="Saved for you"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M4 2h8v12l-4-3-4 3z"/></svg></span>':''}<time class="msg-time" datetime="${esc(m.created_at)}">${esc(msgTime(m.created_at, nowMs))}</time>${you&&!deleted?'<span class="moot-saved-mark" role="img" aria-label="Saved on server" title="Saved on server (not a delivery or read receipt)"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8 3 3 6-6"/></svg></span>':''}</footer></div>` : ''}${actions}</article>`

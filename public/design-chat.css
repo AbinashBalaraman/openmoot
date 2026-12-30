@@ -938,3 +938,13 @@ html[data-om-design] #app #moot-reply .moot-check-reply{min-width:44px;min-heigh
   #moot-group-editor .moot-contact-check{padding-block:5px;gap:8px;}
   #moot-group-editor .moot-picker-tag{white-space:normal;}
 }
+
+/* Readable ordinary sent stable tags, with explicit current contact review.
+   A tag-only bubble still has its ordinary message action target beside it. */
+.msg-text .moot-message-mention{display:inline-flex;flex-wrap:wrap;align-items:center;gap:3px;max-inline-size:100%;min-inline-size:44px;min-block-size:44px;vertical-align:middle;border:1px solid currentColor;border-radius:8px;padding:3px 6px;background:transparent;color:inherit;font:inherit;font-weight:650;white-space:normal;overflow-wrap:anywhere;text-align:start;text-decoration:underline;text-underline-offset:.14em;}
+.msg-text .moot-message-mention small{font-size:.72em;line-height:1.2;font-weight:600;text-decoration:none;overflow-wrap:anywhere;}
+.msg-text .moot-mention-unavailable{display:inline;min-inline-size:0;min-block-size:0;border:0;padding:0;text-decoration:none;font-weight:600;}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .msg:has(button.moot-message-mention) .moot-message-menu > summary{opacity:1;pointer-events:auto;}
+#moot-mentioned-detail p{overflow-wrap:anywhere;}
+#moot-mentioned-check[hidden],#moot-mentioned-detail[hidden]{display:none!important;}
+#moot-mentioned-check{min-height:44px;}
