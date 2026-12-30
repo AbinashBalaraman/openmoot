@@ -510,3 +510,24 @@ html[data-om-design] #modal-root .om-file-add-choices button span{font-size:.85r
  #modal-root form[data-form="start-meeting"] .form-row:last-child {flex-shrink:0;}
  #modal-root form[data-form="start-meeting"] .om-meeting-start-status {flex-shrink:0;}
 }
+
+/* Keep display-name editing direct; optional profile fields remain available. */
+#modal-root form[data-form="edit-member"] .om-profile-details{min-width:0;border-top:1px solid var(--om-line);border-bottom:1px solid var(--om-line)}
+#modal-root .om-profile-details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650}
+#modal-root .om-profile-details summary::after{content:"+";margin-left:auto} #modal-root .om-profile-details[open] summary::after{content:"−"}
+#modal-root .om-profile-details>div{padding-bottom:10px}
+#modal-root form[data-form="edit-member"] :is(input:not([type=hidden]),textarea,button){min-height:44px;box-sizing:border-box}
+#modal-root #em-current-values{overflow-wrap:anywhere;white-space:pre-wrap;padding:8px;background:var(--om-subtle);border-radius:8px}
+#modal-root #em-current-values p{margin:4px 0}
+#om-contacts-status:empty{display:none}.om-directory-list [data-action="refresh-people"]{min-height:44px}
+#modal-root .modal:has(form[data-form="edit-member"]) .modal-close{width:44px;height:44px}
+#modal-root form[data-form="edit-member"]>.form-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#modal-root form[data-form="edit-member"]>.form-row>button{flex:1 1 0;min-width:0}
+#modal-root form[data-form="edit-member"] #em-status{margin:0}
+@media (max-height:420px){
+ #modal-root .modal:has(form[data-form="edit-member"]){padding:10px 12px;max-height:calc(100dvh - 24px)}
+ #modal-root .modal:has(form[data-form="edit-member"]) .modal-head{margin-bottom:4px;gap:6px}
+ #modal-root .modal:has(form[data-form="edit-member"]) .modal-head h2{font-size:1.05rem}
+ #modal-root form[data-form="edit-member"]{gap:6px}
+}
+#modal-root form[data-form="edit-member"] #em-check[hidden],#modal-root #em-current-values[hidden]{display:none!important}

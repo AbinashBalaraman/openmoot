@@ -19,6 +19,8 @@ import { openChatLinkedTasks, makeChatTaskBridge } from './js/chat-task-bridge.j
 const { resetChatPreview } = chatPreview;
 let chatTheme = readChatTheme();
 let legacyChat = '';
+let peopleDirectoryStatus='loading';
+let peopleDirectoryRead=null;
 let meetingReplyAttempt = 0;
 const classicDmDrafts = new Map(), classicRevisions = new Map();
 const classicPending = new Map(), classicStatus = new Map();
@@ -581,13 +583,13 @@ function paintAvailableInbox() {
   }
 }
 
-async function refreshState({ inboxAfterWrite = false, initialDemo = false } = {}) {
+async function refreshState({ inboxAfterWrite = false, initialDemo = false, accept = () => true } = {}) {
   const key = app.viewerKey;
   const room = app.roomKey?.room || app.boot?.room?.code || app.state?.room?.code;
   const opts = { key, room };
   const scope = inboxScope();
   const epoch = app.epoch;
-  const current = () => app.epoch === epoch && (scope ? activeInboxConnection(scope) : app.viewerKey === key);
+  const current = () => accept() && app.epoch === epoch && (scope ? activeInboxConnection(scope) : app.viewerKey === key);
   const demo = initialDemo && app.demo && !app.state ? app.boot : null;
   const viewer = app.viewerId;
   const demoCurrent = () => current() && app.demo && app.boot===demo &&
@@ -685,6 +687,7 @@ async function autoRefresh() {
     return;
   }
   if (app.modal && !app.modal.clipPlayback) return;
+  if(app.tab==='people'){void refreshPeopleDirectory();return;}
   if (editingDuringRefresh()) return;
   const sameView = autoRefreshView();
   try {
@@ -751,6 +754,7 @@ let filesAttachmentBrowse=null;
 function resetSession({ keepDemo = false } = {}) {
   checkinSettings.resetCheckinEditor();
   clearFilesAttachmentBrowse();
+  peopleDirectoryRead=null;peopleDirectoryStatus='loading';
   app.epoch++;
   app.sessionAbort.abort();
   app.sessionAbort = new AbortController();
@@ -886,7 +890,7 @@ function renderMain() {
     case 'tasks': return pages.renderTasks(state, ms, handoffQueue);
     case 'requests': return pages.renderRequests(state, ms);
     case 'files': return pages.renderFiles(state, ms, filesBrowseForRender());
-    case 'people': return pages.renderPeople(state, ms);
+    case 'people': return pages.renderPeople(state, ms, peopleDirectoryStatus);
     case 'settings': return pages.renderSettings(state);
     default: return core.renderToday(state, ms);
   }
@@ -1230,6 +1234,100 @@ async function act(fn, { success, refresh = true, close = false, after } = {}) {
   } finally {
     if (same()) app.busy = false;
   }
+}
+
+// A profile is a set of independently editable fields. The existing native
+// endpoint accepts a sparse patch; it does not offer a revision or atomic CAS.
+const profileLimits={name:40,vendor:40,app:40,good_at:300,notebook:4000};
+const profileLabels={name:'Display name',vendor:'Vendor',app:'App',good_at:'Good at',notebook:'Notebook'};
+const profileFields=Object.keys(profileLimits);
+const profileTrim=s=>s.replace(/^[\x09-\x0d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\x09-\x0d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu,'');
+function profileValues(member,notes){
+  const values={name:member?.name,vendor:member?.vendor,app:member?.app,good_at:member?.good_at,notebook:notes};
+  if(profileFields.some(f=>typeof values[f]!=='string'))throw new Error('Current profile could not be verified.');
+  return values;
+}
+async function openMemberProfile(id){
+  const room=app.state?.room?.code,viewer=app.state?.viewer?.id,key=app.viewerKey,epoch=app.epoch;
+  if(!room||!viewer||!key||!id||(id!==viewer&&app.state.viewer.role!=='owner'))return;
+  const same=()=>app.epoch===epoch&&app.viewerKey===key&&app.state?.room?.code===room&&app.state?.viewer?.id===viewer;
+  // An older People request must not replace the view after this explicit edit.
+  if(app.tab==='people'&&peopleDirectoryRead)peopleDirectoryRead=null;
+  const path='/members/'+encodeURIComponent(id===viewer?'me':id);
+  const title=id===viewer?'Edit your profile':'Edit member profile';
+  openModal('<h2>'+title+'</h2><p role="status">Checking current profile…</p><button class="btn btn-soft" type="button" data-action="close-modal">Close</button>',{label:title});
+  let modal=app.modal;
+  const current=()=>same()&&app.modal===modal;
+  const options={room,key,rejectRedirect:true};
+  async function read(){
+    const state=await api('/state',options);
+    if(state?.room?.code!==room||state?.viewer?.id!==viewer)throw new Error('Current profile could not be verified.');
+    const member=id===viewer?state.viewer:state.room.members?.find(m=>m.id===id);
+    if(!member||(id!==viewer&&state.viewer.role!=='owner'))throw new Error('This profile is no longer available.');
+    let notes=state.viewer.notes;
+    if(id!==viewer){
+      const notebook=await api(path+'/notebook',options);
+      if(notebook?.member!==member.name)throw new Error('This profile changed. Open it again.');
+      notes=notebook.notes;
+    }
+    return {state,member,values:profileValues(member,notes)};
+  }
+  function auth(error){if(confirmedAuthLoss(error)&&!app.demo){handleAuthLost(error);return true;}return false;}
+  let initial;
+  try{initial=await read();}catch(e){if(current()&&!auth(e)){const status=els.modalRoot.querySelector('[role=status]');status.textContent='Could not load the current profile. Close and try again.';}return;}
+  if(!current())return;
+  openModal(modals.editMemberModal(initial.state,initial.member,initial.values.notebook),{wide:true,label:title});modal=app.modal;
+  const form=els.modalRoot.querySelector('form[data-form=edit-member]'),status=form.querySelector('#em-status'),compare=form.querySelector('#em-current-values'),check=form.querySelector('#em-check'),save=form.querySelector('[type=submit]');
+  let baseline=initial.values,uiBaseline={},busy=false,uncertain=null;
+  const input=f=>form.elements.namedItem(f),draft=()=>Object.fromEntries(profileFields.map(f=>[f,profileTrim(input(f).value)]));
+  const changed=()=>{const d=draft();return Object.fromEntries(profileFields.filter(f=>d[f]!==uiBaseline[f]).map(f=>[f,d[f]]));};
+  function updateBaseline(values,keep={}){
+    baseline=values;
+    for(const f of profileFields){input(f).value=values[f];uiBaseline[f]=profileTrim(input(f).value);if(Object.hasOwn(keep,f))input(f).value=keep[f];}
+  }
+  function issue(patch){
+    for(const [f,v] of Object.entries(patch))if((f==='name'&&!v)||Array.from(v).length>profileLimits[f]||/[\ud800-\udfff]/u.test(v))return profileLabels[f]+' must '+(f==='name'?'contain 1–':'contain no more than ')+profileLimits[f]+' characters.';
+    return '';
+  }
+  function paint(){const patch=changed(),problem=issue(patch);save.disabled=busy||Boolean(uncertain)||!Object.keys(patch).length||Boolean(problem);if(problem&&!busy&&!uncertain)status.textContent=problem;check.hidden=!uncertain;check.disabled=busy;for(const f of profileFields)input(f).readOnly=busy;}
+  function showCurrent(values,fields){compare.replaceChildren();compare.hidden=!fields.length;if(!fields.length)return;const heading=document.createElement('strong');heading.textContent='Current saved values';compare.append(heading);for(const f of fields){const p=document.createElement('p');p.textContent=profileLabels[f]+': '+(values[f]||'(empty)');compare.append(p);}}
+  updateBaseline(baseline);paint();
+  form.addEventListener('input',()=>{if(!busy&&!uncertain){if(compare.hidden)status.textContent='Only changed fields are saved.';paint();}});
+  async function finish(message){
+    if(!current())return;closeModal();toast(message);
+    try{await refreshState({inboxAfterWrite:true});if(same()&&!app.modal)renderAll();}
+    catch(e){if(same()&&!auth(e))toast('Current view could not refresh. Try again after reconnecting.','error');}
+  }
+  check.onclick=async()=>{
+    if(!current()||busy||!uncertain)return;
+    const attempt=uncertain;busy=true;status.textContent='Checking saved values…';paint();
+    try{
+      const fresh=await read();if(!current())return;
+      if(Object.entries(attempt).every(([f,v])=>fresh.values[f]===v)){await finish('Current profile matches your changes.');return;}
+      updateBaseline(fresh.values,attempt);showCurrent(fresh.values,Object.keys(attempt));uncertain=null;status.textContent='The saved profile differs. Review the current values before choosing Save again. Nothing was resent.';
+    }catch(e){if(current()&&!auth(e))status.textContent='Could not check the saved profile. Try again before saving.';}
+    finally{if(current()){busy=false;paint();}}
+  };
+  form.addEventListener('submit',async e=>{
+    e.preventDefault();if(!current()||busy||uncertain||save.disabled)return;
+    const patch=changed();if(!Object.keys(patch).length||issue(patch))return;
+    busy=true;status.textContent='Checking current values…';paint();let dispatched=false;
+    try{
+      const fresh=await read();if(!current())return;
+      const fields=Object.keys(patch),conflicts=fields.filter(f=>fresh.values[f]!==baseline[f]&&fresh.values[f]!==patch[f]);
+      if(conflicts.length){updateBaseline(fresh.values,patch);showCurrent(fresh.values,conflicts);status.textContent='Some fields changed elsewhere. Review current values before choosing Save again.';return;}
+      const body=Object.fromEntries(fields.filter(f=>fresh.values[f]!==patch[f]).map(f=>[f,patch[f]]));
+      if(!Object.keys(body).length){await finish('Current profile already matches your changes.');return;}
+      status.textContent='Saving changed fields…';dispatched=true;
+      const receipt=await api(path,{...options,method:'PATCH',body});if(!current())return;
+      if(receipt?.id!==id||Object.entries(body).some(([f,v])=>receipt[f==='notebook'?'notes':f]!==v))throw new Error('Unexpected save receipt.');
+      await finish('Profile saved.');
+    }catch(e){
+      if(!current()||auth(e))return;
+      if(dispatched&&!(e instanceof ApiError&&[400,403,404,409].includes(e.status))){uncertain=patch;status.textContent='Save was not confirmed. Check current profile before retrying; nothing is resent automatically.';}
+      else status.textContent=dispatched&&e instanceof ApiError&&[400,409].includes(e.status)?e.message:'Could not '+(dispatched?'save':'check')+' the current profile. Your changes are still here.';
+    }finally{if(current()){busy=false;paint();}}
+  });
 }
 
 async function openSharedFile(id, revision, editing = false) {
@@ -1596,10 +1694,12 @@ function switchTab(tab, mobileHistory) {
   if (changed && mobileHistory!=='restore') chatPreview.recordMobileChatTab?.(tab,mobileHistory);
   if (changed && app.tab==='chat') { chatPreview.pauseChatPreview(); dmRequest?.abort(); searchRequest?.abort(); }
   if (changed) { legacyChat=''; meetingReplyAttempt++; if(tab!=='chat') chatPreview.clearMeetingReplyReturn?.(); }
+  if(changed&&(tab==='people'||app.tab==='people')){peopleDirectoryRead=null;peopleDirectoryStatus='loading';}
   app.tab = tab;
   if (changed) clearHandoffQueue();
   renderAll();
   if (changed && tab === 'tasks') void refreshHandoffQueue();
+  if (changed && tab === 'people') void refreshPeopleDirectory();
   if (changed && mobileHistory!=='restore') {
     try { els.main.focus({ preventScroll: true }); } catch { /* ignore */ }
     // A section owns its own scrollport; reset it on explicit tab changes only.
@@ -1616,6 +1716,19 @@ function switchTab(tab, mobileHistory) {
   if (tab === 'chat' && legacyChat && app.chat.mode === 'dm' && app.chat.dmWith) {
     loadDm().then(() => { if (app.tab === 'chat') renderAll(); }).catch(() => {});
   }
+}
+
+async function refreshPeopleDirectory(){
+  if(app.tab!=='people'||!app.state||app.modal||peopleDirectoryRead)return;
+  const same=autoRefreshView(),request={};peopleDirectoryRead=request;
+  const current=()=>same()&&peopleDirectoryRead===request;
+  try{
+    const state=await refreshState({accept:current});
+    if(!current())return;
+    if(!Array.isArray(state?.room?.members)||!state.room.members.some(m=>m.id===state.viewer?.id))throw new Error('Unverified directory.');
+    peopleDirectoryStatus='ready';
+  }catch(e){if(!current())return;if(confirmedAuthLoss(e)){handleAuthLost(e);return;}peopleDirectoryStatus='failed';}
+  finally{if(current()){peopleDirectoryRead=null;if(!app.modal&&!app.busy&&!editingDuringRefresh())renderAll();}}
 }
 
 async function markRead() {
@@ -4161,16 +4274,8 @@ const ACTIONS = {
     await openSharedFile(Number(el.dataset.id), undefined, true);
   },
 
-  async 'edit-member'(el) {
-    const m = findMember(el.dataset.id);
-    if (!m) return;
-    try {
-      const res = await api(`/members/${m.id}/notebook`);
-      openModal(modals.editMemberModal(app.state, m, res.notes || ''), { wide: true, label: `Edit ${m.name}` });
-    } catch (err) {
-      toast(err.message || 'Could not open that profile.', 'error');
-    }
-  },
+  'refresh-people'() { void refreshPeopleDirectory(); },
+  'edit-member'(el) { void openMemberProfile(el.dataset.id || app.state?.viewer?.id); },
   async 'view-notebook'(el) {
     const m = findMember(el.dataset.id);
     if (!m) return;
@@ -4655,15 +4760,6 @@ const FORMS = {
       after: (data, res) => { renderAll(); openModal(modals.keyModal(res), { label: `${res.member.name} added` }); },
       success: (res) => `${res.member.name} added as a ${res.member.role}.`,
     });
-  },
-
-  'edit-member'(form) {
-    const id = val(form, 'id');
-    const body = {
-      name: val(form, 'name'), vendor: val(form, 'vendor'), app: val(form, 'app'),
-      good_at: val(form, 'good_at'), notebook: String(new FormData(form).get('notebook') ?? ''),
-    };
-    act(() => api(`/members/${id}`, { method: 'PATCH', body }), { close: true, success: 'Profile saved.' });
   },
 
   'room-details'(form) {

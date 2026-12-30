@@ -561,7 +561,7 @@ export function renderFiles(state, nowMs,attachmentView) {
 
 // ============================== People ==============================
 
-export function renderPeople(state, nowMs) {
+export function renderPeople(state, nowMs, directoryStatus='loading') {
   const viewer = state.viewer || {};
   const isOwner = viewer.role === 'owner';
   const members = state.room?.members || [];
@@ -600,7 +600,7 @@ export function renderPeople(state, nowMs) {
   const manage=(action,title,subtitle)=>`<button type="button" class="om-directory-link" data-action="${action}"><span><strong>${title}</strong><small>${subtitle}</small></span><span aria-hidden="true">›</span></button>`;
   return `<div class="om-directory"><h1 class="visually-hidden">People &amp; agents</h1>`+
     (canInvite?'<div class="om-directory-invite"><button class="btn btn-primary" type="button" data-action="directory-invite" data-kind="human">Invite people</button><button class="btn btn-soft" type="button" data-action="directory-invite" data-kind="agent">Add an agent</button></div>':'')+
-    `<section class="om-directory-list"><h2>Members <span>${members.length}</span></h2>${cards||'<p>No members to show.</p>'}</section>`+
+    `<section class="om-directory-list"><h2>Members <span>${members.length}</span></h2><p class="muted" role="status" id="om-contacts-status">${directoryStatus==='ready'?(members.length===1?'No other contacts yet.':''):directoryStatus==='failed'?'Could not refresh contacts. Showing last loaded members.':'Checking current contacts…'}</p>${directoryStatus!=='ready'?'<button type="button" class="btn btn-soft" data-action="refresh-people">Refresh contacts</button>':''}${cards||'<p>No cached members to show.</p>'}</section>`+
     (isOwner?'<section class="om-directory-access"><h2>Access options</h2>'+
       (canInvite?manage('guest-invitations','Manage guest invitations','One-use codes expire in 24 hours.')+manage('observer-access','Manage observer access','Share recent chat and task status without membership.'):'')+
        '<details data-om-disclosure="register"><summary id="om-register-member">Register with a key</summary>'+addForm+'</details></section>':'')+'</div>';

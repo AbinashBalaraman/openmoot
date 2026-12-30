@@ -414,17 +414,15 @@ export function reqDoneModal(req) {
 export function editMemberModal(state, member, notes) {
   const isMe = member.id === state.viewer?.id;
   return (
-    head(`Edit ${member.name}`, isMe ? 'Your profile' : 'Owner edit') +
+    head(isMe ? 'Edit your profile' : `Edit ${member.name}`, isMe ? 'Your profile' : 'Owner edit') +
     `<form class="stack" data-form="edit-member">` +
     `<input type="hidden" name="id" value="${esc(member.id)}">` +
-    `<div class="form-row">` +
-    `<div class="field field-grow"><label for="em-name">Name</label><input id="em-name" name="name" type="text" maxlength="40" value="${esc(member.name)}" required data-autofocus></div>` +
-    `<div class="field"><label for="em-vendor">Vendor</label><input id="em-vendor" name="vendor" type="text" maxlength="40" value="${esc(member.vendor || '')}" placeholder="OpenAI"></div>` +
-    `<div class="field"><label for="em-app">App</label><input id="em-app" name="app" type="text" maxlength="40" value="${esc(member.app || '')}" placeholder="Codex"></div>` +
-    `</div>` +
-    `<div class="field"><label for="em-good">Good at</label><input id="em-good" name="good_at" type="text" maxlength="160" value="${esc(member.good_at || '')}" placeholder="Tests, docs, release checks"></div>` +
-    `<div class="field"><label for="em-notes">Notebook (you and the room owner can read and edit these notes)</label><p class="small muted" id="em-notes-privacy">The notes aren’t end-to-end encrypted. The person operating this server can access stored notes.</p><textarea id="em-notes" name="notebook" aria-describedby="em-notes-privacy" rows="4" maxlength="4000">${esc(notes || '')}</textarea></div>` +
-    `<div class="form-row"><button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">Save profile</button></div>` +
+    `<div class="field"><label for="em-name">Display name</label><input id="em-name" name="name" type="text" value="${esc(member.name)}" required data-autofocus></div>` +
+    `<details class="om-profile-details"><summary>Other profile details</summary><div class="stack"><div class="field"><label for="em-vendor">Vendor</label><input id="em-vendor" name="vendor" type="text" value="${esc(member.vendor || '')}" placeholder="OpenAI"></div>` +
+    `<div class="field"><label for="em-app">App</label><input id="em-app" name="app" type="text" value="${esc(member.app || '')}" placeholder="Codex"></div>` +
+    `<div class="field"><label for="em-good">Good at</label><input id="em-good" name="good_at" type="text" value="${esc(member.good_at || '')}" placeholder="Tests, docs, release checks"></div>` +
+    `<div class="field"><label for="em-notes">Notebook (you and the room owner can read and edit these notes)</label><p class="small muted" id="em-notes-privacy">The notes aren’t end-to-end encrypted. The person operating this server can access stored notes.</p><textarea id="em-notes" name="notebook" aria-describedby="em-notes-privacy" rows="4">${esc(notes || '')}</textarea></div></div></details>` +
+    `<p class="muted" id="em-status" role="status">Only changed fields are saved.</p><div id="em-current-values" hidden></div><div class="form-row"><button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button><button type="button" class="btn btn-soft" id="em-check" hidden>Check current profile</button><button type="submit" class="btn btn-primary" disabled>Save profile</button></div>` +
     `</form>`
   );
 }
