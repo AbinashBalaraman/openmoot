@@ -556,7 +556,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
         ? `<button type="button" class="msg-action" data-action="chat-linked-tasks" data-id="${m.id}">Linked tasks</button>` : '') +
       (allowTaskSource && viewer.role === 'owner' && eligibleChatTaskSource(m)
         ? `<button type="button" class="msg-action" id="${thread === 'search' ? 'search-' : ''}chat-task-source-${m.id}" data-action="chat-create-source-task" data-id="${m.id}">Create task from message</button>` : '') +
-      (allowEdit && you && m.kind !== 'meeting-summary' ? `<button type="button" class="msg-action" data-action="edit-msg" data-id="${m.id}">Edit</button>` : '') +
+      (allowEdit && you && m.kind !== 'meeting-summary' && (!bubble||(!m.poll&&(['chat','dm','message','reply','forward'].includes(m.kind)||Boolean(file)))) ? `<button type="button" class="msg-action" data-action="edit-msg" data-id="${m.id}">${bubble&&file?'Edit caption':'Edit'}</button>` : '') +
       (canDelete && m.kind !== 'meeting-summary' ? `<button type="button" class="msg-action" data-action="delete-msg" data-id="${m.id}">Delete</button>` : '') +
       `</div>${bubble ? '</details>' : ''}`;
   }

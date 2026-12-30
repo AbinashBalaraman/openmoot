@@ -4,7 +4,7 @@ import { esc, dayKey, fmtDateLong, fmtDateNum, fmtTime, msgTime, leftLabel, avat
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
-  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,deletedKnown:new Map(),savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
+  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
   drafts: new Map(), work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,rosterRevision:0,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
@@ -14,7 +14,7 @@ let view = blank();
 let hooks = {};
 export function configureChatPreview(options) { hooks = options; }
 export function resetChatPreview() {
-  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();
+  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
   cancelInitialHistoryRetry(view.selected);
   if (mobileEntry()) history.replaceState(null,'');
   mobileNav=null;
@@ -502,6 +502,7 @@ function reconcileRoster(v, roster) {
   const allowed = new Set([...roster.keys()].filter(id => id !== v.identity.viewer)
     .map(id => chatId(v.identity.viewer,id)).concat(v.groups.map(g=>g.id)));
   v.roster = roster;v.rosterRevision++;
+  for(const [id,e] of v.messageEdits)if(e.conversation!=='room'&&!allowed.has(e.conversation))v.messageEdits.delete(id);
   const pending=v.batchForwardPending;
   if(pending&&[pending.source,pending.dest].some(id=>id!=='room'&&!allowed.has(id))){pending.body=null;pending.revoked=true;}
   v.batchForwardDialog?.checkScope(allowed);
@@ -625,6 +626,7 @@ async function refreshDirectory(v, more = false) {
     if(!Array.isArray(g.groups)||g.groups.some(x=>!isGroup(x?.id)||!['group','channel'].includes(x.kind)||typeof x.title!=='string'||!Array.isArray(x.member_ids)||!x.member_ids.includes(v.identity.viewer)))throw new Error('Unverified group directory.');
     const previousPosting=v.selected&&groupFor(v,v.selected.id)?.can_post;
     v.groups=g.groups;
+    for(const [id,e] of v.messageEdits)if(isGroup(e.conversation)&&!groupFor(v,e.conversation))v.messageEdits.delete(id);
     prunePersonalPins(v,'group',new Set(g.groups.map(x=>x.id)));
     pruneArchiveKnown(v,'group',new Set(g.groups.map(x=>x.id)));
     pruneUnreadKnown(v,'group',new Set(g.groups.map(x=>x.id)));
@@ -2487,6 +2489,7 @@ function closeRevokedGroup(v,t){
   for(const [id,entry] of v.voicePositions)if(entry.conversation===t.id)v.voicePositions.delete(id);
   cancelInitialHistoryRetry(t);v.request?.abort();v.reads?.abort();v.search?.abort();
   v.drafts.delete(t.id);v.positions?.delete(t.id);
+  for(const [id,e] of v.messageEdits)if(e.conversation===t.id)v.messageEdits.delete(id);
   if(app.modal&&document.querySelector('#modal-root .moot-modal'))closeModal();
   v.root.querySelector('.moot-log-records').replaceChildren();
   v.root.querySelector('#moot-compose-text').value='';
@@ -4134,7 +4137,7 @@ function parseDeleteReview(v,t,id,r){
   if(!m||m.id!==id||m.conversation!==t.id||m.deleted_at||typeof m.text!=='string'||typeof m.author!=='string'||typeof m.kind!=='string'||typeof m.created_at!=='string'||typeof m.pinned!=='boolean'||!['author','moderator'].includes(r.authority)||r.authority==='author'&&m.author_id!==v.identity.viewer||typeof r.revision!=='string'||!/^[a-f0-9]{64}$/.test(r.revision)||!a||a.kind!==kind||typeof a.title!=='string'||!Number.isSafeInteger(a.member_count)||a.member_count<1||kind==='dm'&&(a.peer_id!==t.peer||a.member_count!==2))throw new Error('Unverified deletion review.');
   return r;
 }
-function deletionAudienceLabel(t,a){
+function messageReviewAudienceLabel(t,a){
   if(a.kind==='dm')return 'Direct message with '+a.title+' · Tag '+pickerCompareTag(a.peer_id);
   const kind={room:'Room chat',group:'Group',channel:'Channel'}[a.kind];
   return kind+' · '+a.title+' · '+a.member_count+' member'+(a.member_count===1?'':'s')+(a.kind==='room'?'':' · Tag '+pickerCompareTag('chat:'+t.id));
@@ -4145,7 +4148,7 @@ function deletionReviewMarkup(t,r){
   const pollMarkup=poll?`<strong>Poll</strong><div dir="auto">${esc(poll.question||m.text)}</div><ul>${(Array.isArray(poll.options)?poll.options:[]).map(o=>`<li dir="auto">${esc(o.label)}</li>`).join('')}</ul>`:'';
   const text=m.text&&(!poll||m.text!==poll.question)?`<div dir="auto" class="moot-delete-text">${esc(m.text)}</div>`:'';
   const effects=[m.pinned?'It will disappear from shared Pinned messages.':'',file?'The stored attachment in this chat is removed; downloads may remain.':'',poll?'The poll will no longer be available in the chat.':'',m.linked_work?'Linked work is not deleted.':''].filter(Boolean);
-  return `<p class="moot-delete-audience"><strong>For everyone in:</strong> <span dir="auto">${esc(deletionAudienceLabel(t,a))}</span></p>
+  return `<p class="moot-delete-audience"><strong>For everyone in:</strong> <span dir="auto">${esc(messageReviewAudienceLabel(t,a))}</span></p>
     <div class="moot-delete-card"><div class="moot-delete-meta"><strong dir="auto">${esc(m.author||'Message')}</strong><small title="${esc(fmtDateLong(m.created_at))}">${esc(fmtDateNum(m.created_at))} · ${esc(fmtTime(m.created_at))}</small></div>${r.authority==='moderator'?'<p class="moot-delete-moderator">Deleting as moderator</p>':''}<div class="moot-delete-preview" aria-label="Current message to delete" tabindex="0">${attachment}${pollMarkup}${text}</div></div><p class="moot-delete-scroll-hint" hidden>Scroll the message to review all text.</p>
     <p>Removes this message from the chat for everyone and from Saved messages. Copies, downloads and backups may remain.</p>${effects.length?`<p class="moot-delete-effects">${esc(effects.join(' '))}</p>`:''}`;
 }
@@ -4189,7 +4192,7 @@ function deleteMessageDialog(v,t,id){
       if(latest.state==='deleted'){
         exactDeletedInPreview(v,t,id);closeModal();toast(attempted?'Message is deleted (checked).':'This message is already deleted.');if(visible(v))void refreshDirectory(v);return;
       }
-      applyCurrent(latest,original);review=latest;content.innerHTML=deletionReviewMarkup(t,latest);content.hidden=false;go.hidden=false;go.disabled=false;check.hidden=true;actionScope.textContent='For everyone in: '+deletionAudienceLabel(t,latest.audience);actionScope.hidden=false;measurePreview();requestAnimationFrame(measurePreview);
+      applyCurrent(latest,original);review=latest;content.innerHTML=deletionReviewMarkup(t,latest);content.hidden=false;go.hidden=false;go.disabled=false;check.hidden=true;actionScope.textContent='For everyone in: '+messageReviewAudienceLabel(t,latest.audience);actionScope.hidden=false;measurePreview();requestAnimationFrame(measurePreview);
       status.textContent=attempted?(rejected?'The message or audience changed. Review the current version before deleting.':'The message is still present. Deletion was not confirmed. Review before trying again.'):(first.state==='present'&&first.revision!==latest.revision?'The message or audience changed. Review this current version.':'');
     }catch(e){if(!current())return;handleError(e);if(!current())return;clear();check.hidden=false;check.disabled=false;status.textContent=attempted?'Could not verify the current message. Deletion is unconfirmed; do not assume it was removed.':'Could not verify the current message or audience. Nothing was sent.';}
   }
@@ -4211,6 +4214,150 @@ export function deleteInPreview(el){
   const v=view,t=v.selected,id=Number(el.dataset.id);
   if(!active(v,t)||!Number.isSafeInteger(id)||!t.messages.some(m=>m.id===id&&!m.deleted_at)||navigator.onLine===false)return true;
   deleteMessageDialog(v,t,id);return true;
+}
+
+// A message edit draft is separate from the composer and from the immutable
+// attempted edit. The browser never silently truncates or overwrites a newer
+// source: current server revision, deliberate review, read-only recovery.
+const messageEditDisplay=value=>String(value??'').replace(/\r\n?/g,'\n');
+const messageEditDirty=e=>e.raw!==null&&e.raw!==messageEditDisplay(e.base?.edit_text??'');
+function parseMessageEdit(v,t,id,r){
+  if(r?.viewer_id!==v.identity.viewer||r.conversation!==t.id||r.id!==id||typeof r.editable!=='boolean'||!['present','deleted'].includes(r.state))throw new Error('Unverified edit status.');
+  if(r.state==='deleted'){if(r.editable||r.message!==undefined||r.revision!==undefined||r.audience!==undefined)throw new Error('Unverified edit status.');return r;}
+  const m=r.message,a=r.audience,kind=t.id==='room'?'room':t.peer?'dm':t.id.startsWith('channel:')?'channel':'group';
+  if(!m||m.id!==id||m.conversation!==t.id||m.deleted_at||m.author_id!==v.identity.viewer||typeof m.text!=='string'||typeof m.kind!=='string'||!a||a.kind!==kind||typeof a.title!=='string'||!Number.isSafeInteger(a.member_count)||a.member_count<1||kind==='dm'&&(a.peer_id!==t.peer||a.member_count!==2))throw new Error('Unverified edit review.');
+  if(!r.editable){if(typeof r.reason!=='string'||r.revision!==undefined)throw new Error('Unverified edit restriction.');return r;}
+  if(typeof r.revision!=='string'||!/^[a-f0-9]{64}$/.test(r.revision)||typeof r.edit_text!=='string'||m.poll||!['text','caption'].includes(r.mode))throw new Error('Unverified current revision.');
+  if(r.mode==='text'&&(!['chat','dm','message','reply','forward'].includes(m.kind)||r.edit_text!==m.text))throw new Error('Unverified editable text.');
+  if(r.mode==='caption'){
+    const file=chatAttachment(m);if(!file)throw new Error('Unverified attachment caption.');const empty=file.voice_note?'Voice message':'Attachment: '+file.name;
+    if(r.edit_text!==(m.text===empty?'':m.text))throw new Error('Unverified attachment caption.');
+  }
+  return r;
+}
+function editInputValidation(e){
+  const v=batchCaption(e.raw??''),mode=e.base?.mode;
+  if(!v.valid)return {...v,error:v.count>8000?'Too long. Shorten this draft to 8,000 characters; all your text is still here.':'Invalid Unicode. Edit it before saving.'};
+  if(mode==='text'&&!v.count)return {...v,valid:false,error:'Write at least one character.'};
+  if(mode==='caption'&&v.text){const file=chatAttachment(e.base?.message),empty=file?.voice_note?'Voice message':'Attachment: '+file?.name;if(v.text===empty)return {...v,valid:false,error:'That label represents an empty caption. Use different text or clear the caption.'};}
+  return {...v,valid:mode==='text'||mode==='caption'};
+}
+function applyReviewedEdit(v,t,id,r,original){
+  const now=t.messages.find(m=>m.id===id);
+  if(!original||!now||now!==original&&(now.text!==original.text||now.edited_at!==original.edited_at||now.author_id!==original.author_id))return;
+  // A concurrent reaction or other independent projection may have replaced
+  // the row without changing its text revision. Keep those newer fields.
+  rememberScroll(v,t);const m=now===original?{...r.message}:{...now,text:r.message.text,edited_at:r.message.edited_at};if(original.earlier_history===true)m.earlier_history=true;merge(t,[m]);
+  if(Array.isArray(app.state?.pins)){
+    app.state.pins=app.state.pins.flatMap(p=>p.id===id&&p.text===original.text&&p.edited_at===original.edited_at?(m.pinned?[{...p,text:m.text,edited_at:m.edited_at}]:[]):[p]);
+  }
+  if(active(v,t)){paintLog(v,t);paintComposer(v,t);paintHeading(v);}
+}
+function messageEditDialog(v,t,id){
+  if(!active(v,t)||t.revoked||navigator.onLine===false)return;
+  const original=t.messages.find(m=>m.id===id&&!m.deleted_at);if(!original)return;
+  let e=v.messageEdits.get(id);if(e?.conversation!==t.id)e=null;
+  if(!e){e={conversation:t.id,raw:null,base:null,serial:0,pending:null,conflict:null,blocked:null,status:''};v.messageEdits.set(id,e);}
+  const caption=Boolean(chatAttachment(original)),title=caption?'Edit caption':'Edit message';
+  showDialog(title,`<div class="moot-edit-review"><p id="moot-edit-audience" hidden></p><p id="moot-edit-note" class="moot-edit-note" hidden></p>
+    <div id="moot-edit-conflict" class="moot-edit-conflict" hidden><strong>Current version</strong><div id="moot-edit-current" tabindex="0" dir="auto" aria-label="Current message text"></div><p>Review the current version before you replace it with your draft.</p><div class="moot-edit-actions"><button type="button" id="moot-edit-keep">Keep my edit</button><button type="button" id="moot-edit-use">Use current text</button></div></div>
+    <label for="moot-edit-text" id="moot-edit-label">${caption?'Caption':'Message'}</label><textarea id="moot-edit-text" rows="5" dir="auto" disabled aria-describedby="moot-edit-count moot-edit-error moot-edit-status"></textarea>
+    <div class="moot-edit-counter"><span id="moot-edit-count" aria-live="polite">0 / 8,000 characters</span><p id="moot-edit-error" role="status"></p></div><p id="moot-edit-status" role="status">Checking the current message…</p>
+    <div class="moot-edit-actions"><p id="moot-edit-action-scope" class="moot-edit-action-scope" hidden></p><button type="button" id="moot-edit-check" hidden>Check current message</button><button type="button" id="moot-edit-copy" hidden>Copy edit text</button><button type="button" id="moot-edit-cancel">Cancel</button><button type="button" id="moot-edit-save" class="btn btn-primary" disabled>Save changes</button></div></div>`);
+  const modal=app.modal,root=document.querySelector('#modal-root .moot-edit-review'),session=app.sessionAbort.signal;
+  const $=id=>root.querySelector('#moot-edit-'+id),input=$('text'),status=$('status'),count=$('count'),error=$('error'),save=$('save'),check=$('check'),cancel=$('cancel'),copy=$('copy'),conflict=$('conflict'),currentText=$('current'),keep=$('keep'),use=$('use'),audience=$('audience'),note=$('note'),label=$('label'),actionScope=$('action-scope');
+  let controller=null,timer=null,busy=false,loaded=false;
+  const current=()=>still(v)&&app.tab==='chat'&&v.root?.isConnected&&v.selected===t&&(!isSmall()||v.mobileOpen)&&!t.revoked&&!session.aborted&&app.modal===modal&&root.isConnected&&v.messageEdits.get(id)===e;
+  const abort=()=>{clearTimeout(timer);controller?.abort();controller=null;};
+  const dialog={abort};v.editDialog=dialog;session.addEventListener('abort',abort,{once:true});
+  modal.dispose=()=>{abort();session.removeEventListener('abort',abort);if(v.editDialog===dialog)v.editDialog=null;if(!e.pending&&!messageEditDirty(e)&&!e.conflict&&v.messageEdits.get(id)===e)v.messageEdits.delete(id);};
+  async function call(path,opts={}){abort();const c=new AbortController();controller=c;timer=setTimeout(()=>c.abort(),10000);try{return await api(path,{...opts,signal:c.signal,rejectRedirect:true});}finally{if(controller===c){clearTimeout(timer);controller=null;}}}
+  const path='/messages/'+id+'/edit-preview?conversation='+encodeURIComponent(t.id);
+  function setRaw(text){input.value=messageEditDisplay(text);e.raw=input.value;e.serial++;}
+  if(e.raw!==null)input.value=e.raw;
+  function render(){
+    if(!current())return;const parsed=editInputValidation(e),top=e.conflict||e.base,shown=loaded&&e.blocked!=='unverified'&&top?.state==='present';
+    label.textContent=top?.mode==='caption'?'Caption':'Message';input.disabled=e.raw===null;input.readOnly=e.blocked==='deleted'||e.blocked==='read-only';
+    count.textContent=parsed.count.toLocaleString('en-US')+' / 8,000 characters';error.textContent=e.raw===null||e.blocked==='deleted'||e.blocked==='read-only'?'':parsed.error||'';
+    status.textContent=e.status;audience.hidden=!shown;note.hidden=!shown;actionScope.hidden=!shown;if(!shown)actionScope.textContent='';
+    if(shown){audience.textContent='In: '+messageReviewAudienceLabel(t,top.audience);actionScope.textContent=audience.textContent;const file=top.mode==='caption'?chatAttachment(top.message):null;note.textContent=(file?(file.voice_note?'Voice message':'File: '+file.name)+'. Only the caption changes; clear it to remove the caption.':'Updates this message for everyone in this conversation.')+' Outer whitespace is trimmed on save.'+(/[\r]/.test(top.edit_text??'')?' Saving new text uses standard line breaks.':'');}else{audience.textContent='';note.textContent='';}
+    conflict.hidden=!(shown&&e.conflict);if(!conflict.hidden)currentText.textContent=e.conflict.edit_text||'(No caption)';else currentText.textContent='';
+    keep.disabled=use.disabled=busy||!e.conflict?.editable;check.hidden=e.blocked!=='unverified';check.disabled=busy;
+    copy.hidden=!(e.raw!==null&&e.raw.length&&(e.blocked||e.pending||e.conflict));
+    cancel.textContent=e.pending||e.conflict||e.blocked==='unverified'?'Close (keep draft)':messageEditDirty(e)?'Discard edit':'Cancel';
+    save.disabled=busy||!e.base?.editable||Boolean(e.pending||e.conflict||e.blocked)||!parsed.valid||!messageEditDirty(e)||parsed.text===e.base.edit_text;
+  }
+  input.addEventListener('input',()=>{if(!current())return;e.raw=input.value;e.serial++;render();});
+  cancel.onclick=()=>{if(!current())return;if(!e.pending&&!e.conflict&&e.blocked!=='unverified')v.messageEdits.delete(id);closeModal();};
+  copy.onclick=async()=>{if(!current()||e.raw===null)return;try{await navigator.clipboard.writeText(e.raw);if(current())toast('Edit text copied.');}catch{if(current()){input.focus();input.select();e.status='Text selected. Copy it using your browser.';render();}}};
+  async function readCurrent(){
+    const prior=t.messages.find(m=>m.id===id);
+    parseMessageEdit(v,t,id,await call(path));if(!current())return null;
+    // Same exact message a second time protects against a held prior review
+    // or receipt after newer current edits or membership removal.
+    const r=parseMessageEdit(v,t,id,await call(path));if(!current())return null;
+    if(r.state==='present')applyReviewedEdit(v,t,id,r,prior);else exactDeletedInPreview(v,t,id);
+    loaded=true;return r;
+  }
+  function unavailable(r){
+    e.blocked=r.state==='deleted'?'deleted':'read-only';e.conflict=null;e.pending=null;e.base=r.state==='present'?r:e.base;
+    if(e.raw===null&&typeof r.edit_text==='string')setRaw(r.edit_text);
+    e.status=r.state==='deleted'?'This original message is deleted. Your unsaved edit, if any, stays here to copy.':(r.reason||'This message can no longer be edited.')+' Your unsaved text stays here.';
+    render();
+  }
+  function resolve(r,{initial=false}={}){
+    if(r.state==='deleted'||!r.editable){unavailable(r);return;}
+    e.blocked=null;const pending=e.pending;
+    if(pending){
+      e.pending=null;
+      if(r.edit_text===pending.desired&&r.mode===pending.mode){
+        e.base=r;e.conflict=null;
+        if(e.serial===pending.serial){v.messageEdits.delete(id);closeModal();if(visible(v)){toast(pending.ack?'Message updated.':'Current message matches your edit (checked).');void refreshDirectory(v);}return;}
+        e.status='The earlier edit matches the current message. Your newer text is kept.';render();return;
+      }
+      if(r.revision===pending.expected){e.base=r;e.conflict=null;e.status='Save was not confirmed. The current message is unchanged. Your edit stays here.';render();return;}
+      e.conflict=r;e.status='The message or audience changed. Review the current version before saving your draft.';render();return;
+    }
+    if(e.raw===null){e.base=r;e.conflict=null;setRaw(r.edit_text);e.status='';render();return;}
+    if(e.base?.revision===r.revision){e.base=r;e.conflict=null;e.status=messageEditDirty(e)?'Your unsaved edit is kept.':'';render();return;}
+    if(!messageEditDirty(e)){e.base=r;e.conflict=null;setRaw(r.edit_text);e.status='';render();return;}
+    // A real newer source, even with the same text but a changed audience,
+    // must be reviewed before a retained local edit can replace it.
+    e.conflict=r;e.status='The message or audience changed. Review the current version before saving your draft.';render();
+  }
+  function unverified(){e.blocked='unverified';e.status=e.pending?'Save is not confirmed. Your text stays here; check the current message before saving again.':'Could not check the current message. Your text, if any, stays here.';render();}
+  async function verify(){try{const r=await readCurrent();if(r&&current())resolve(r);}catch(err){if(!current())return;handleError(err);if(current())unverified();}}
+  async function checkNow(){if(!current()||busy)return;busy=true;e.status='Checking the current message…';render();try{await verify();}finally{if(current()){busy=false;render();}}}
+  check.onclick=()=>void checkNow();
+  async function reviewChoice(useCurrent){
+    if(!current()||busy||!e.conflict?.editable)return;
+    const shown=e.conflict;busy=true;e.status='Checking the reviewed version…';render();
+    try{const r=await readCurrent();if(!r||!current())return;if(r.state==='deleted'||!r.editable){unavailable(r);return;}
+      if(r.revision!==shown.revision){e.conflict=r;e.status='The message or audience changed again. Review this current version.';render();return;}
+      e.base=r;e.conflict=null;e.blocked=null;
+      if(useCurrent){setRaw(r.edit_text);e.status='Using the current text.';}else e.status='Current version reviewed. Your edit is kept; Save changes when ready.';
+      render();if(active(v,t))input.focus({preventScroll:true});
+    }catch(err){if(current()){handleError(err);if(current())unverified();}}
+    finally{if(current()){busy=false;render();}}
+  }
+  keep.onclick=()=>void reviewChoice(false);use.onclick=()=>void reviewChoice(true);
+  save.onclick=async()=>{
+    if(!current()||!active(v,t)||busy||save.disabled||navigator.onLine===false)return;
+    const parsed=editInputValidation(e);if(!parsed.valid||!e.base?.editable||e.pending||e.conflict||e.blocked)return;
+    const attempt={expected:e.base.revision,desired:parsed.text,mode:e.base.mode,serial:e.serial,body:{conversation:t.id,expected_revision:e.base.revision,text:e.raw},ack:false};
+    e.pending=attempt;busy=true;e.status='Saving this version… You can keep editing.';render();
+    try{const r=parseMessageEdit(v,t,id,await call('/messages/'+id+'/edit-confirmed',{method:'POST',body:attempt.body}));if(!current())return;if(r.state!=='present'||!r.editable||typeof r.changed!=='boolean'||r.edit_text!==attempt.desired||r.mode!==attempt.mode)throw new Error('Unverified edit receipt.');attempt.ack=true;}
+    catch(err){if(!current())return;handleError(err);if(!current())return;}
+    // Never automatically write again after either a lost or stale response.
+    try{if(current())await verify();}finally{if(current()){busy=false;render();}}
+  };
+  void checkNow();
+}
+export function editInPreview(el){
+  if(!el.closest('.moot-chat'))return false;
+  const v=view,t=v.selected,id=Number(el.dataset.id),m=t?.messages.find(m=>m.id===id&&!m.deleted_at);
+  if(!active(v,t)||!m||m.author_id!==v.identity.viewer||m.poll||navigator.onLine===false)return true;
+  messageEditDialog(v,t,id);return true;
 }
 
 function forwardDialog(v,t,m){
@@ -4700,7 +4847,8 @@ export function previewMessage(id) {
   return active(v,t) ? t.messages.find(m=>m.id===Number(id))||null : null;
 }
 export function previewHasDraft() {
-  return [...view.drafts.values()].some(d=>d.text.trim()||d.file||d.pending||d.batch) ||
+  return [...view.messageEdits.values()].some(e=>e.pending||messageEditDirty(e)) ||
+    [...view.drafts.values()].some(d=>d.text.trim()||d.file||d.pending||d.batch) ||
     [...view.work.values()].some(d=>d.text.trim()||['saving','unconfirmed'].includes(d.phase));
 }
 export function pauseChatPreview() {
@@ -4710,7 +4858,7 @@ export function pauseChatPreview() {
   view.summary=null; view.directoryQueued=view.moreQueued=false;
   view.rosterRequest?.controller.abort(); view.rosterRequest=null;
   view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);
-  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();
+  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
   const picker=view.memberPicker;
   if(picker?.controller){
     picker.controller.abort();picker.controller=null;picker.checking=false;picker.failed=!picker.ready;

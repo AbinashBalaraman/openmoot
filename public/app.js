@@ -4012,6 +4012,7 @@ const ACTIONS = {
     });
   },
   'edit-msg'(el) {
+    if(chatPreview.editInPreview(el))return;
     const m = findMessage(el.dataset.id);
     if (m) openModal(modals.editMessageModal(m), { label: 'Edit message' });
   },

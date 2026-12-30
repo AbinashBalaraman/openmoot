@@ -22,6 +22,7 @@ mod personal_chat_unread;
 mod personal_saved;
 mod forward_batches;
 mod message_deletion;
+mod message_editing;
 mod attachments;
 mod chat_attachments;
 mod voice_notes;
@@ -986,6 +987,8 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
                 json!({"method":"GET","path":"/api/v1/conversations","summary":"Page through your authorized conversation summaries and get viewer-scoped sync cursors"}),
                 json!({"method":"GET","path":"/api/v1/saved-messages","summary":"Page your own saved message references in current authorized chats"}),
                 json!({"method":"GET","path":"/api/v1/messages/:id/delete-preview","summary":"Read the exact currently authorized message, audience and deletion revision, or its current tombstone"}),
+                json!({"method":"GET","path":"/api/v1/messages/:id/edit-preview","summary":"Read your exact current message text/caption and edit revision or current unavailable state"}),
+                json!({"method":"POST","path":"/api/v1/messages/:id/edit-confirmed","summary":"Save replacement text/caption only against its exact reviewed current revision and posting scope; legacy PATCH unchanged"}),
                 json!({"method":"POST","path":"/api/v1/messages/:id/delete-confirmed","summary":"Delete only the explicitly reviewed current revision and audience; original legacy DELETE remains available"}),
                 json!({"method":"GET","path":"/api/v1/forward-batches/audience","summary":"Human stock account: check an exact current room or direct forwarding audience"}),
                 json!({"method":"POST","path":"/api/v1/forward-batches","summary":"Human stock account: explicitly confirm and forward 2–10 original ordinary texts together"}),
@@ -1643,6 +1646,8 @@ fn dispatch_api(
                 json!({"message": e.edit_message(&room.id, &member.id, id_num(id)?, body.get("text"))?}),
             ),
             ("DELETE", ["messages", id]) => e.delete_message(&room.id, &member.id, id_num(id)?),
+            ("GET", ["messages",id,"edit-preview"]) => e.message_edit_preview(&room.id,&member.id,id_num(id)?,&qget(query,"conversation").ok_or_else(||bad("An exact conversation is required."))?),
+            ("POST", ["messages",id,"edit-confirmed"]) => e.message_edit_confirmed(&room.id,&member.id,id_num(id)?,body),
             ("GET", ["messages",id,"delete-preview"]) => e.message_delete_preview(&room.id,&member.id,id_num(id)?,&qget(query,"conversation").ok_or_else(||bad("An exact conversation is required."))?),
             ("POST", ["messages",id,"delete-confirmed"]) => e.message_delete_confirmed(&room.id,&member.id,id_num(id)?,body),
             ("POST", ["messages", id, "reaction-state"]) => {

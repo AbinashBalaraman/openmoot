@@ -20,7 +20,7 @@ impl Engine {
         if (!own&&!moderator)||row.kind=="meeting-summary"{return Err(forbidden("Only the author or the permitted conversation moderator can delete this message."))}
         Ok((row,own))
     }
-    fn delete_audience(&self,room:&str,viewer:&str,conv:&str)->AResult<(Value,Value)> {
+    pub(crate) fn message_review_audience(&self,room:&str,viewer:&str,conv:&str)->AResult<(Value,Value)> {
         // Scope has already been checked on the same connection/transaction.
         if conv=="room" {
             let title=self.get_room_by_id(room)?.ok_or_else(||not_found("Workspace unavailable."))?.name;
@@ -42,7 +42,7 @@ impl Engine {
         // A tombstone is positive current evidence only with current scope
         // and deletion authority. Missing/forbidden is never a receipt.
         if row.deleted_at.is_some(){return Ok(json!({"viewer_id":viewer,"conversation":conv,"id":id,"state":"deleted"}))}
-        let (audience,audience_revision)=self.delete_audience(room,viewer,conv)?;
+        let (audience,audience_revision)=self.message_review_audience(room,viewer,conv)?;
         let mut message=self.format_message(row,Some(viewer))?;
         self.project_linked_work(room,conv,std::slice::from_mut(&mut message))?;
         // Bind reviewed source content and consequence-relevant state, not

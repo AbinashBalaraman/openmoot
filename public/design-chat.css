@@ -849,3 +849,29 @@ html[data-om-design] #app .moot-list-actions .moot-quick[hidden]{display:none}
  #modal-root .moot-delete-preview{max-height:92px}
  #modal-root .moot-delete-action-scope:not([hidden]){display:block;flex-basis:100%;font-weight:600;font-size:.81rem;line-height:1.25}
 }
+
+/* Exact ordinary editing: no UTF-16 maxlength, clear scalar limit, separate
+   current/source review and preserved local draft. */
+#modal-root .moot-edit-review{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
+#modal-root .moot-edit-review p{margin:0;overflow-wrap:anywhere}
+#modal-root .moot-edit-review #moot-edit-audience{font-weight:600}
+#modal-root .moot-edit-note,#modal-root .moot-edit-counter{color:var(--om-muted,var(--moot-muted));font-size:.76rem}
+#modal-root .moot-edit-review textarea{width:100%;min-width:0;min-height:110px;max-height:42vh;resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
+#modal-root .moot-edit-counter{display:grid;gap:3px}
+#modal-root .moot-edit-counter #moot-edit-error{color:var(--om-danger,var(--moot-warn));font-weight:600}
+#modal-root .moot-edit-review :is(#moot-edit-error,#moot-edit-status):empty{display:none}
+#modal-root .moot-edit-conflict{display:grid;gap:6px;padding:8px;border:1px solid var(--om-line,var(--moot-line));border-radius:12px;min-width:0}
+#modal-root #moot-edit-current{white-space:pre-wrap;unicode-bidi:plaintext;overflow-wrap:anywhere;overflow:auto;max-height:min(28vh,180px)}
+#modal-root #moot-edit-current:focus-visible{outline:2px solid var(--moot-focus);outline-offset:1px;border-radius:4px}
+#modal-root .moot-edit-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;align-items:center}
+#modal-root .moot-edit-action-scope{display:none}
+#modal-root .moot-edit-actions button{min-height:44px;min-width:44px;max-width:100%;white-space:normal}
+#modal-root:has(.moot-edit-review) ~ #toast-root{z-index:99}
+@media (max-height:500px){
+ #modal-root .modal:has(.moot-edit-review) .modal-head{margin-bottom:4px;gap:6px}
+ #modal-root .modal:has(.moot-edit-review) .modal-head h2{font-size:1rem}
+ #modal-root .moot-edit-review{gap:4px}
+ #modal-root .moot-edit-review textarea{min-height:76px;max-height:96px}
+ #modal-root #moot-edit-current{max-height:74px}
+ #modal-root .moot-edit-action-scope:not([hidden]){display:block;flex-basis:100%;font-weight:600;font-size:.81rem;line-height:1.25}
+}
