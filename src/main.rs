@@ -1584,7 +1584,7 @@ fn dispatch_api(
                 if archive.as_deref().is_some_and(|s|!matches!(s,"active"|"archived")){return Err(bad("Choose active or archived conversations."));}
                 let unread=qget(query,"unread_view");
                 if unread.as_deref().is_some_and(|s|!matches!(s,"all"|"unread")){return Err(bad("Choose all or unread conversations."));}
-                e.conversations_personal_filtered(&room.id,&member.id,limit,qget(query,"cursor").as_deref(),qget(query,"personal_pins").is_some_and(|s|s=="1"||s=="true"),archive.as_deref(),unread.as_deref())
+                e.conversations_personal_search(&room.id,&member.id,limit,qget(query,"cursor").as_deref(),qget(query,"personal_pins").is_some_and(|s|s=="1"||s=="true"),archive.as_deref(),unread.as_deref(),qget(query,"name").as_deref(),qget(query,"name_id").as_deref())
             }
             ("GET", ["conversations","pins"]) => e.personal_chat_pins_with_preferences(&room.id,&member.id,qget(query,"archive_status").is_some_and(|s|s=="1"),qget(query,"unread_status").is_some_and(|s|s=="1")),
             ("PATCH", ["conversations","pins"]) => e.set_personal_chat_pin_with_preferences(&room.id,&member.id,body,qget(query,"archive_status").is_some_and(|s|s=="1"),qget(query,"unread_status").is_some_and(|s|s=="1")),

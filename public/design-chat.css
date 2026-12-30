@@ -770,3 +770,6 @@ html[data-om-design] #app .moot-list-actions .moot-quick[hidden]{display:none}
 .moot-unread-reminder{display:inline-flex;flex:none;width:9px;height:9px;border-radius:50%;background:var(--om-accent-text,var(--moot-accent));align-self:center}
 #modal-root .moot-personal-chat-actions .moot-personal-unread-control,.moot-thread-detail .moot-personal-chat-actions .moot-personal-unread-control{grid-column:1/-1}
 #modal-root .moot-personal-chat-actions:has(.moot-personal-unread-control),.moot-thread-detail .moot-personal-chat-actions:has(.moot-personal-unread-control){grid-template-columns:repeat(2,minmax(0,1fr))}
+
+/* Name comparison tags only appear for equivalent authorized search results. */
+.moot-directory-compare{color:var(--om-muted,var(--moot-muted));font-size:.75rem;line-height:1.2;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

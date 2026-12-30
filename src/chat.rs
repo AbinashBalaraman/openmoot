@@ -3,6 +3,8 @@ use crate::engine::{bad, conflict, db_err, not_found, AResult, Engine};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 use siphasher::sip128::SipHasher24;
+use unicode_normalization::UnicodeNormalization;
+use sha2::{Digest,Sha256};
 
 pub(crate) const CHAT_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS conversation_reads (
@@ -142,6 +144,9 @@ pub(crate) fn search_scope_sql(db:&Connection)->AResult<String>{
     )"))
 }
 
+// Canonical eligibility is search-only; names/IDs are never rewritten.
+fn directory_name_fold(s:&str)->String{s.nfc().collect::<String>().to_lowercase().nfc().collect()}
+fn directory_name_matches(s:&str,folded:&str)->bool{directory_name_fold(s).contains(folded)}
 /// Optional constraints are exact current-directory identity and room-local
 /// calendar day. They never add a conversation or expose a historical roster.
 #[derive(Default)]
@@ -199,15 +204,30 @@ impl Engine {
         self.conversations_personal_filtered(room,viewer,limit,cursor,include_pins,archive_mode,None)
     }
     pub(crate) fn conversations_personal_filtered(&self,room:&str,viewer:&str,limit:i64,cursor:Option<&str>,include_pins:bool,archive_mode:Option<&str>,unread_mode:Option<&str>)->AResult<Value>{
+        self.conversations_personal_search(room,viewer,limit,cursor,include_pins,archive_mode,unread_mode,None,None)
+    }
+    pub(crate) fn conversations_personal_search(&self,room:&str,viewer:&str,limit:i64,cursor:Option<&str>,include_pins:bool,archive_mode:Option<&str>,unread_mode:Option<&str>,name_query:Option<&str>,name_id:Option<&str>)->AResult<Value>{
         let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
         let actor=self.ensure_member(room,viewer)?;
+        let name=if let Some(q)=name_query{Some(crate::engine::require_text(Some(&json!(q)),"A chat name",1,120)?)}else{None};
+        let folded=name.as_deref().map(directory_name_fold);
+        let exact_peer=if let Some(id)=name_id{
+            if name.is_none()||cursor.is_some()||id.len()>256||self.validate_conversation(room,viewer,id,None)?!=id{return Err(bad("Use one current exact chat name result."));}
+            Some(if let Some((a,b))=id.strip_prefix("dm:").and_then(|d|d.split_once('|')){if a==viewer{b}else{a}}else{""})
+        }else{None};
+        if name.is_some(){
+            use rusqlite::functions::FunctionFlags;
+            tx.create_scalar_function("om_chat_name_contains",2,FunctionFlags::SQLITE_UTF8|FunctionFlags::SQLITE_DETERMINISTIC|FunctionFlags::SQLITE_DIRECTONLY,
+                |ctx|Ok(directory_name_matches(&ctx.get::<String>(0)?,&ctx.get::<String>(1)?))).map_err(db_err)?;
+        }
         let limit=limit.clamp(1,100);
         let archived=archive_mode==Some("archived");
         let base=archive_mode.is_some()&&crate::personal_chat_archive::supported(&actor.kind)&&crate::personal_chat_archive::available(&tx).map_err(db_err)?.0;
         let unread_flags=if unread_mode.is_some()&&crate::personal_chat_unread::supported(&actor.kind){crate::personal_chat_unread::available(&tx).map_err(db_err)?}else{(false,false)};
-        let cursor_prefix=match (archive_mode,unread_mode){(Some("archived"),Some("unread"))=>"vau",(Some("archived"),Some(_))=>"vam",(_,Some("unread"))=>"vmu",(_,Some(_))=>"vm",(_,None) if archived=>"va",_=>"v1"};
-        let bound=if unread_mode.is_some(){
-            cursor.map(|c|{let (n,id)=c.strip_prefix(cursor_prefix).and_then(|s|s.strip_prefix(':')).and_then(|s|s.split_once(':')).ok_or_else(||bad("Invalid personal conversation cursor."))?;
+        let base_cursor=match (archive_mode,unread_mode){(Some("archived"),Some("unread"))=>"vau",(Some("archived"),Some(_))=>"vam",(_,Some("unread"))=>"vmu",(_,Some(_))=>"vm",(_,None) if archived=>"va",_=>"v1"};
+        let cursor_prefix=if let Some(term)=folded.as_deref(){format!("vn:{base_cursor}:{:x}",Sha256::digest(term.as_bytes()))}else{base_cursor.to_string()};
+        let bound=if unread_mode.is_some()||name.is_some(){
+            cursor.map(|c|{let (n,id)=c.strip_prefix(cursor_prefix.as_str()).and_then(|s|s.strip_prefix(':')).and_then(|s|s.split_once(':')).ok_or_else(||bad("Invalid personal conversation cursor."))?;
                 let n=n.parse::<i64>().ok().filter(|n|*n>=0).ok_or_else(||bad("Invalid personal conversation cursor."))?;
                 if !id.starts_with("dm:")||id.len()>256{return Err(bad("Invalid personal conversation cursor."))}Ok((n,id))}).transpose()?
         }else if archived{cursor.map(parse_archive_cursor).transpose()?}else{cursor.map(parse_cursor).transpose()?};
@@ -226,8 +246,14 @@ impl Engine {
             PAGE.replace("WHERE latest IS NOT NULL","WHERE latest IS NOT NULL AND NOT EXISTS(SELECT 1 FROM personal_chat_archives a WHERE a.room_id=?1 AND a.viewer_id=?2 AND a.peer_id=ranked.peer_id)")
         }else{PAGE.to_string()};
         let mut items:Vec<Value>=if archived&&!base{Vec::new()}else{
-            let mut st=tx.prepare(&format!("{PEERS}{page}")).map_err(db_err)?;
-            let rows=st.query_map(params![room,viewer,bound.map(|x|x.0),bound.map(|x|x.1),limit+1],|r|{
+            // Name matching is evaluated within current room peers before
+            // latest-message ranking / archive and unread keyset pagination.
+            let peers=if name.is_some(){PEERS.replace("WHERE m.room_id=?1 AND m.id<>?2","WHERE m.room_id=?1 AND m.id<>?2 AND om_chat_name_contains(m.name,?6) AND (?7 IS NULL OR m.id=?7)")}else{PEERS.to_string()};
+            let mut st=tx.prepare(&format!("{peers}{page}")).map_err(db_err)?;
+            let before=bound.map(|x|x.0);let before_id=bound.map(|x|x.1);let page_limit=limit+1;
+            let mut args:Vec<&dyn rusqlite::ToSql>=vec![&room,&viewer,&before,&before_id,&page_limit];
+            if name.is_some(){args.push(&folded);args.push(&exact_peer);}
+            let rows=st.query_map(args.as_slice(),|r|{
                 let last=if let Some(id)=r.get::<_,Option<i64>>(4)?{json!({"id":id,"author_id":r.get::<_,Option<String>>(5)?,"preview":r.get::<_,String>(6)?,"created_at":r.get::<_,String>(7)?})}else{Value::Null};
                 Ok(json!({"id":r.get::<_,String>(0)?,"kind":"dm",
                 "peer":{"id":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"role":r.get::<_,String>(3)?},
@@ -263,9 +289,19 @@ impl Engine {
         let message_after=message_after.max(group_last);
         let inbox_after:i64=tx.query_row("SELECT max(coalesce((SELECT max(id) FROM coordination_inbox WHERE room_id=?1 AND sender_id=?2),0),
             coalesce((SELECT max(id) FROM coordination_inbox WHERE room_id=?1 AND recipient_id=?2),0))",params![room,viewer],|r|r.get(0)).map_err(db_err)?;
-        let pins=if include_pins&&cursor.is_none(){let mut pins=self.personal_pins_current(room,viewer)?;if archive_mode.is_some(){self.annotate_personal_pin_archives(room,viewer,&mut pins)?;}if unread_mode.is_some(){self.annotate_personal_pin_unread(room,viewer,&mut pins)?;}Some(pins)}else{None};
+        let pins=if (include_pins||name_id.is_some())&&cursor.is_none(){let mut pins=self.personal_pins_current(room,viewer)?;if archive_mode.is_some(){self.annotate_personal_pin_archives(room,viewer,&mut pins)?;}if unread_mode.is_some(){self.annotate_personal_pin_unread(room,viewer,&mut pins)?;}Some(pins)}else{None};
         let archive=if let Some(mode)=archive_mode.filter(|_|cursor.is_none()){Some(self.personal_archive_projection(room,viewer,mode)?)}else{None};
         let personal_unread=if let Some(mode)=unread_mode.filter(|_|cursor.is_none()){Some(self.personal_unread_projection(room,viewer,mode)?)}else{None};
+        let name_match=if let (Some(id),Some(folded))=(name_id,folded.as_deref()){
+            let pinned=pins.as_ref().and_then(|p|p["items"].as_array()).into_iter().flatten().find(|r|r["id"]==id);
+            let row=if id=="room"{room_summary.as_ref()}else if crate::chat_groups::is_group(id){group_info["groups"].as_array().into_iter().flatten().find(|r|r["id"]==id)}else{items.iter().find(|r|r["id"]==id).or(pinned)};
+            Some(row.is_some_and(|r|{
+                let title=r["peer"]["name"].as_str().or_else(||r["title"].as_str()).unwrap_or("");
+                let archived_flag=if id=="room"{archive.as_ref().and_then(|p|p["room_archived"].as_bool()).unwrap_or(false)}else if crate::chat_groups::is_group(id){archive.as_ref().and_then(|p|p["archived_group_ids"].as_array()).is_some_and(|ids|ids.iter().any(|x|x==id))}else{if items.iter().any(|x|x["id"]==id){archived}else{r["archived_for_me"].as_bool().unwrap_or(false)}};
+                let marked_flag=if id=="room"{personal_unread.as_ref().and_then(|p|p["room_marked_unread"].as_bool()).unwrap_or(false)}else if crate::chat_groups::is_group(id){personal_unread.as_ref().and_then(|p|p["marked_group_ids"].as_array()).is_some_and(|ids|ids.iter().any(|x|x==id))}else{r["marked_unread"].as_bool().unwrap_or(false)};
+                directory_name_matches(title,folded)&&(archive_mode.is_none()||archived_flag==archived)&&(unread_mode!=Some("unread")||marked_flag||r["unread"].as_i64().unwrap_or(0)>0)
+            }))
+        }else{None};
         tx.commit().map_err(db_err)?;
         let mut result=json!({"room_id":room,"viewer_id":viewer,"room":room_summary,"items":items,"next_cursor":next,
             "groups":group_info["groups"],"snapshot":{"message_after":message_after,"inbox_after":inbox_after}});
@@ -274,6 +310,8 @@ impl Engine {
         if let Some(state)=archive{result["personal_archive"]=state;}
         if let Some(mode)=unread_mode{result["unread_mode"]=json!(mode);}
         if let Some(state)=personal_unread{result["personal_unread"]=state;}
+        if let Some(name)=name{result["name_query"]=json!(name);}
+        if let Some(id)=name_id{result["name_id"]=json!(id);result["name_match"]=json!(name_match.unwrap_or(false));}
         Ok(result)
     }
     /// Literal text search over the same current ordinary conversation scope.
@@ -503,5 +541,43 @@ mod linked_work_projection_tests {
         assert!(!page_for(&guest.id).iter().any(|m|m["id"]==ordinary));
         assert_eq!(e.list_tasks(&room.id,None,None,&owner.id).unwrap().into_iter().find(|t|t["id"]==linked["id"]).unwrap()["source_chat_message_id"],ordinary);
         assert_eq!(e.list_tasks(&outside.id,None,None,&outsider.id).unwrap().into_iter().find(|t|t["id"]==foreign_task["id"]).unwrap()["source_chat_message_id"],foreign);
+    }
+}
+
+#[cfg(test)]
+mod directory_name_tests{
+    use super::*;
+    #[test]
+    fn canonical_literal_name_precedes_page_and_exact_scope(){
+        let e=Engine::new(":memory:",0).unwrap();
+        let (room,owner)=e.create_room(None,"Directory","UTC","Owner").unwrap();
+        let (a,_)=e.add_human_guest(&room.id,&owner.id,"Café A","").unwrap();
+        let (b,_)=e.add_human_guest(&room.id,&owner.id,"Cafe\u{301} A","").unwrap();
+        let (d,_)=e.add_human_guest(&room.id,&owner.id,"Budget %_","").unwrap();
+        let (z,_)=e.add_human_guest(&room.id,&owner.id,"Budget AX","").unwrap();
+        let dm=|peer:&str|e.validate_conversation(&room.id,&owner.id,"",Some(peer)).unwrap();
+        let (ac,bc,dc,zc)=(dm(&a.id),dm(&b.id),dm(&d.id),dm(&z.id));
+        e.post_message(&room.id,&a.id,&json!({"conversation":ac,"text":"older incoming"})).unwrap();
+        e.post_message(&room.id,&owner.id,&json!({"conversation":bc,"text":"own message"})).unwrap();
+        e.post_message(&room.id,&owner.id,&json!({"conversation":dc,"text":"literal name"})).unwrap();
+        e.post_message(&room.id,&owner.id,&json!({"conversation":zc,"text":"Café A %_ body decoy"})).unwrap();
+        let plain=e.conversations(&room.id,&owner.id,1,None).unwrap();
+        assert_eq!(plain["items"][0]["id"],zc);
+        let search=|term:&str,archive:&str,view:&str,limit:i64,cursor:Option<&str>,id:Option<&str>|e.conversations_personal_search(&room.id,&owner.id,limit,cursor,true,Some(archive),Some(view),Some(term),id);
+        let first=search("CAFÉ A","active","all",1,None,None).unwrap();assert_eq!(first["items"][0]["id"],bc);let cur=first["next_cursor"].as_str().unwrap();
+        let second=search("Cafe\u{301} A","active","all",1,Some(cur),None).unwrap();assert_eq!(second["items"][0]["id"],ac);
+        assert!(search("%_","active","all",1,Some(cur),None).is_err());
+        assert_eq!(search("%_","active","all",1,None,None).unwrap()["items"][0]["id"],dc);
+        assert_eq!(search("café","active","unread",10,None,None).unwrap()["items"][0]["id"],ac);
+        assert_eq!(search("Café A","active","all",1,None,Some(&ac)).unwrap()["name_match"],true);
+        assert_eq!(search("Café A","active","all",1,None,Some(&zc)).unwrap()["name_match"],false);
+        e.set_personal_chat_archive(&room.id,&owner.id,&json!({"conversation":bc,"archived":true})).unwrap();
+        assert_eq!(search("café A","active","all",1,None,Some(&bc)).unwrap()["name_match"],false);
+        assert_eq!(search("café A","archived","all",1,None,Some(&bc)).unwrap()["name_match"],true);
+        let group=e.create_chat_group(&room.id,&owner.id,&json!({"kind":"group","title":"Café group","member_ids":[a.id]})).unwrap()["group"]["id"].as_str().unwrap().to_string();
+        assert_eq!(search("Cafe\u{301} group","active","all",1,None,Some(&group)).unwrap()["name_match"],true);
+        assert!(e.conversations_personal_search(&room.id,&z.id,1,None,true,Some("active"),Some("all"),Some("café"),Some(&group)).is_err());
+        assert_eq!(e.conversations(&room.id,&owner.id,1,None).unwrap()["items"],plain["items"]);
+        assert!(search(&"x".repeat(121),"active","all",1,None,None).is_err());
     }
 }

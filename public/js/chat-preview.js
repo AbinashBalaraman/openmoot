@@ -4,7 +4,7 @@ import { esc, dayKey, fmtDateLong, fmtDateNum, msgTime, leftLabel, avatarFor, re
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
-  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
+  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
   drafts: new Map(), work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,rosterRevision:0,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
@@ -14,7 +14,7 @@ let view = blank();
 let hooks = {};
 export function configureChatPreview(options) { hooks = options; }
 export function resetChatPreview() {
-  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);
+  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);
   cancelInitialHistoryRetry(view.selected);
   if (mobileEntry()) history.replaceState(null,'');
   mobileNav=null;
@@ -324,20 +324,105 @@ function pruneUnreadKnown(v,kind,allowed){
   let removed=false;for(const id of v.unreadKnown.keys())if(kind==='dm'?id.startsWith('dm:')&&!allowed.has(id):isGroup(id)&&!allowed.has(id)){v.unreadKnown.delete(id);removed=true;}
   if(removed)v.unreadRevision++;
 }
+const directoryTerm=value=>String(value??'').replace(/^\p{White_Space}+|\p{White_Space}+$/gu,'');
+function cancelNameChoice(v){
+  if(v.nameChoice){clearTimeout(v.nameChoice.timer);v.nameChoice.controller.abort();v.nameChoice=null;}
+}
+function invalidateDirectory(v){
+  if(v.selected?.peer)v.selected.directorySummary=summaryFor(v,v.selected)||v.selected.directorySummary;
+  v.summary?.abort();v.summary=null;v.directoryQueued=v.moreQueued=false;v.archiveReady=false;v.nameReady=false;v.nameFailed=false;v.directory=[];v.directoryDepth=DIRECTORY_STEP;v.next=null;v.error='';
+  v.root.querySelector('.moot-chat-list .moot-rows').scrollTop=0;
+}
+function setDirectoryQuery(v,value){
+  const before=directoryTerm(v.query);v.query=value;
+  if(before===directoryTerm(value)){paintList(v);return;}
+  clearTimeout(v.nameTimer);v.nameTimer=null;cancelNameChoice(v);invalidateDirectory(v);paintList(v);
+  if(Array.from(directoryTerm(value)).length>120){v.error='Search up to 120 characters.';paintList(v);return;}
+  if(!directoryTerm(value)){void refreshDirectory(v);return;}
+  v.nameTimer=setTimeout(()=>{v.nameTimer=null;if(visible(v))void refreshDirectory(v);},180);
+}
 function setDirectoryFilter(v,filter){
   if(v.filter===filter)return;
-  const changed=(v.filter==='unread')!==(filter==='unread');v.filter=filter;
+  const changed=(v.filter==='unread')!==(filter==='unread');v.filter=filter;cancelNameChoice(v);
   if(!changed){paintList(v);return;}
-  if(v.selected?.peer)v.selected.directorySummary=summaryFor(v,v.selected)||v.selected.directorySummary;
-  v.summary?.abort();v.summary=null;v.directoryQueued=v.moreQueued=false;v.archiveReady=false;v.directory=[];v.directoryDepth=DIRECTORY_STEP;v.next=null;v.error='';
-  v.root.querySelector('.moot-chat-list .moot-rows').scrollTop=0;paintList(v);void refreshDirectory(v);
+  clearTimeout(v.nameTimer);v.nameTimer=null;invalidateDirectory(v);paintList(v);void refreshDirectory(v);
 }
 function switchArchiveView(v){
   if(!visible(v)||!v.archiveInfo?.available||v.archiveWrite||v.pinWrite||v.unreadWrite)return;
-  const t=v.selected;if(t?.peer)t.directorySummary=summaryFor(v,t)||t.directorySummary;
-  v.summary?.abort();v.summary=null;v.directoryQueued=v.moreQueued=false;
-  v.archiveMode=v.archiveMode==='active'?'archived':'active';v.archiveReady=false;v.directory=[];v.directoryDepth=DIRECTORY_STEP;v.next=null;v.error='';v.query='';v.filter='all';
-  v.root.querySelector('#moot-list-query').value='';v.root.querySelector('.moot-chat-list .moot-rows').scrollTop=0;paintList(v);void refreshDirectory(v);
+  clearTimeout(v.nameTimer);v.nameTimer=null;cancelNameChoice(v);invalidateDirectory(v);
+  v.archiveMode=v.archiveMode==='active'?'archived':'active';v.filter='all';paintList(v);void refreshDirectory(v);
+}
+function directoryChoiceRecords(v,roster=v.roster,groups=v.groups,roomTitle=app.state.room.name){
+  const records=new Map(),cohorts=new Map();
+  for(const [id,r] of pickerRecords(v,roster?[...roster.values()]:[]))records.set(chatId(v.identity.viewer,id),{tag:r.tag,blocked:r.blocked,signature:r.signature,kind:'contact'});
+  for(const row of [{id:'room',kind:'room',title:roomTitle},...groups]){
+    const key=pickerFold(row.title);if(!cohorts.has(key))cohorts.set(key,[]);cohorts.get(key).push(row);
+  }
+  for(const rows of cohorts.values()){
+    const ordered=[...rows].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0),signature=JSON.stringify(ordered.map(r=>[r.id,r.kind,r.title]));
+    const tags=rows.length>1?new Map(rows.map(r=>[r.id,pickerCompareTag('chat:'+r.id)])):new Map(),counts=new Map();
+    for(const tag of tags.values())counts.set(tag,(counts.get(tag)||0)+1);
+    for(const row of rows){const tag=tags.get(row.id)||null;records.set(row.id,{tag,blocked:Boolean(tag&&counts.get(tag)>1),signature,kind:row.kind});}
+  }
+  return records;
+}
+async function chooseDirectoryName(v,el){
+  const id=el.dataset.conversation,peer=el.dataset.peer||null,term=directoryTerm(v.query),archiveMode=v.archiveMode,filter=v.filter,unreadMode=filter==='unread'?'unread':'all';
+  if(!term||!v.nameReady||el.disabled||!visible(v)||!v.root.querySelector('.moot-rows').contains(el))return;
+  const before=directoryChoiceRecords(v).get(id);if(!before||before.blocked||peer&&id!==chatId(v.identity.viewer,peer))return;
+  cancelNameChoice(v);stopEarlierPickerRoster(v);
+  const c=new AbortController(),op={controller:c,timer:null},revision=v.rosterRevision;
+  v.nameChoice=op;op.timer=setTimeout(()=>c.abort(),10000);
+  const current=()=>visible(v)&&v.nameChoice===op&&directoryTerm(v.query)===term&&v.archiveMode===archiveMode&&v.filter===filter;
+  const status=v.root.querySelector('#moot-list-status');status.textContent='Checking this chat…';el.setAttribute('aria-busy','true');
+  function changed(){
+    if(!current())return;invalidateDirectory(v);paintList(v);toast('Chats changed. Review the current results and choose again.','error');void refreshDirectory(v);
+  }
+  try{
+    const roster=await readPickerRoster(v,c.signal);if(!current()||c.signal.aborted)return;
+    const r=await api('/conversations?limit=1&personal_pins=1&archive='+archiveMode+'&unread_view='+unreadMode+'&name='+encodeURIComponent(term)+'&name_id='+encodeURIComponent(id),{signal:c.signal,rejectRedirect:true});
+    if(!current()||c.signal.aborted)return;
+    if(r?.room_id!==app.state.room.id||r.viewer_id!==v.identity.viewer||r.name_query!==term||r.name_id!==id||r.archive_mode!==archiveMode||r.unread_mode!==unreadMode||typeof r.name_match!=='boolean'||!Array.isArray(r.groups)||r.groups.some(g=>!isGroup(g?.id)||!['group','channel'].includes(g.kind)||typeof g.title!=='string'||!Array.isArray(g.member_ids)||!g.member_ids.includes(v.identity.viewer))||!Array.isArray(r.items))throw new Error('Unverified current chat result.');
+    const checked=directoryChoiceRecords(v,roster,r.groups,r.room?.title||app.state.room.name).get(id),observed=directoryChoiceRecords(v).get(id);
+    if(!r.name_match||!checked||checked.blocked||checked.signature!==before.signature||!observed||observed.signature!==before.signature){changed();return;}
+    // A real successful search receipt can be held while the user loses
+    // membership or the contact changes. Verify after receiving it, before
+    // any ordinary history navigation. No read/ACK or message body is needed.
+    const [archiveState,latestRoster,latestGroup]=await Promise.all([
+      api('/conversations/archive?conversation='+encodeURIComponent(id),{signal:c.signal,rejectRedirect:true}),
+      peer?readPickerRoster(v,c.signal):Promise.resolve(roster),
+      isGroup(id)?api('/chat-groups/'+id,{signal:c.signal,rejectRedirect:true}):Promise.resolve(null)
+    ]);
+    if(!current()||c.signal.aborted)return;
+    if(archiveState?.room_id!==app.state.room.id||archiveState.viewer_id!==v.identity.viewer||archiveState.conversation!==id||typeof archiveState.available!=='boolean'||typeof archiveState.archived!=='boolean'||archiveState.archived!==(archiveMode==='archived')){changed();return;}
+    const latestChoice=directoryChoiceRecords(v,latestRoster,r.groups,r.room?.title||app.state.room.name).get(id),latestObserved=directoryChoiceRecords(v).get(id);
+    if(!latestChoice||latestChoice.blocked||latestChoice.signature!==before.signature||!latestObserved||latestObserved.signature!==before.signature){changed();return;}
+    if(isGroup(id)){
+      const g=latestGroup?.group,matched=r.groups.find(row=>row.id===id);
+      if(!g||g.id!==id||!Array.isArray(g.member_ids)||!g.member_ids.includes(v.identity.viewer)||g.title!==matched?.title||g.kind!==matched?.kind){changed();return;}
+    }
+    if(v.rosterRevision===revision)reconcileRoster(v,latestRoster);
+    if(!current()||c.signal.aborted)return;
+    // Update just the selected authorized summary for correct first-unread
+    // navigation; leave the independently maintained full list/pin state alone.
+    if(peer){
+      const fresh=r.items.find(row=>row.id===id&&row.peer?.id===peer);
+      const pin=r.personal_pins?.items?.find(row=>row.id===id&&row.peer?.id===peer);
+      if(fresh){const i=v.directory.findIndex(row=>row.id===id);if(i>=0)v.directory[i]=fresh;else v.directory.push(fresh);}
+      else if(pin&&v.personalPins){const i=v.personalPins.items.findIndex(row=>row.id===id);if(i>=0)v.personalPins.items[i]=pin;}
+      else {changed();return;}
+    }else if(isGroup(id)){
+      const fresh=latestGroup?.group,i=v.groups.findIndex(row=>row.id===id);if(!fresh||i<0){changed();return;}v.groups[i]=fresh;
+    }else if(id==='room'&&r.room?.id==='room')v.room=r.room;
+    if(!current()||c.signal.aborted)return;
+    void select(v,id,peer,true,false,true);
+  }catch(e){
+    if(!current())return;
+    if(c.signal.aborted){toast('Could not check this chat. Choose again to retry.','error');return;}
+    handleError(e);if(!current())return;
+    if(e instanceof ApiError&&[403,404].includes(e.status))changed();
+    else toast('Could not check this chat. Choose again to retry.','error');
+  }finally{clearTimeout(op.timer);if(v.nameChoice===op){v.nameChoice=null;if(el.isConnected)el.removeAttribute('aria-busy');if(visible(v))status.textContent=v.error;}}
 }
 const personalPinGlyph='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 9V4l1-1H7l1 1v5c0 2-3 3-3 5h14c0-2-3-3-3-5ZM12 14v7"/></svg>';
 function paintList(v, { preserveScroll = false } = {}) {
@@ -351,7 +436,7 @@ function paintList(v, { preserveScroll = false } = {}) {
   v.root.querySelector('.moot-chat-list .moot-rows').setAttribute('aria-label',archivedView?'Archived chats':'Chats');
   if(archivedView)v.root.querySelector('.moot-priority').hidden=true;
   const roomName=v.root.querySelector('#om-directory-room-name');if(roomName){roomName.textContent=app.state.room.name;roomName.parentElement.title=app.state.room.name;}
-  const matches = value => value.toLocaleLowerCase().includes(v.query.toLocaleLowerCase().trim());
+  const nameTerm=directoryTerm(v.query),matches=value=>pickerFold(value).includes(pickerFold(nameTerm));
   const lastRoom=(app.state.messages||[]).filter(m=>m.conversation==='room'&&!m.deleted_at).at(-1);
   const room = v.room || { id:'room', kind:'room', title:app.state.room.name, unread:app.state.viewer.unread || 0,
     last_message: lastRoom ? { author_id:lastRoom.author_id, preview:lastRoom.text, created_at:lastRoom.created_at } : null };
@@ -363,6 +448,7 @@ function paintList(v, { preserveScroll = false } = {}) {
   const rows = [...directory.values()].sort((a,b)=>(pinOrder.get(a.id)??Infinity)-(pinOrder.get(b.id)??Infinity)||Date.parse(b.last_message?.created_at||0)-Date.parse(a.last_message?.created_at||0)).filter(row => {
     const peer = row.peer && member(row.peer.id);
     if (row.peer && !peer) return false;
+    if(nameTerm&&!v.nameReady)return false;
     if(archiveAvailable&&(!v.archiveReady||personalArchived(v,row.id)!==archivedView))return false;
     return matches(peer?.name || row.title || '') &&
       (v.filter==='all' || (v.filter==='unread' && (row.unread||personalUnread(v,row.id)===true)) ||
@@ -370,6 +456,7 @@ function paintList(v, { preserveScroll = false } = {}) {
   });
   const focused = document.activeElement?.dataset?.conversation;
   const list = v.root.querySelector('.moot-rows');
+  const choices=nameTerm?directoryChoiceRecords(v):new Map();
   const markup = rows.map(row => {
     const peerId = row.peer?.id || '';
     const peer = peerId ? member(peerId) : null;
@@ -382,18 +469,20 @@ function paintList(v, { preserveScroll = false } = {}) {
     const snippet=isDraft?'<span class="moot-draft-label">Draft</span>':prefix+esc(text);
     const agent = peerId && role(peer)==='Agent';
     const unread=Number.isSafeInteger(row.unread)&&row.unread>0;
-    const marked=personalUnread(v,row.id)===true;
-    return `<li><button type="button" data-chat-action="select" data-kind="${peerId?'direct':row.kind}" data-conversation="${esc(row.id)}" data-peer="${esc(peerId)}" ${v.selected?.id===row.id?'aria-current="true"':''}>
+    const marked=personalUnread(v,row.id)===true,choice=choices.get(row.id);
+    const compare=choice?.tag?'<span class="moot-directory-compare" title="Compare only, not identity verification">'+esc((choice.kind==='contact'?'Contact':choice.kind==='channel'?'Channel':choice.kind==='group'?'Group':'Room')+' tag '+choice.tag)+'</span>':'';
+    const blocked=Boolean(nameTerm&&choice?.blocked);
+    return `<li><button type="button" data-chat-action="select" data-kind="${peerId?'direct':row.kind}" data-conversation="${esc(row.id)}" data-peer="${esc(peerId)}" ${blocked?'disabled title="Name comparison conflict; choose a current contact name."':''} ${v.selected?.id===row.id?'aria-current="true"':''}>
       ${peerId?peopleAvatar(peer):conversationAvatar(row.kind)}<span class="moot-row-text"><span class="moot-row-title"><strong>${esc(name)}</strong>${agent?'<span class="moot-agent-label">Agent</span>':''}${pinOrder.has(row.id)?'<span class="moot-personal-pin-indicator" title="Pinned chat">'+personalPinGlyph+'<span class="visually-hidden">Pinned chat</span></span>':''}${marked?'<span class="moot-unread-reminder" title="Marked unread for you"><span class="visually-hidden">Marked unread for you</span></span>':''}</span>
-      <small>${snippet}</small></span>
+       ${compare}<small>${snippet}</small></span>
       <span class="moot-row-meta">${row.last_message?.created_at ? '<time datetime="'+esc(row.last_message.created_at)+'">'+esc(msgTime(row.last_message.created_at))+'</time>':''}
       ${unread?'<span class="moot-unread">'+esc(row.unread)+'<span class="visually-hidden"> unread</span></span>':''}</span>
     </button></li>`;
   }).join('');
-  const listKey=markup||JSON.stringify([v.archiveMode,v.archiveReady,Boolean(v.error),v.query,v.filter]);
+  const listKey=markup||JSON.stringify([v.archiveMode,v.archiveReady,v.nameReady,v.error,v.query,v.filter]);
   if (list._mootMarkup !== listKey) {
     const anchor=preserveScroll?directoryScrollAnchor(list):null;
-    list.innerHTML = markup || `<li class="moot-empty"><p>${!v.archiveReady?(v.error?'Conversation list could not load.':'Loading chats…'):v.query?'No conversations match.':archivedView?'No archived conversations.':'No conversations in this filter.'}</p>${!v.archiveReady?'':v.query?button('clear-search','Clear search'):archivedView?'':button('new','Start a chat')}</li>`;
+    list.innerHTML = markup || `<li class="moot-empty"><p>${nameTerm&&!v.nameReady?(v.error||'Searching chats…'):!v.archiveReady?(v.error?'Conversation list could not load.':'Loading chats…'):nameTerm?'No conversations match.':archivedView?'No archived conversations.':'No conversations in this filter.'}</p>${nameTerm&&!v.nameReady?(v.error?(Array.from(nameTerm).length<=120?button('retry-chat-search','Retry search'):'')+button('clear-search','Clear search'):''):!v.archiveReady?'':nameTerm?button('clear-search','Clear search'):archivedView?'':button('new','Start a chat')}</li>`;
     // Keep DOM metadata free of message previews and draft text.
     list._mootMarkup = listKey;
     restoreDirectoryScroll(list,anchor);
@@ -401,7 +490,7 @@ function paintList(v, { preserveScroll = false } = {}) {
   }
   for (const el of v.root.querySelectorAll('.moot-filters button')) el.setAttribute('aria-pressed',String(el.dataset.filter===v.filter));
   v.root.querySelector('#moot-list-status').textContent = v.error;
-  v.root.querySelector('#moot-list-more').hidden = !v.next;
+  v.root.querySelector('#moot-list-more').hidden = !v.next||Boolean(nameTerm&&(!v.nameReady||v.filter==='groups'||v.filter==='channels'));
   const agentAction=v.root.querySelector('#moot-add-agent');
   const canAdd=app.state?.viewer?.role==='owner'&&!app.demo&&!app.state?.demo;
   if (canAdd && !agentAction.firstElementChild) agentAction.innerHTML=button('quick-manage',plusIcon+'<span>Add an agent</span>','data-kind="create-agent"');
@@ -485,24 +574,26 @@ function refreshRoster(v) {
 }
 async function refreshDirectory(v, more = false) {
   if (!visible(v) || more && !v.next) return;
+  const nameTerm=directoryTerm(v.query);if(Array.from(nameTerm).length>120||nameTerm&&v.nameFailed)return;
+  if(v.nameTimer){clearTimeout(v.nameTimer);v.nameTimer=null;}
   if (v.summary) {
     if (more) v.moreQueued = true;
     else v.directoryQueued = true;
     return;
   }
   const controller = new AbortController(),pinRevision=v.pinRevision,archiveRevision=v.archiveRevision,archiveMode=v.archiveMode,unreadRevision=v.unreadRevision,unreadMode=v.filter==='unread'?'unread':'all';
-  v.summary = controller;
+  v.summary = controller;let timedOut=false;const timer=nameTerm?setTimeout(()=>{timedOut=true;controller.abort();},10000):null;
   try {
     const depth = v.directoryDepth + (more ? DIRECTORY_STEP : 0);
     const ordered = new Map(), seen = new Set();
     let head, cursor = null;
     for (let i=0; i<Math.ceil(depth/DIRECTORY_BATCH)+2; i++) {
       const limit = Math.min(DIRECTORY_BATCH,depth - ordered.size);
-      const r = await api('/conversations?limit='+limit+'&archive='+archiveMode+'&unread_view='+unreadMode+(cursor ? '&cursor='+encodeURIComponent(cursor):'&personal_pins=1'),
+      const r = await api('/conversations?limit='+limit+'&archive='+archiveMode+'&unread_view='+unreadMode+(nameTerm?'&name='+encodeURIComponent(nameTerm):'')+(cursor ? '&cursor='+encodeURIComponent(cursor):'&personal_pins=1'),
         {signal:controller.signal,rejectRedirect:true});
       if (!visible(v) || controller.signal.aborted) return;
       if ((r.room_code && r.room_code!==v.identity.room) || (app.state.room.id && r.room_id!==app.state.room.id) ||
-          r.viewer_id!==v.identity.viewer || (r.archive_mode!==undefined&&r.archive_mode!==archiveMode) || (r.unread_mode!==undefined&&r.unread_mode!==unreadMode) || !Array.isArray(r.items) || r.items.length>limit ||
+          r.viewer_id!==v.identity.viewer || (r.archive_mode!==undefined&&r.archive_mode!==archiveMode) || (r.unread_mode!==undefined&&r.unread_mode!==unreadMode) || (nameTerm&&r.name_query!==nameTerm) || !Array.isArray(r.items) || r.items.length>limit ||
           (r.next_cursor!=null && (typeof r.next_cursor!=='string' || !r.next_cursor || seen.has(r.next_cursor) || !r.items.length)))
         throw new Error('Unverified conversation list.');
       head ??= r;
@@ -517,7 +608,8 @@ async function refreshDirectory(v, more = false) {
       seen.add(cursor);
     }
     const pins=parsePersonalPins(v,head.personal_pins,true),archive=parseArchiveProjection(v,head.personal_archive,archiveMode),unread=parseUnreadProjection(v,head.personal_unread,unreadMode);
-    if (!v.roster || [...ordered.values(),...pins.items.filter(item=>item.kind==='dm')].some(item => !member(item.peer.id))) await refreshRoster(v);
+    if(nameTerm){const revision=v.rosterRevision;const roster=await readPickerRoster(v,controller.signal);if(!visible(v)||controller.signal.aborted)return;if(v.rosterRevision===revision)reconcileRoster(v,roster);}
+    else if (!v.roster || [...ordered.values(),...pins.items.filter(item=>item.kind==='dm')].some(item => !member(item.peer.id))) await refreshRoster(v);
     if (!visible(v) || controller.signal.aborted) return;
     if (head.room?.id === 'room') v.room = head.room;
     if(v.selected?.peer)v.selected.directorySummary=summaryFor(v,v.selected)||v.selected.directorySummary;
@@ -550,19 +642,25 @@ async function refreshDirectory(v, more = false) {
     }
     for(const map of [v.drafts,v.positions])if(map)for(const key of map.keys())if(isGroup(key)&&!groupFor(v,key))map.delete(key);
     v.directoryDepth = depth;
-    v.next = cursor;
+    v.nameReady=true;v.nameFailed=false;v.next = cursor;
     v.error = '';
     v.lastSync = Date.now();
     if (!v.sync && Number.isSafeInteger(head.snapshot?.message_after)) startSync(v,head.snapshot);
     paintList(v,{preserveScroll:!more});
   } catch(e) {
-    if (visible(v) && !controller.signal.aborted) {
-      handleError(e);
-      if (visible(v)) { v.error = 'Reconnecting. Conversation list could not refresh.'; paintList(v); }
+    if (visible(v) && (!controller.signal.aborted||timedOut)&&v.summary===controller) {
+      if(!timedOut)handleError(e);
+      if (visible(v)&&v.summary===controller) {
+        if(nameTerm){v.nameReady=false;v.nameFailed=true;v.directory=[];v.next=null;v.error='Could not search chats. Try again.';v.directoryQueued=v.moreQueued=false;}
+        else v.error='Reconnecting. Conversation list could not refresh.';
+        paintList(v);
+      }
     }
   } finally {
+    clearTimeout(timer);
     if (v.summary===controller) {
       v.summary=null;
+      if(timedOut&&visible(v)){v.nameReady=false;v.nameFailed=true;v.directory=[];v.next=null;v.error='Could not search chats. Try again.';paintList(v);v.directoryQueued=v.moreQueued=false;}
       const queued = v.directoryQueued || v.moreQueued;
       const needMore = v.moreQueued && Boolean(v.next);
       v.directoryQueued=v.moreQueued=false;
@@ -1964,7 +2062,7 @@ function bindRoot(v){
     paintList(v);paintComposer(v,t);
   });
   picker.addEventListener('cancel',()=>{v.filePicker=null;picker.value='';});
-  listFilter.addEventListener('input',()=>{v.query=listFilter.value;paintList(v);});
+  listFilter.addEventListener('input',()=>setDirectoryQuery(v,listFilter.value));
   const log=root.querySelector('.moot-log');
   // Native details remain tabbable (and are visible while focused). We
   // reveal contextual actions on touch tap/hold, mouse hover or right-click,
@@ -3751,8 +3849,9 @@ export function chatPreviewAction(e){
       break;
     }
     case 'filter':setDirectoryFilter(v,el.dataset.filter);break;
-    case 'clear-search': v.query='';v.root.querySelector('#moot-list-query').value='';paintList(v);v.root.querySelector('#moot-list-query').focus();break;
-    case 'select': void select(v,el.dataset.conversation,el.dataset.peer||null,true,false,true);break;
+    case 'clear-search':v.root.querySelector('#moot-list-query').value='';setDirectoryQuery(v,'');v.root.querySelector('#moot-list-query').focus();break;
+    case 'retry-chat-search':if(Array.from(directoryTerm(v.query)).length<=120){v.nameFailed=false;v.error='';paintList(v);void refreshDirectory(v);}break;
+    case 'select':if(directoryTerm(v.query))void chooseDirectoryName(v,el);else void select(v,el.dataset.conversation,el.dataset.peer||null,true,false,true);break;
     case 'choose': void chooseMemberPicker(v,el);break;
     case 'back': back(v);break;
     case 'more': void refreshDirectory(v,true);break;
@@ -4144,7 +4243,7 @@ export function pauseChatPreview() {
   view.summary=null; view.directoryQueued=view.moreQueued=false;
   view.rosterRequest?.controller.abort(); view.rosterRequest=null;
   view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);
-  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);
+  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);
   const picker=view.memberPicker;
   if(picker?.controller){
     picker.controller.abort();picker.controller=null;picker.checking=false;picker.failed=!picker.ready;
