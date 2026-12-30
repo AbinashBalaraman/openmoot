@@ -755,3 +755,6 @@ html[data-om-design] #app .moot-chat-list .om-directory-search-row .moot-search-
 #modal-root :is(#moot-search-contact-status,#moot-search-retry-contacts)[hidden]{display:none!important}
 #modal-root #moot-search-contact-status:not([hidden]){display:block;overflow-wrap:anywhere;font-size:.8rem;color:var(--om-muted)}
 #modal-root #moot-search-retry-contacts:not([hidden]){min-height:44px;width:100%}
+/* Private Chats ordering, visually distinct from shared Pinned messages. */
+.moot-personal-pin-indicator{display:inline-flex;flex:none;color:var(--om-accent-text,var(--moot-ink));align-items:center}
+#modal-root .moot-personal-pin-control,.moot-thread-detail .moot-personal-pin-control{min-height:44px;width:100%;text-align:start;font-weight:650}

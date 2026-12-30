@@ -168,6 +168,9 @@ impl Engine {
             |r|Ok((r.get(0)?,r.get(1)?))).map_err(db_err)
     }
     pub fn conversations(&self,room:&str,viewer:&str,limit:i64,cursor:Option<&str>)->AResult<Value>{
+        self.conversations_with_pins(room,viewer,limit,cursor,false)
+    }
+    pub(crate) fn conversations_with_pins(&self,room:&str,viewer:&str,limit:i64,cursor:Option<&str>,include_pins:bool)->AResult<Value>{
         let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
         self.ensure_member(room,viewer)?;
         let limit=limit.clamp(1,100);
@@ -207,9 +210,12 @@ impl Engine {
         let message_after=message_after.max(group_last);
         let inbox_after:i64=tx.query_row("SELECT max(coalesce((SELECT max(id) FROM coordination_inbox WHERE room_id=?1 AND sender_id=?2),0),
             coalesce((SELECT max(id) FROM coordination_inbox WHERE room_id=?1 AND recipient_id=?2),0))",params![room,viewer],|r|r.get(0)).map_err(db_err)?;
+        let pins=if include_pins&&cursor.is_none(){Some(self.personal_pins_current(room,viewer)?)}else{None};
         tx.commit().map_err(db_err)?;
-        Ok(json!({"room_id":room,"viewer_id":viewer,"room":room_summary,"items":items,"next_cursor":next,
-            "groups":group_info["groups"],"snapshot":{"message_after":message_after,"inbox_after":inbox_after}}))
+        let mut result=json!({"room_id":room,"viewer_id":viewer,"room":room_summary,"items":items,"next_cursor":next,
+            "groups":group_info["groups"],"snapshot":{"message_after":message_after,"inbox_after":inbox_after}});
+        if let Some(pins)=pins{result["personal_pins"]=pins;}
+        Ok(result)
     }
     /// Literal text search over the same current ordinary conversation scope.
     /// Never enumerate or activate group schema in a database without groups.
