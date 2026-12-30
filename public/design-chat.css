@@ -929,3 +929,12 @@ html[data-om-design] #app #moot-reply .moot-check-reply{min-width:44px;min-heigh
  #modal-root .modal:has(.moot-message-info) .modal-head h2{font-size:1rem}
  #modal-root .moot-message-info{gap:4px}
 }
+
+/* Comparable contact names and their tags stay legible in group grant review. */
+#moot-group-editor .moot-contact-check strong{font-weight:600;overflow-wrap:anywhere;}
+#moot-group-editor .moot-picker-tag{overflow-wrap:anywhere;}
+@media(max-height:430px){
+  #moot-group-editor .moot-contact-checks{max-height:min(174px,50dvh);}
+  #moot-group-editor .moot-contact-check{padding-block:5px;gap:8px;}
+  #moot-group-editor .moot-picker-tag{white-space:normal;}
+}

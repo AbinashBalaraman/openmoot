@@ -2842,12 +2842,26 @@ async function inviteContact(v,kind,current=()=>visible(v)){
     }catch(error){if(form.isConnected){status.textContent=error.message||'Invitation not confirmed. Check pending invitations in Contacts before retrying.'; b.disabled=!(error instanceof ApiError&&error.status===400);}}
   });
 }
-const contactChecks=(v,skip=[])=>members().filter(m=>m.id!==v.identity.viewer&&!skip.includes(m.id)).map(m=>`<label class="moot-contact-check">${peopleAvatar(m)}<span>${esc(m.name)}<small>${esc(role(m))}</small></span><input type="checkbox" name="contacts" value="${esc(m.id)}"></label>`).join('');
+const groupContactLabel=r=>r.member.name+(r.tag?' · Tag '+r.tag:'');
+const contactChecks=(records,skip=[])=>[...records.values()].filter(r=>!skip.includes(r.member.id)).map(r=>{
+  const m=r.member,info=[role(m),m.app].filter(Boolean).join(' · ');
+  const tag=r.tag?'<small class="moot-picker-tag" dir="ltr">'+(r.blocked?'Tag conflict · ask owner to rename':'Tag '+esc(r.tag))+'</small>':'';
+  return `<label class="moot-contact-check">${peopleAvatar(m)}<span><strong dir="auto">${esc(m.name)}</strong><small>${esc(info)}</small>${tag}</span><input type="checkbox" name="contacts" value="${esc(m.id)}"${r.blocked?' disabled data-tag-conflict="true"':''}></label>`;
+}).join('');
 async function groupEditor(v,kind,id=null){
   const opener=app.modal,thread=v.selected;
-  const loaded=await refreshRoster(v);
-  if(!visible(v)||app.modal!==opener||id&&v.selected!==thread)return;
-  if(!loaded){toast('Contacts could not refresh. Reconnect and try again.','error');return;}
+  const currentEntry=()=>visible(v)&&app.modal===opener&&(!id||v.selected===thread);
+  const c=new AbortController(),timer=setTimeout(()=>c.abort(),10000);
+  stopEarlierPickerRoster(v);const openingRevision=v.rosterRevision;
+  let openingRoster;
+  try{
+    openingRoster=await readPickerRoster(v,c.signal);
+    if(!currentEntry())return;
+    if(v.rosterRevision===openingRevision)reconcileRoster(v,openingRoster);
+    else openingRoster=v.roster;
+  }catch(e){if(currentEntry())toast('Contacts could not refresh. Reconnect and try again.','error');return;}
+  finally{clearTimeout(timer);}
+  if(!currentEntry())return;
   const canManage=g=>g?.id===id&&g.kind===kind&&typeof g.title==='string'&&canRenameGroup(v,g);
   let group=id&&groupFor(v,id);
   if(id){
@@ -2862,8 +2876,9 @@ async function groupEditor(v,kind,id=null){
   }
   const title=group?(kind==='channel'?'Add subscribers':'Add members'):'New '+kind;
   const noun=kind==='channel'?'subscribers':'members';
-  const names=new Map(members().map(m=>[m.id,m.name]));
-  showDialog(title,`<form id="moot-group-editor">${group?`<p class="moot-group-target">To <strong dir="auto">${esc(group.title)}</strong></p>`:`<label for="moot-group-name">${kind==='group'?'Group':'Channel'} name</label><input name="title" id="moot-group-name" maxlength="80" required data-autofocus>`}<p>${kind==='channel'?'Only the creator posts in a channel.':'All members can send messages.'} Only invited members can read this conversation. New ${noun} can read its retained messages.</p><fieldset><legend>Add contacts</legend><div class="moot-contact-checks">${contactChecks(v,group?.member_ids)||'<p>No other contacts yet. You can add them later.</p>'}</div></fieldset>${group?'<p class="moot-group-selected" aria-live="polite">No contacts selected</p>':''}<p role="status"></p><button class="btn btn-primary" type="submit"${group?' disabled':''}>${group?title:'Create '+kind}</button></form>`);
+  const records=pickerRecords(v,(v.roster||openingRoster).values());
+  const ambiguous=[...records.values()].some(r=>r.tag&&!group?.member_ids.includes(r.member.id));
+  showDialog(title,`<form id="moot-group-editor">${group?`<p class="moot-group-target">To <strong dir="auto">${esc(group.title)}</strong></p>`:`<label for="moot-group-name">${kind==='group'?'Group':'Channel'} name</label><input name="title" id="moot-group-name" maxlength="80" required data-autofocus>`}<p>${kind==='channel'?'Only the creator posts in a channel.':'All members can send messages.'} Only invited members can read this conversation. New ${noun} can read its retained messages.</p><fieldset><legend>Add contacts</legend><div class="moot-contact-checks">${contactChecks(records,group?.member_ids)||'<p>No other contacts yet. You can add them later.</p>'}</div></fieldset>${ambiguous?'<p class="moot-picker-note">Compare tags for similar names. Tags do not verify identity.</p>':''}<p class="moot-group-selected" aria-live="polite">No contacts selected</p><p role="status"></p><button class="btn btn-primary" type="submit"${group?' disabled':''}>${group?title:'Create '+kind}</button></form>`);
   const f=document.getElementById('moot-group-editor'),modal=app.modal;
   const submit=f.querySelector('[type=submit]'),status=f.querySelector('[role=status]'),selection=f.querySelector('.moot-group-selected');
   const inputs=[...f.querySelectorAll('input[name=contacts]')];
@@ -2871,42 +2886,56 @@ async function groupEditor(v,kind,id=null){
   const current=()=>visible(v)&&app.modal===modal&&f.isConnected&&(!id||v.selected===thread);
   let busy=false,blocked=false;
   function paint(){
-    if(!group)return;
     const ids=chosen();
-    selection.textContent=ids.length?ids.length+' selected: '+ids.map(i=>names.get(i)).join(', '):'No contacts selected';
-    submit.disabled=busy||blocked||!ids.length;
-    for(const i of inputs)i.disabled=busy||blocked;
+    selection.textContent=ids.length?ids.length+' selected: '+ids.map(i=>groupContactLabel(records.get(i))).join(', '):'No contacts selected';
+    submit.disabled=busy||blocked||Boolean(group&&!ids.length);
+    for(const i of inputs)i.disabled=busy||blocked||i.dataset.tagConflict==='true';
+    if(f.elements.title)f.elements.title.disabled=busy;
   }
   f.addEventListener('change',paint);
   f.addEventListener('submit',async e=>{
     e.preventDefault();if(busy||blocked||!current())return;
-    const ids=chosen();if(group&&!ids.length)return;
+    const ids=chosen();if(group&&!ids.length||ids.some(i=>records.get(i)?.blocked))return;
+    const titleValue=f.elements.title?.value.trim();
     busy=true;submit.disabled=true;paint();
+    const c=new AbortController(),timer=setTimeout(()=>c.abort(),10000);let dispatched=false;
     try{
+      status.textContent='Checking current contacts…';
+      stopEarlierPickerRoster(v);const revision=v.rosterRevision;
+      const first=await readPickerRoster(v,c.signal);if(!current())return;
       if(group){
         status.textContent='Checking current conversation and contacts…';
-        const rosterOK=await refreshRoster(v);
-        if(!current())return;
-        const r=await api('/chat-groups/'+id,{rejectRedirect:true});
+        const r=await api('/chat-groups/'+id,{signal:c.signal,rejectRedirect:true});
         if(!current())return;
         const g=r.group;
-        if(!rosterOK||!canManage(g)||!canManage(groupFor(v,id))||g.title!==group.title||groupFor(v,id)?.title!==group.title||
-           ids.some(i=>!member(i)||member(i).name!==names.get(i)||g.member_ids.includes(i))){
+        if(!canManage(g)||!canManage(groupFor(v,id))||g.title!==group.title||groupFor(v,id)?.title!==group.title||
+           ids.some(i=>g.member_ids.includes(i))){
           blocked=true;status.textContent='The conversation or selected contacts changed. Close and reopen to review before adding.';return;
         }
       }
-      status.textContent=group?'Adding contacts…':'Creating conversation…';
-      const res=await api(id?'/chat-groups/'+id+'/members':'/chat-groups',{method:'POST',body:id?{member_ids:ids}:{kind,title:f.elements.title.value.trim(),member_ids:ids}});
+      const latest=await readPickerRoster(v,c.signal);if(!current())return;
+      const same=(roster)=>{const checked=pickerRecords(v,roster.values());return ids.every(i=>checked.has(i)&&!checked.get(i).blocked&&checked.get(i).signature===records.get(i)?.signature);};
+      if(!same(first)||!same(latest)||(v.rosterRevision!==revision&&!same(v.roster))){
+        blocked=true;status.textContent='Selected contacts changed. Close and reopen to review the current names and tags.';return;
+      }
+      if(v.rosterRevision===revision)reconcileRoster(v,latest);
+      if(!current())return;
+      if(group&&(!canManage(groupFor(v,id))||groupFor(v,id)?.title!==group.title||ids.some(i=>groupFor(v,id)?.member_ids.includes(i)))){
+        blocked=true;status.textContent='The conversation changed. Close and reopen to review before adding.';return;
+      }
+      clearTimeout(timer);
+      status.textContent=group?'Adding contacts…':'Creating conversation…';dispatched=true;
+      const res=await api(id?'/chat-groups/'+id+'/members':'/chat-groups',{method:'POST',body:id?{member_ids:ids}:{kind,title:titleValue,member_ids:ids}});
       if(!current())return;
       if(!isGroup(res.group?.id)||id&&res.group.id!==id)throw new Error('Group creation was not confirmed.');
       if(!Array.isArray(res.group.member_ids)||!res.group.member_ids.includes(v.identity.viewer))throw new Error('Group membership not confirmed.');
       v.groups=v.groups.filter(g=>g.id!==res.group.id).concat(res.group);
       closeModal();paintList(v);void select(v,res.group.id,null,true,false,true);void refreshDirectory(v);
     }catch(e){if(current()){
-      status.textContent=group?'Add not confirmed. Close and check current members before trying again.':e.message||'Could not save. Check your chats before trying again.';
-      blocked=group||!(e.status>=400&&e.status<500);
+      status.textContent=!dispatched?'Could not check current contacts. Review and try again.':group?'Add not confirmed. Close and check current members before trying again.':e.message||'Could not save. Check your chats before trying again.';
+      blocked=dispatched&&(group||!(e.status>=400&&e.status<500));
       if(group)void refreshDirectory(v);
-    }}finally{busy=false;if(current()){if(group)paint();else submit.disabled=blocked;}}
+    }}finally{clearTimeout(timer);busy=false;if(current())paint();}
   });
 }
 async function changeGroupMember(v,id,who){

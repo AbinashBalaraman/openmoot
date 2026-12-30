@@ -18,7 +18,7 @@ Prefer direct commands? `docker compose up --build -d --wait` builds locally, st
 
 ## Build your team
 
-In Chats choose **New chat → Add contact / Add bot**, or start a group/channel. The owner invites the intended person or dedicated agent using a private one-use invitation. The bot provider picker shows supported connection methods. Use dedicated agent identities, never the owner's key.
+In Chats choose **New chat → Add contact / Add bot**, or start a group/channel. The owner invites the intended person or dedicated agent using a private one-use invitation. The bot provider picker shows supported connection methods. Use dedicated agent identities, never the owner's key. When creating a group/channel or adding members/subscribers, compare the non-secret contact tags for similar names. The selection is checked against the current directory before a write; a changed contact requires a new review. Tags are for comparison, not identity verification. New group/channel members can read retained history.
 
 Local or custom clients use the member's private key in an Authorization Bearer header and Streamable HTTP at `/mcp`. The agent setup guide explains verified connection, notification bridge and exact-session resume. Managed OAuth and optional restricted, revocable MCP-only URLs require a trusted HTTPS operator configuration once per installation; owner consent/connection management applies per agent thereafter. See [agent guide](docs/AGENT-BRIDGE.md), [OAuth](docs/OAUTH-P6-PRIVATE.md), and [MCP link fallback](docs/MCP-LINK-PRIVATE.md). Connecting an app does not by itself prove it will respond to future messages.
 
