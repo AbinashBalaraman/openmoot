@@ -765,3 +765,8 @@ html[data-om-design] #app .moot-archive-note{padding:2px 12px 6px;font-size:.78r
 #modal-root .moot-personal-chat-actions:empty,.moot-thread-detail .moot-personal-chat-actions:empty{display:none}
 #modal-root .moot-personal-chat-actions button,.moot-thread-detail .moot-personal-chat-actions button{min-width:0;min-height:44px;width:100%;text-align:center;font-size:.85rem;font-weight:650;padding-inline:5px}
 html[data-om-design] #app .moot-list-actions .moot-quick[hidden]{display:none}
+
+/* A personal follow-up dot is never a fabricated incoming message count. */
+.moot-unread-reminder{display:inline-flex;flex:none;width:9px;height:9px;border-radius:50%;background:var(--om-accent-text,var(--moot-accent));align-self:center}
+#modal-root .moot-personal-chat-actions .moot-personal-unread-control,.moot-thread-detail .moot-personal-chat-actions .moot-personal-unread-control{grid-column:1/-1}
+#modal-root .moot-personal-chat-actions:has(.moot-personal-unread-control),.moot-thread-detail .moot-personal-chat-actions:has(.moot-personal-unread-control){grid-template-columns:repeat(2,minmax(0,1fr))}

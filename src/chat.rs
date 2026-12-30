@@ -196,13 +196,31 @@ impl Engine {
         self.conversations_personal_view(room,viewer,limit,cursor,include_pins,None)
     }
     pub(crate) fn conversations_personal_view(&self,room:&str,viewer:&str,limit:i64,cursor:Option<&str>,include_pins:bool,archive_mode:Option<&str>)->AResult<Value>{
+        self.conversations_personal_filtered(room,viewer,limit,cursor,include_pins,archive_mode,None)
+    }
+    pub(crate) fn conversations_personal_filtered(&self,room:&str,viewer:&str,limit:i64,cursor:Option<&str>,include_pins:bool,archive_mode:Option<&str>,unread_mode:Option<&str>)->AResult<Value>{
         let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
         let actor=self.ensure_member(room,viewer)?;
         let limit=limit.clamp(1,100);
         let archived=archive_mode==Some("archived");
         let base=archive_mode.is_some()&&crate::personal_chat_archive::supported(&actor.kind)&&crate::personal_chat_archive::available(&tx).map_err(db_err)?.0;
-        let bound=if archived{cursor.map(parse_archive_cursor).transpose()?}else{cursor.map(parse_cursor).transpose()?};
-        let page=if archived{ARCHIVED_PAGE.to_string()}else if base{
+        let unread_flags=if unread_mode.is_some()&&crate::personal_chat_unread::supported(&actor.kind){crate::personal_chat_unread::available(&tx).map_err(db_err)?}else{(false,false)};
+        let cursor_prefix=match (archive_mode,unread_mode){(Some("archived"),Some("unread"))=>"vau",(Some("archived"),Some(_))=>"vam",(_,Some("unread"))=>"vmu",(_,Some(_))=>"vm",(_,None) if archived=>"va",_=>"v1"};
+        let bound=if unread_mode.is_some(){
+            cursor.map(|c|{let (n,id)=c.strip_prefix(cursor_prefix).and_then(|s|s.strip_prefix(':')).and_then(|s|s.split_once(':')).ok_or_else(||bad("Invalid personal conversation cursor."))?;
+                let n=n.parse::<i64>().ok().filter(|n|*n>=0).ok_or_else(||bad("Invalid personal conversation cursor."))?;
+                if !id.starts_with("dm:")||id.len()>256{return Err(bad("Invalid personal conversation cursor."))}Ok((n,id))}).transpose()?
+        }else if archived{cursor.map(parse_archive_cursor).transpose()?}else{cursor.map(parse_cursor).transpose()?};
+        let page=if unread_mode.is_some(){
+            // Filter before keyset LIMIT. Manual markers may exist on empty
+            // direct contacts; actual unread is determined by the same native
+            // incoming message boundary used in the ordinary summary.
+            let mark=if unread_flags.0{"EXISTS(SELECT 1 FROM personal_chat_unread u WHERE u.room_id=?1 AND u.viewer_id=?2 AND u.peer_id=ranked.peer_id)"}else{"0"};
+            let actual="EXISTS(SELECT 1 FROM messages u WHERE u.room_id=?1 AND u.conversation=ranked.conv AND u.deleted_at IS NULL AND u.author_id IS NOT ?2 AND u.id>max(coalesce((SELECT through_id FROM conversation_reads WHERE room_id=?1 AND member_id=?2 AND conversation=ranked.conv),0),(SELECT message_id FROM conversation_history_boundary WHERE singleton=1)))";
+            let archive=if base{if archived{"EXISTS(SELECT 1 FROM personal_chat_archives a WHERE a.room_id=?1 AND a.viewer_id=?2 AND a.peer_id=ranked.peer_id)"}else{"NOT EXISTS(SELECT 1 FROM personal_chat_archives a WHERE a.room_id=?1 AND a.viewer_id=?2 AND a.peer_id=ranked.peer_id)"}}else{"1"};
+            let visible=if unread_mode==Some("unread"){format!("({mark} OR {actual})")}else if archived{"1".into()}else{format!("(latest>0 OR {mark})")};
+            ARCHIVED_PAGE.replace("WHERE EXISTS(SELECT 1 FROM personal_chat_archives a WHERE a.room_id=?1 AND a.viewer_id=?2 AND a.peer_id=ranked.peer_id)",&format!("WHERE {archive} AND {visible}"))
+        }else if archived{ARCHIVED_PAGE.to_string()}else if base{
             // Apply the archive predicate before LIMIT/cursor, never after
             // paging the ordinary active list. Default legacy SQL is unchanged.
             PAGE.replace("WHERE latest IS NOT NULL","WHERE latest IS NOT NULL AND NOT EXISTS(SELECT 1 FROM personal_chat_archives a WHERE a.room_id=?1 AND a.viewer_id=?2 AND a.peer_id=ranked.peer_id)")
@@ -219,8 +237,12 @@ impl Engine {
         };
         let next=if items.len()>limit as usize {
             items.pop();
-            items.last().map(|i|format!("{}:{}:{}",if archived{"va"}else{"v1"},i["last_message"]["id"].as_i64().unwrap_or(0),i["id"].as_str().unwrap_or("")))
+            items.last().map(|i|format!("{}:{}:{}",cursor_prefix,i["last_message"]["id"].as_i64().unwrap_or(0),i["id"].as_str().unwrap_or("")))
         } else {None};
+        if unread_mode.is_some(){for row in &mut items{
+            let id=row["id"].as_str().unwrap_or("");
+            row["marked_unread"]=json!(crate::personal_chat_unread::present(&tx,room,viewer,id,unread_flags)?);
+        }}
         let room_summary=if cursor.is_none(){
             let title:String=tx.query_row("SELECT name FROM rooms WHERE id=?1",[room],|r|r.get(0)).map_err(db_err)?;
             let last=tx.query_row("SELECT id,author_id,substr(text,1,120),created_at FROM messages WHERE room_id=?1
@@ -241,14 +263,17 @@ impl Engine {
         let message_after=message_after.max(group_last);
         let inbox_after:i64=tx.query_row("SELECT max(coalesce((SELECT max(id) FROM coordination_inbox WHERE room_id=?1 AND sender_id=?2),0),
             coalesce((SELECT max(id) FROM coordination_inbox WHERE room_id=?1 AND recipient_id=?2),0))",params![room,viewer],|r|r.get(0)).map_err(db_err)?;
-        let pins=if include_pins&&cursor.is_none(){let mut pins=self.personal_pins_current(room,viewer)?;if archive_mode.is_some(){self.annotate_personal_pin_archives(room,viewer,&mut pins)?;}Some(pins)}else{None};
+        let pins=if include_pins&&cursor.is_none(){let mut pins=self.personal_pins_current(room,viewer)?;if archive_mode.is_some(){self.annotate_personal_pin_archives(room,viewer,&mut pins)?;}if unread_mode.is_some(){self.annotate_personal_pin_unread(room,viewer,&mut pins)?;}Some(pins)}else{None};
         let archive=if let Some(mode)=archive_mode.filter(|_|cursor.is_none()){Some(self.personal_archive_projection(room,viewer,mode)?)}else{None};
+        let personal_unread=if let Some(mode)=unread_mode.filter(|_|cursor.is_none()){Some(self.personal_unread_projection(room,viewer,mode)?)}else{None};
         tx.commit().map_err(db_err)?;
         let mut result=json!({"room_id":room,"viewer_id":viewer,"room":room_summary,"items":items,"next_cursor":next,
             "groups":group_info["groups"],"snapshot":{"message_after":message_after,"inbox_after":inbox_after}});
         if let Some(pins)=pins{result["personal_pins"]=pins;}
         if let Some(mode)=archive_mode{result["archive_mode"]=json!(mode);}
         if let Some(state)=archive{result["personal_archive"]=state;}
+        if let Some(mode)=unread_mode{result["unread_mode"]=json!(mode);}
+        if let Some(state)=personal_unread{result["personal_unread"]=state;}
         Ok(result)
     }
     /// Literal text search over the same current ordinary conversation scope.

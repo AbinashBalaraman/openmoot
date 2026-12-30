@@ -4,7 +4,7 @@ import { esc, dayKey, fmtDateLong, fmtDateNum, msgTime, leftLabel, avatarFor, re
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
-  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,
+  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
   drafts: new Map(), work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,rosterRevision:0,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
@@ -14,7 +14,7 @@ let view = blank();
 let hooks = {};
 export function configureChatPreview(options) { hooks = options; }
 export function resetChatPreview() {
-  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);
+  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);
   cancelInitialHistoryRetry(view.selected);
   if (mobileEntry()) history.replaceState(null,'');
   mobileNav=null;
@@ -264,7 +264,7 @@ function parsePersonalPins(v,value,optional=false){
   const ids=new Set();
   for(const row of value.items){
     const id=row?.id,kind=row?.kind;
-    if(typeof id!=='string'||ids.has(id)||!['room','dm','group','channel'].includes(kind)||row.archived_for_me!==undefined&&typeof row.archived_for_me!=='boolean')throw new Error('Unverified personal chat pin.');
+    if(typeof id!=='string'||ids.has(id)||!['room','dm','group','channel'].includes(kind)||row.archived_for_me!==undefined&&typeof row.archived_for_me!=='boolean'||row.marked_unread!==undefined&&typeof row.marked_unread!=='boolean')throw new Error('Unverified personal chat pin.');
     ids.add(id);
     if(kind==='dm'){
       const peer=row.peer?.id,last=row.last_message;
@@ -286,6 +286,7 @@ function applyPersonalPins(v,state){
   let archiveChanged=false;
   for(const row of v.personalPins.items)if(typeof row.archived_for_me==='boolean'&&personalArchived(v,row.id)!==row.archived_for_me){v.archiveKnown.set(row.id,row.archived_for_me);archiveChanged=true;}
   if(archiveChanged)v.archiveRevision++;
+  let unreadChanged=false;for(const row of v.personalPins.items)if(typeof row.marked_unread==='boolean'&&personalUnread(v,row.id)!==row.marked_unread){v.unreadKnown.set(row.id,row.marked_unread);unreadChanged=true;}if(unreadChanged)v.unreadRevision++;
   v.pinRevision++;
 }
 function parseArchiveProjection(v,value,mode){
@@ -308,8 +309,31 @@ function pruneArchiveKnown(v,kind,allowed){
   for(const id of v.archiveKnown.keys())if(kind==='dm'?id.startsWith('dm:')&&!allowed.has(id):isGroup(id)&&!allowed.has(id)){v.archiveKnown.delete(id);removed=true;}
   if(removed)v.archiveRevision++;
 }
+function personalUnread(v,id){return v.unreadKnown.has(id)?v.unreadKnown.get(id):null;}
+function parseUnreadProjection(v,r,mode){
+  if(r==null&&mode==='all')return {available:false,roomMarked:false,groups:new Set()};
+  if(r?.room_id!==app.state.room.id||r.viewer_id!==v.identity.viewer||r.mode!==mode||typeof r.available!=='boolean'||typeof r.room_marked_unread!=='boolean'||!Array.isArray(r.marked_group_ids)||r.marked_group_ids.length>200||r.marked_group_ids.some(id=>!isGroup(id))||new Set(r.marked_group_ids).size!==r.marked_group_ids.length||!r.available&&(r.room_marked_unread||r.marked_group_ids.length))throw new Error('Unverified unread reminders.');
+  return {available:r.available,roomMarked:r.room_marked_unread,groups:new Set(r.marked_group_ids)};
+}
+function applyUnreadProjection(v,state,rows){
+  v.unreadInfo=state;
+  if(state.available){v.unreadKnown.set('room',state.roomMarked);for(const g of v.groups)v.unreadKnown.set(g.id,state.groups.has(g.id));for(const row of rows)v.unreadKnown.set(row.id,row.marked_unread===true);}
+  v.unreadRevision++;
+}
+function pruneUnreadKnown(v,kind,allowed){
+  let removed=false;for(const id of v.unreadKnown.keys())if(kind==='dm'?id.startsWith('dm:')&&!allowed.has(id):isGroup(id)&&!allowed.has(id)){v.unreadKnown.delete(id);removed=true;}
+  if(removed)v.unreadRevision++;
+}
+function setDirectoryFilter(v,filter){
+  if(v.filter===filter)return;
+  const changed=(v.filter==='unread')!==(filter==='unread');v.filter=filter;
+  if(!changed){paintList(v);return;}
+  if(v.selected?.peer)v.selected.directorySummary=summaryFor(v,v.selected)||v.selected.directorySummary;
+  v.summary?.abort();v.summary=null;v.directoryQueued=v.moreQueued=false;v.archiveReady=false;v.directory=[];v.directoryDepth=DIRECTORY_STEP;v.next=null;v.error='';
+  v.root.querySelector('.moot-chat-list .moot-rows').scrollTop=0;paintList(v);void refreshDirectory(v);
+}
 function switchArchiveView(v){
-  if(!visible(v)||!v.archiveInfo?.available||v.archiveWrite||v.pinWrite)return;
+  if(!visible(v)||!v.archiveInfo?.available||v.archiveWrite||v.pinWrite||v.unreadWrite)return;
   const t=v.selected;if(t?.peer)t.directorySummary=summaryFor(v,t)||t.directorySummary;
   v.summary?.abort();v.summary=null;v.directoryQueued=v.moreQueued=false;
   v.archiveMode=v.archiveMode==='active'?'archived':'active';v.archiveReady=false;v.directory=[];v.directoryDepth=DIRECTORY_STEP;v.next=null;v.error='';v.query='';v.filter='all';
@@ -341,7 +365,7 @@ function paintList(v, { preserveScroll = false } = {}) {
     if (row.peer && !peer) return false;
     if(archiveAvailable&&(!v.archiveReady||personalArchived(v,row.id)!==archivedView))return false;
     return matches(peer?.name || row.title || '') &&
-      (v.filter==='all' || (v.filter==='unread' && row.unread) ||
+      (v.filter==='all' || (v.filter==='unread' && (row.unread||personalUnread(v,row.id)===true)) ||
        (v.filter==='groups' && ['group','room'].includes(row.kind)) || (v.filter==='channels' && row.kind==='channel'));
   });
   const focused = document.activeElement?.dataset?.conversation;
@@ -358,8 +382,9 @@ function paintList(v, { preserveScroll = false } = {}) {
     const snippet=isDraft?'<span class="moot-draft-label">Draft</span>':prefix+esc(text);
     const agent = peerId && role(peer)==='Agent';
     const unread=Number.isSafeInteger(row.unread)&&row.unread>0;
+    const marked=personalUnread(v,row.id)===true;
     return `<li><button type="button" data-chat-action="select" data-kind="${peerId?'direct':row.kind}" data-conversation="${esc(row.id)}" data-peer="${esc(peerId)}" ${v.selected?.id===row.id?'aria-current="true"':''}>
-      ${peerId?peopleAvatar(peer):conversationAvatar(row.kind)}<span class="moot-row-text"><span class="moot-row-title"><strong>${esc(name)}</strong>${agent?'<span class="moot-agent-label">Agent</span>':''}${pinOrder.has(row.id)?'<span class="moot-personal-pin-indicator" title="Pinned chat">'+personalPinGlyph+'<span class="visually-hidden">Pinned chat</span></span>':''}</span>
+      ${peerId?peopleAvatar(peer):conversationAvatar(row.kind)}<span class="moot-row-text"><span class="moot-row-title"><strong>${esc(name)}</strong>${agent?'<span class="moot-agent-label">Agent</span>':''}${pinOrder.has(row.id)?'<span class="moot-personal-pin-indicator" title="Pinned chat">'+personalPinGlyph+'<span class="visually-hidden">Pinned chat</span></span>':''}${marked?'<span class="moot-unread-reminder" title="Marked unread for you"><span class="visually-hidden">Marked unread for you</span></span>':''}</span>
       <small>${snippet}</small></span>
       <span class="moot-row-meta">${row.last_message?.created_at ? '<time datetime="'+esc(row.last_message.created_at)+'">'+esc(msgTime(row.last_message.created_at))+'</time>':''}
       ${unread?'<span class="moot-unread">'+esc(row.unread)+'<span class="visually-hidden"> unread</span></span>':''}</span>
@@ -390,6 +415,7 @@ function reconcileRoster(v, roster) {
   v.roster = roster;v.rosterRevision++;
   prunePersonalPins(v,'dm',new Set(roster.keys()));
   pruneArchiveKnown(v,'dm',new Set([...roster.keys()].filter(id=>id!==v.identity.viewer).map(id=>chatId(v.identity.viewer,id))));
+  pruneUnreadKnown(v,'dm',new Set([...roster.keys()].filter(id=>id!==v.identity.viewer).map(id=>chatId(v.identity.viewer,id))));
   for(const [id,entry] of v.voicePositions)if(entry.conversation!=='room'&&!allowed.has(entry.conversation))v.voicePositions.delete(id);
   v.directory = v.directory.filter(row => allowed.has(row.id));
   for (const cache of [v.drafts,v.positions]) {
@@ -464,7 +490,7 @@ async function refreshDirectory(v, more = false) {
     else v.directoryQueued = true;
     return;
   }
-  const controller = new AbortController(),pinRevision=v.pinRevision,archiveRevision=v.archiveRevision,archiveMode=v.archiveMode;
+  const controller = new AbortController(),pinRevision=v.pinRevision,archiveRevision=v.archiveRevision,archiveMode=v.archiveMode,unreadRevision=v.unreadRevision,unreadMode=v.filter==='unread'?'unread':'all';
   v.summary = controller;
   try {
     const depth = v.directoryDepth + (more ? DIRECTORY_STEP : 0);
@@ -472,15 +498,16 @@ async function refreshDirectory(v, more = false) {
     let head, cursor = null;
     for (let i=0; i<Math.ceil(depth/DIRECTORY_BATCH)+2; i++) {
       const limit = Math.min(DIRECTORY_BATCH,depth - ordered.size);
-      const r = await api('/conversations?limit='+limit+'&archive='+archiveMode+(cursor ? '&cursor='+encodeURIComponent(cursor):'&personal_pins=1'),
+      const r = await api('/conversations?limit='+limit+'&archive='+archiveMode+'&unread_view='+unreadMode+(cursor ? '&cursor='+encodeURIComponent(cursor):'&personal_pins=1'),
         {signal:controller.signal,rejectRedirect:true});
       if (!visible(v) || controller.signal.aborted) return;
       if ((r.room_code && r.room_code!==v.identity.room) || (app.state.room.id && r.room_id!==app.state.room.id) ||
-          r.viewer_id!==v.identity.viewer || (r.archive_mode!==undefined&&r.archive_mode!==archiveMode) || !Array.isArray(r.items) || r.items.length>limit ||
+          r.viewer_id!==v.identity.viewer || (r.archive_mode!==undefined&&r.archive_mode!==archiveMode) || (r.unread_mode!==undefined&&r.unread_mode!==unreadMode) || !Array.isArray(r.items) || r.items.length>limit ||
           (r.next_cursor!=null && (typeof r.next_cursor!=='string' || !r.next_cursor || seen.has(r.next_cursor) || !r.items.length)))
         throw new Error('Unverified conversation list.');
       head ??= r;
       for (const item of r.items) {
+        if(r.unread_mode!==undefined&&typeof item.marked_unread!=='boolean')throw new Error('Unverified unread reminder.');
         const peer = item.peer?.id;
         if (peer && peer!==v.identity.viewer && item.id===chatId(v.identity.viewer,peer) && !ordered.has(item.id))
           ordered.set(item.id,item);
@@ -489,7 +516,7 @@ async function refreshDirectory(v, more = false) {
       if (!cursor || ordered.size>=depth) break;
       seen.add(cursor);
     }
-    const pins=parsePersonalPins(v,head.personal_pins,true),archive=parseArchiveProjection(v,head.personal_archive,archiveMode);
+    const pins=parsePersonalPins(v,head.personal_pins,true),archive=parseArchiveProjection(v,head.personal_archive,archiveMode),unread=parseUnreadProjection(v,head.personal_unread,unreadMode);
     if (!v.roster || [...ordered.values(),...pins.items.filter(item=>item.kind==='dm')].some(item => !member(item.peer.id))) await refreshRoster(v);
     if (!visible(v) || controller.signal.aborted) return;
     if (head.room?.id === 'room') v.room = head.room;
@@ -502,8 +529,10 @@ async function refreshDirectory(v, more = false) {
     v.groups=g.groups;
     prunePersonalPins(v,'group',new Set(g.groups.map(x=>x.id)));
     pruneArchiveKnown(v,'group',new Set(g.groups.map(x=>x.id)));
+    pruneUnreadKnown(v,'group',new Set(g.groups.map(x=>x.id)));
     if(v.archiveRevision===archiveRevision)applyArchiveProjection(v,archive,v.directory);
     else v.directoryQueued=true;
+    if(v.unreadRevision===unreadRevision)applyUnreadProjection(v,unread,v.directory);else v.directoryQueued=true;
     if(v.pinRevision===pinRevision)applyPersonalPins(v,pins);
     v.globalSearchDialog?.prune('group',new Set(g.groups.map(x=>x.id)));
     for(const [id,entry] of v.voicePositions)if(isGroup(entry.conversation)&&!groupFor(v,entry.conversation))v.voicePositions.delete(id);
@@ -2544,17 +2573,17 @@ function canRenameGroup(v,g){
 function personalPinControl(v,t){
   if(!v.personalPins?.available)return '';
   const pinned=personalPinned(v,t.id);
-  return button('personal-chat-pin',pinned?'Unpin chat for me':'Pin chat for me','class="btn btn-soft moot-personal-pin-control" title="Only changes your Chats list" data-conversation="'+esc(t.id)+'" data-active="'+String(!pinned)+'"'+(v.pinWrite||v.archiveWrite?' disabled':''));
+  return button('personal-chat-pin',pinned?'Unpin chat for me':'Pin chat for me','class="btn btn-soft moot-personal-pin-control" title="Only changes your Chats list" data-conversation="'+esc(t.id)+'" data-active="'+String(!pinned)+'"'+(v.pinWrite||v.archiveWrite||v.unreadWrite?' disabled':''));
 }
 async function changePersonalPin(v,t,el){
-  if(!active(v,t)||!v.personalPins?.available||v.pinWrite||v.archiveWrite||el.dataset.conversation!==t.id||!['true','false'].includes(el.dataset.active))return;
+  if(!active(v,t)||!v.personalPins?.available||v.pinWrite||v.archiveWrite||v.unreadWrite||el.dataset.conversation!==t.id||!['true','false'].includes(el.dataset.active))return;
   if(navigator.onLine===false){toast('Reconnect before changing your pinned chats.','error');return;}
   const id=t.id,desired=el.dataset.active==='true',op={controller:new AbortController(),timer:null},revision=v.pinRevision;
-  v.pinWrite=op;el.disabled=true;
+  v.pinWrite=op;el.disabled=true;updateArchiveButtons(v);updateUnreadButtons(v);
   const current=()=>visible(v)&&v.pinWrite===op;
   const arm=()=>{clearTimeout(op.timer);op.controller=new AbortController();op.timer=setTimeout(()=>op.controller.abort(),10000);return op.controller.signal;};
   async function checkCurrent(){
-    const before=v.pinRevision,r=await api('/conversations/pins?archive_status=1',{signal:arm(),rejectRedirect:true});
+    const before=v.pinRevision,r=await api('/conversations/pins?archive_status=1&unread_status=1',{signal:arm(),rejectRedirect:true});
     if(!current())return false;
     const state=parsePersonalPins(v,r);
     if(v.pinRevision===before)applyPersonalPins(v,state);
@@ -2567,7 +2596,7 @@ async function changePersonalPin(v,t,el){
     if(v.selected===t)for(const button of document.querySelectorAll('.moot-personal-pin-control'))if(button.dataset.conversation===id){const pinned=personalPinned(v,id);button.textContent=pinned?'Unpin chat for me':'Pin chat for me';button.dataset.active=String(!pinned);}
   }
   try{
-    const r=await api('/conversations/pins?archive_status=1',{method:'PATCH',body:{conversation:id,active:desired},signal:arm(),rejectRedirect:true});
+    const r=await api('/conversations/pins?archive_status=1&unread_status=1',{method:'PATCH',body:{conversation:id,active:desired},signal:arm(),rejectRedirect:true});
     if(!current())return;
     const state=parsePersonalPins(v,r);
     if(!state.available||r.conversation!==id||r.active!==desired||state.items.some(p=>p.id===id)!==desired)throw new Error('Unverified personal pin receipt.');
@@ -2591,20 +2620,20 @@ async function changePersonalPin(v,t,el){
     clearTimeout(op.timer);if(v.pinWrite===op){
       v.pinWrite=null;
       if(visible(v))for(const button of document.querySelectorAll('.moot-personal-pin-control'))if(button.dataset.conversation===v.selected?.id){const pinned=personalPinned(v,button.dataset.conversation);button.textContent=pinned?'Unpin chat for me':'Pin chat for me';button.dataset.active=String(!pinned);button.disabled=false;}
-      updateArchiveButtons(v);
+      updateArchiveButtons(v);updateUnreadButtons(v);
     }
   }
 }
 function archiveControl(v,t){
   if(!v.archiveInfo?.available)return '';
-  const archived=personalArchived(v,t.id),busy=Boolean(v.archiveWrite||v.pinWrite);
+  const archived=personalArchived(v,t.id),busy=Boolean(v.archiveWrite||v.pinWrite||v.unreadWrite);
   return button('personal-chat-archive',archived==null?'Check archive':archived?'Unarchive chat':'Archive chat','class="btn btn-soft moot-personal-archive-control" title="Personal archive; history and pins are kept" data-conversation="'+esc(t.id)+'" data-archived="'+(archived==null?'unknown':String(!archived))+'"'+(busy?' disabled':''));
 }
 function updateArchiveButtons(v){
   if(!visible(v)||!v.selected)return;
-  const id=v.selected.id,archived=personalArchived(v,id),busy=Boolean(v.archiveWrite||v.pinWrite||v.archiveRead?.id===id);
+  const id=v.selected.id,archived=personalArchived(v,id),busy=Boolean(v.archiveWrite||v.pinWrite||v.unreadWrite||v.archiveRead?.id===id);
   for(const el of document.querySelectorAll('.moot-personal-archive-control'))if(el.dataset.conversation===id){el.textContent=busy&&v.archiveRead?.id===id?'Checking archive…':archived==null?'Check archive':archived?'Unarchive chat':'Archive chat';el.dataset.archived=archived==null?'unknown':String(!archived);el.disabled=busy;}
-  for(const el of document.querySelectorAll('.moot-personal-pin-control'))if(el.dataset.conversation===id)el.disabled=Boolean(v.archiveWrite||v.pinWrite);
+  for(const el of document.querySelectorAll('.moot-personal-pin-control'))if(el.dataset.conversation===id)el.disabled=Boolean(v.archiveWrite||v.pinWrite||v.unreadWrite);
 }
 function parseExactArchive(v,r,id){
   if(r?.room_id!==app.state.room.id||r.viewer_id!==v.identity.viewer||r.conversation!==id||r.available!==true||typeof r.archived!=='boolean')throw new Error('Unverified personal archive state.');
@@ -2629,12 +2658,12 @@ async function checkArchiveStatus(v,t){
   finally{clearTimeout(op.timer);if(v.archiveRead===op){v.archiveRead=null;updateArchiveButtons(v);}}
 }
 async function changePersonalArchive(v,t,el){
-  if(!active(v,t)||!v.archiveInfo?.available||v.archiveWrite||v.pinWrite||el.dataset.conversation!==t.id)return;
+  if(!active(v,t)||!v.archiveInfo?.available||v.archiveWrite||v.pinWrite||v.unreadWrite||el.dataset.conversation!==t.id)return;
   if(el.dataset.archived==='unknown'){void checkArchiveStatus(v,t);return;}
   if(!['true','false'].includes(el.dataset.archived))return;
   if(navigator.onLine===false){toast('Reconnect before changing your archived chats.','error');return;}
   const id=t.id,desired=el.dataset.archived==='true',op={controller:new AbortController(),timer:null},revision=v.archiveRevision;
-  v.archiveWrite=op;updateArchiveButtons(v);
+  v.archiveWrite=op;updateArchiveButtons(v);updateUnreadButtons(v);
   const current=()=>visible(v)&&v.archiveWrite===op;
   const arm=()=>{clearTimeout(op.timer);op.controller=new AbortController();op.timer=setTimeout(()=>op.controller.abort(),10000);return op.controller.signal;};
   async function checkCurrent(){
@@ -2660,15 +2689,82 @@ async function changePersonalArchive(v,t,el){
     if(!current())return;handleError(e);if(!current())return;
     if(e instanceof ApiError&&[400,403,404,409].includes(e.status))toast(e.message,'error');
     else{try{const matches=await checkCurrent();if(current()){repaint();toast(matches?'Your current archive matches the requested change.':'Archive change not confirmed. Check Chats before trying again.',matches?'ok':'error');}}catch(error){if(current()){handleError(error);if(current())toast('Archive change not confirmed. Reconnect and check Chats.','error');}}}
-  }finally{clearTimeout(op.timer);if(v.archiveWrite===op){v.archiveWrite=null;updateArchiveButtons(v);}}
+  }finally{clearTimeout(op.timer);if(v.archiveWrite===op){v.archiveWrite=null;updateArchiveButtons(v);updateUnreadButtons(v);}}
+}
+function unreadControl(v,t){
+  if(!v.unreadInfo?.available)return '';
+  const marked=personalUnread(v,t.id),busy=Boolean(v.unreadWrite||v.pinWrite||v.archiveWrite);
+  return button('personal-chat-unread',marked==null?'Check unread reminder':marked?'Clear unread reminder':'Mark unread','class="btn btn-soft moot-personal-unread-control" title="Personal follow-up reminder; never changes incoming read count" data-conversation="'+esc(t.id)+'" data-marked="'+(marked==null?'unknown':String(!marked))+'"'+(busy?' disabled':''));
+}
+function updateUnreadButtons(v){
+  if(!visible(v)||!v.selected)return;
+  const id=v.selected.id,marked=personalUnread(v,id),busy=Boolean(v.unreadWrite||v.pinWrite||v.archiveWrite||v.unreadRead?.id===id);
+  for(const el of document.querySelectorAll('.moot-personal-unread-control'))if(el.dataset.conversation===id){el.textContent=busy&&v.unreadRead?.id===id?'Checking reminder…':marked==null?'Check unread reminder':marked?'Clear unread reminder':'Mark unread';el.dataset.marked=marked==null?'unknown':String(!marked);el.disabled=busy;}
+  for(const el of document.querySelectorAll('.moot-personal-pin-control'))if(el.dataset.conversation===id)el.disabled=Boolean(v.unreadWrite||v.pinWrite||v.archiveWrite);
+}
+function parseExactUnread(v,r,id){
+  if(r?.room_id!==app.state.room.id||r.viewer_id!==v.identity.viewer||r.conversation!==id||r.available!==true||typeof r.marked_unread!=='boolean')throw new Error('Unverified unread reminder.');
+  return r.marked_unread;
+}
+function applyExactUnread(v,id,marked){
+  v.unreadKnown.set(id,marked);v.unreadRevision++;
+  const pin=v.personalPins?.items.find(row=>row.id===id);
+  if(pin)pin.marked_unread=marked;
+  // An older pin projection may contain this chat even if the latest local
+  // pin list did not. Do not let it restore an earlier unread annotation.
+  v.pinRevision++;
+}
+async function checkUnreadStatus(v,t){
+  if(!active(v,t)||!v.unreadInfo?.available||v.unreadWrite||v.unreadRead?.id===t.id)return;
+  if(v.unreadRead){v.unreadRead.controller.abort();clearTimeout(v.unreadRead.timer);}
+  const id=t.id,op={id,controller:new AbortController(),timer:null},revision=v.unreadRevision;
+  v.unreadRead=op;op.timer=setTimeout(()=>op.controller.abort(),10000);updateUnreadButtons(v);
+  const current=()=>active(v,t)&&v.unreadRead===op;
+  try{const r=await api('/conversations/unread?conversation='+encodeURIComponent(id),{signal:op.controller.signal,rejectRedirect:true});if(current()&&v.unreadRevision===revision)applyExactUnread(v,id,parseExactUnread(v,r,id));}
+  catch(e){if(current()){handleError(e);if(current())toast('Could not check the unread reminder. Try again.','error');}}
+  finally{clearTimeout(op.timer);if(v.unreadRead===op){v.unreadRead=null;updateUnreadButtons(v);}}
+}
+async function changePersonalUnread(v,t,el){
+  if(!active(v,t)||!v.unreadInfo?.available||v.unreadWrite||v.pinWrite||v.archiveWrite||el.dataset.conversation!==t.id)return;
+  if(el.dataset.marked==='unknown'){void checkUnreadStatus(v,t);return;}
+  if(!['true','false'].includes(el.dataset.marked))return;
+  if(navigator.onLine===false){toast('Reconnect before changing your unread reminder.','error');return;}
+  const id=t.id,desired=el.dataset.marked==='true',op={controller:new AbortController(),timer:null},revision=v.unreadRevision;
+  v.unreadWrite=op;updateUnreadButtons(v);updateArchiveButtons(v);
+  const current=()=>visible(v)&&v.unreadWrite===op;
+  const arm=()=>{clearTimeout(op.timer);op.controller=new AbortController();op.timer=setTimeout(()=>op.controller.abort(),10000);return op.controller.signal;};
+  async function checkCurrent(){
+    const before=v.unreadRevision,r=await api('/conversations/unread?conversation='+encodeURIComponent(id),{signal:arm(),rejectRedirect:true});
+    if(!current())return false;
+    const marked=parseExactUnread(v,r,id);if(v.unreadRevision===before)applyExactUnread(v,id,marked);
+    return personalUnread(v,id)===desired;
+  }
+  function repaint(){
+    if(!current())return;
+    paintList(v,{preserveScroll:true});updateUnreadButtons(v);
+    // Refill the exact current page after a deliberate reminder change.
+    // An older held page cannot restore an earlier reminder or cursor.
+    v.summary?.abort();v.summary=null;v.directoryQueued=v.moreQueued=false;void refreshDirectory(v);
+  }
+  try{
+    const r=await api('/conversations/unread',{method:'PATCH',body:{conversation:id,marked_unread:desired},signal:arm(),rejectRedirect:true});
+    if(!current())return;
+    if(parseExactUnread(v,r,id)!==desired)throw new Error('Unverified unread reminder receipt.');
+    let matches;if(v.unreadRevision===revision){applyExactUnread(v,id,desired);matches=true;}else matches=await checkCurrent();
+    if(current()){repaint();toast(matches?(desired?'Marked unread for you until you clear it.':'Unread reminder cleared. Incoming unread messages are unchanged.'):'Unread reminder changed. Check your current list.',matches?'ok':'error');}
+  }catch(e){
+    if(!current())return;handleError(e);if(!current())return;
+    if(e instanceof ApiError&&[400,403,404,409].includes(e.status))toast(e.message,'error');
+    else{try{const matches=await checkCurrent();if(current()){repaint();toast(matches?'Your current unread reminder matches the requested change.':'Unread reminder change not confirmed. Check Chats before trying again.',matches?'ok':'error');}}catch(error){if(current()){handleError(error);if(current())toast('Unread reminder change not confirmed. Reconnect and check Chats.','error');}}}
+  }finally{clearTimeout(op.timer);if(v.unreadWrite===op){v.unreadWrite=null;updateUnreadButtons(v);updateArchiveButtons(v);}}
 }
 function detailBody(t) {
   const name=threadTitle(t);
   const appearance=button('goto','Appearance settings','data-tab="more"');
   const files=app.state?.chat_attachments_available===true?button('file-catalog','Photos &amp; files'):'';
-  const group=groupFor(view,t.id),personalControls='<div class="moot-personal-chat-actions">'+personalPinControl(view,t)+archiveControl(view,t)+'</div>';
+  const group=groupFor(view,t.id),personalControls='<div class="moot-personal-chat-actions">'+personalPinControl(view,t)+archiveControl(view,t)+(group?'':unreadControl(view,t))+'</div>';
   if(group) return personalControls+'<div class="moot-group-overview"><strong>'+esc(groupScopeLabel(group))+'</strong><p>'+esc(group.archived?'Read-only: the creator is no longer in this workspace.':group.kind==='channel'?'Only the creator can post.':'All members can send messages.')+'</p><p>Only members can read here. New members can read retained history. Messages are stored on this server, not end-to-end encrypted.</p></div>'+
-    (canRenameGroup(view,group)?button('rename-group',group.kind==='channel'?'Rename channel':'Rename group','class="btn btn-soft moot-group-rename"'):'')+
+    (canRenameGroup(view,group)?button('rename-group',group.kind==='channel'?'Rename channel':'Rename group','class="btn btn-soft moot-group-rename"'):'')+'<div class="moot-personal-chat-actions">'+unreadControl(view,t)+'</div>'+
     '<ul class="moot-group-members">'+group.members.map(m=>'<li>'+peopleAvatar(m)+'<span class="moot-group-member-name"><strong dir="auto">'+esc(m.name)+'</strong><small>'+esc(m.id===group.creator_id?'Creator':group.kind==='channel'?'Subscriber':'Member')+'</small></span>'+((group.can_manage&&m.id!==view.identity.viewer)?button('group-remove','Remove','data-id="'+esc(group.id)+'" data-member="'+esc(m.id)+'" aria-label="Remove '+esc(m.name)+'"'):'')+'</li>').join('')+'</ul>'+
     (group.can_manage?button('group-add',group.kind==='channel'?'Add subscribers':'Add members','data-id="'+esc(group.id)+'"'):'')+
     (!group.can_manage?button('group-remove','Leave '+esc(group.kind),'data-id="'+esc(group.id)+'" data-member="'+esc(view.identity.viewer)+'"'):'')+
@@ -2727,6 +2823,7 @@ function closeDetails(v,t) {
 function threadInfo(v,t){
   showDialog(t.peer||isGroup(t.id)?threadTitle(t):'Room information',detailBody(t));
   if(v.archiveInfo?.available&&(personalArchived(v,t.id)==null||t.peer&&!v.directory.some(row=>row.id===t.id)&&!personalPinned(v,t.id)))void checkArchiveStatus(v,t);
+  if(v.unreadInfo?.available&&(personalUnread(v,t.id)==null||t.peer&&!v.directory.some(row=>row.id===t.id)&&!personalPinned(v,t.id)))void checkUnreadStatus(v,t);
 }
 // Match Rust str::trim and scalar-count validation used by native group titles.
 function groupNameInput(value){
@@ -3653,7 +3750,7 @@ export function chatPreviewAction(e){
       }
       break;
     }
-    case 'filter': v.filter=el.dataset.filter;paintList(v);break;
+    case 'filter':setDirectoryFilter(v,el.dataset.filter);break;
     case 'clear-search': v.query='';v.root.querySelector('#moot-list-query').value='';paintList(v);v.root.querySelector('#moot-list-query').focus();break;
     case 'select': void select(v,el.dataset.conversation,el.dataset.peer||null,true,false,true);break;
     case 'choose': void chooseMemberPicker(v,el);break;
@@ -3673,6 +3770,7 @@ export function chatPreviewAction(e){
     case 'details': if(t)threadInfo(v,t);break;
     case 'personal-chat-pin': if(t)void changePersonalPin(v,t,el);break;
     case 'personal-chat-archive': if(t)void changePersonalArchive(v,t,el);break;
+    case 'personal-chat-unread':if(t)void changePersonalUnread(v,t,el);break;
     case 'archive-view': switchArchiveView(v);break;
     case 'agent-notification-status': if(t)void checkAgentNotifications(v,t,el);break;
     case 'copy-agent-server-url': if(t)void copyAgentServerUrl(v,t,el);break;
@@ -4046,7 +4144,7 @@ export function pauseChatPreview() {
   view.summary=null; view.directoryQueued=view.moreQueued=false;
   view.rosterRequest?.controller.abort(); view.rosterRequest=null;
   view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);
-  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);
+  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);
   const picker=view.memberPicker;
   if(picker?.controller){
     picker.controller.abort();picker.controller=null;picker.checking=false;picker.failed=!picker.ready;
