@@ -169,6 +169,9 @@ def address_message(message, viewer, roster, group_policy="all"):
     folded = body.casefold()
     for match in re.finditer(r"(?<![\w@])@", folded):
         tail = folded[match.end():]
+        # Reserve the exact existing stable token syntax, not a decoy name.
+        if re.match(r"\{m-[0-9a-f]{16}\}", tail):
+            continue
         candidates = [name for name in names if tail.startswith(name) and
                       (len(tail) == len(name) or not (tail[len(name)].isalnum() or tail[len(name)] == "_"))]
         if candidates and names[max(candidates, key=len)] == [viewer]:

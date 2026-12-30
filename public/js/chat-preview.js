@@ -5,7 +5,7 @@ const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
   roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
-  drafts: new Map(), work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,rosterRevision:0,
+  drafts: new Map(), work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,mentionPicker:null,mentionDismissed:null,rosterRevision:0,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
 const SEND_RETRY_MAX_AGE = 24 * 60 * 60 * 1000;
@@ -14,7 +14,7 @@ let view = blank();
 let hooks = {};
 export function configureChatPreview(options) { hooks = options; }
 export function resetChatPreview() {
-  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
+  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.mentionPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
   cancelInitialHistoryRetry(view.selected);
   if (mobileEntry()) history.replaceState(null,'');
   mobileNav=null;
@@ -157,6 +157,7 @@ export function mountChatPreview(root) {
           ${button('latest','Jump to latest','id="moot-jump" hidden')}
           ${button('resume-unread','Read from first unread','id="moot-resume-unread" hidden')}
           <div id="moot-reply" hidden></div>
+          <div id="moot-draft-tags" class="moot-draft-tags" hidden></div><div id="moot-mention-panel" class="moot-mention-panel" hidden aria-label="Mention suggestions"><div class="moot-mention-heading"><div><strong>Mention someone</strong><p id="moot-mention-status" role="status"></p></div><button type="button" id="moot-mention-dismiss" aria-label="Close mention suggestions">×</button></div><div id="moot-mention-options" role="listbox" aria-label="Contacts to mention"></div></div>
           <div id="moot-voice-recording" class="moot-voice-recording" hidden><span class="moot-voice-dot" aria-hidden="true"></span><span id="moot-voice-timer" role="status" aria-live="off"></span><span id="moot-voice-state" role="status"></span>${button('cancel-voice',closeIcon,'aria-label="Discard recording"')}${button('stop-voice',stopIcon,'id="moot-stop-voice" aria-label="Stop and keep recording"')}</div><div id="moot-file-draft" class="moot-file-draft" hidden></div><div id="moot-batch-draft" class="moot-batch-draft" hidden><span id="moot-batch-summary"></span>${button('review-batch','Review files','id="moot-batch-review" class="btn btn-soft"')}</div>
           <div id="moot-recovery-actions">
             ${button('retry-history','Retry history','id="moot-retry-history" hidden')}
@@ -174,7 +175,7 @@ export function mountChatPreview(root) {
             ${button('choose-chat-file',paperclipIcon,'id="moot-compose-attachment" class="moot-compose-icon" aria-label="Attach file" title="Attach one to five files (max 512 KiB each)" hidden')}
             <input id="moot-compose-file-input" type="file" multiple tabindex="-1" hidden aria-label="Choose attachment file">
             <div class="om-compose-field"><textarea id="moot-compose-text" name="text" rows="1" dir="auto" placeholder="Message…" enterkeyhint="enter"></textarea>
-            ${button('mention','@','id="moot-compose-mention" class="moot-compose-icon" aria-label="Mention someone" aria-haspopup="dialog" hidden')}
+            ${button('mention','@','id="moot-compose-mention" class="moot-compose-icon" aria-label="Mention someone" aria-haspopup="listbox" hidden')}
             ${button('draft-emoji',smileIcon,'id="moot-compose-emoji" class="moot-compose-icon" aria-label="Insert emoji" aria-haspopup="dialog"')}</div>
             <button type="submit" id="moot-send" aria-label="Send">${sendIcon}</button>${button('record-voice',micIcon,'id="moot-record-voice" aria-label="Record voice message" title="Record a voice message" hidden')}
           </form>
@@ -624,7 +625,7 @@ async function refreshDirectory(v, more = false) {
     const g=await api('/chat-groups',{signal:controller.signal,rejectRedirect:true});
     if(!visible(v)||controller.signal.aborted)return;
     if(!Array.isArray(g.groups)||g.groups.some(x=>!isGroup(x?.id)||!['group','channel'].includes(x.kind)||typeof x.title!=='string'||!Array.isArray(x.member_ids)||!x.member_ids.includes(v.identity.viewer)))throw new Error('Unverified group directory.');
-    const previousPosting=v.selected&&groupFor(v,v.selected.id)?.can_post;
+    const previousGroup=v.selected&&groupFor(v,v.selected.id);const previousPosting=previousGroup?.can_post;
     v.groups=g.groups;
     for(const [id,e] of v.messageEdits)if(isGroup(e.conversation)&&!groupFor(v,e.conversation))v.messageEdits.delete(id);
     prunePersonalPins(v,'group',new Set(g.groups.map(x=>x.id)));
@@ -645,7 +646,8 @@ async function refreshDirectory(v, more = false) {
     if(v.selected&&isGroup(v.selected.id)&&!groupFor(v,v.selected.id)) closeRevokedGroup(v,v.selected);
     else if(v.selected&&isGroup(v.selected.id)){
       paintHeading(v);
-      if(previousPosting!==groupFor(v,v.selected.id)?.can_post&&active(v,v.selected)){
+      const currentGroup=groupFor(v,v.selected.id);
+      if((previousPosting!==currentGroup?.can_post||JSON.stringify(previousGroup?.member_ids)!==JSON.stringify(currentGroup?.member_ids))&&active(v,v.selected)){
         const t=v.selected;paintComposer(v,t);if(t.ready){rememberScroll(v,t);paintLog(v,t);}
       }
     }
@@ -720,14 +722,14 @@ function paintHeading(v) {
 }
 function paintSelection(v) {
   if (!visible(v)) return;
-  const t=v.selected;
+  const t=v.selected;if(!active(v,t))hideMention(v);
   v.root.querySelector('.moot-chat').dataset.thread = String(Boolean(v.mobileOpen && t));
   for (const id of ['moot-thread-search','moot-thread-info','moot-compose']) v.root.querySelector('#'+id).hidden = !t;
   paintWorkActions(v,t);
   v.root.querySelector('.moot-log').hidden = !t;
   v.root.querySelector('#moot-history-older').hidden = !t?.older;
   paintHistoryControls(v,t);
-  if (!t) {v.root.querySelector('#moot-global-return-row').hidden=true;v.root.querySelector('#moot-global-source-name').textContent='';v.root.querySelector('#moot-global-source-name').title='';v.root.querySelector('#moot-batch-draft').hidden=true;v.root.querySelector('#moot-private-return').hidden=true;v.root.querySelector('#moot-return-files').hidden=true;const f=v.root.querySelector('#moot-file-draft');if(f){f.replaceChildren();f._mootMarkup='';f.hidden=true;}return;}
+  if (!t) {hideMention(v);v.root.querySelector('#moot-draft-tags').hidden=true;v.root.querySelector('#moot-draft-tags').textContent='';v.root.querySelector('#moot-global-return-row').hidden=true;v.root.querySelector('#moot-global-source-name').textContent='';v.root.querySelector('#moot-global-source-name').title='';v.root.querySelector('#moot-batch-draft').hidden=true;v.root.querySelector('#moot-private-return').hidden=true;v.root.querySelector('#moot-return-files').hidden=true;const f=v.root.querySelector('#moot-file-draft');if(f){f.replaceChildren();f._mootMarkup='';f.hidden=true;}return;}
   v.root.querySelector('#moot-return-search').hidden=!t.returnSearch;
   v.root.querySelector('#moot-return-files').hidden=!t.returnFiles;
   v.root.querySelector('#moot-return-files').textContent=t.returnFiles?.kind==='links'?'Back to links':'Back to files';
@@ -864,7 +866,9 @@ function paintComposer(v,t) {
     v.root.querySelector('#moot-batch-review').disabled=locked||recording||Boolean(d.pending);
   }
   const mention=v.root.querySelector('#moot-compose-mention');
-  mention.hidden=Boolean(t.peer)||!allowedToPost;mention.disabled=recording||offline||t.revoked||!t.ready;
+  mention.hidden=Boolean(t.peer)||!allowedToPost;mention.disabled=recording||offline||t.revoked||!t.ready||Boolean(d.pending)||v.composition?.draft===d;
+  paintMention(v,t,d,input);
+  const tags=v.root.querySelector('#moot-draft-tags'),tagText=mentionSummary(v,t,d.text);tags.hidden=!tagText;tags.textContent=tagText;
   const emoji=v.root.querySelector('#moot-compose-emoji');
   if(emoji){emoji.hidden=!allowedToPost;emoji.disabled=!allowedToPost||recording||Boolean(t.revoked||v.composition?.draft===d);}
   const retry=v.root.querySelector('#moot-retry-history');
@@ -960,7 +964,7 @@ function paintLog(v,t,{jump='preserve',id}={}) {
     const previousGap=previousMessage ? Date.parse(m.created_at)-Date.parse(previousMessage.created_at) : Infinity;
     const grouped=m.author_id && previousMessage?.author_id===m.author_id && previousGap>=0 && previousGap<=300000 &&
       ['chat','message','dm','reply',''].includes(m.kind||'') && ['chat','message','dm','reply',''].includes(previousMessage.kind||'');
-    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id,batchForwardAvailable:v.batchForwardAvailable,batchForwardPending:Boolean(v.batchForwardPending)});
+    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id,mentionSummary:mentionSummary(v,t,m.text,m),batchForwardAvailable:v.batchForwardAvailable,batchForwardPending:Boolean(v.batchForwardPending)});
     push('message:'+m.id,grouped ? html.replace('class="msg','class="msg moot-grouped') : html);
     previousMessage=m;
   }
@@ -2037,7 +2041,10 @@ function bindRoot(v){
   const root=v.root;
   const input=root.querySelector('#moot-compose-text');
   const listFilter=root.querySelector('#moot-list-query');
-  const capture=()=>{const t=v.selected;if(!active(v,t))return; const d=draft(v,t);d.start=input.selectionStart;d.end=input.selectionEnd;};
+  const capture=()=>{const t=v.selected;if(!active(v,t))return; const d=draft(v,t);d.start=input.selectionStart;d.end=input.selectionEnd;paintMention(v,t,d,input);};
+  root.querySelector('#moot-mention-dismiss').onclick=()=>dismissMention(v);
+  root.querySelector('#moot-mention-options').addEventListener('pointerdown',e=>{if(e.target.closest('button'))e.preventDefault();});
+  root.querySelector('#moot-mention-options').addEventListener('click',e=>{const b=e.target.closest('button[data-mention-id]');if(b)void chooseMention(v,b.dataset.mentionId);});
   input.addEventListener('compositionstart',()=>{
     const t=v.selected;
     if(active(v,t)&&input.form?.dataset.conversation===t.id){
@@ -2056,6 +2063,7 @@ function bindRoot(v){
     paintList(v);paintComposer(v,t);
   });
   input.addEventListener('keydown',e=>{
+    if(!e.isComposing&&e.keyCode!==229&&mentionKey(v,e))return;
     if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&matchMedia('(hover:hover) and (pointer:fine)').matches){
       e.preventDefault();input.form?.requestSubmit();
     }
@@ -2393,6 +2401,100 @@ function pickerRecords(v,roster){
   }
   return records;
 }
+// A selected contact uses the existing stable token with a literal word
+// prefix. Both current and previous quiet readers match the token substring;
+// the prefix prevents the older plain-name matcher treating it as a decoy.
+const stableMentionId=id=>typeof id==='string'&&/^m-[a-f0-9]{16}$/.test(id);
+function mentionPeople(v,t,roster=v.roster,groups=v.groups){
+  if(!roster||!t||t.peer)return [];
+  const g=isGroup(t.id)?groups.find(g=>g.id===t.id):null;
+  if(t.id!=='room'&&!g)return [];
+  return [...roster.values()].filter(m=>stableMentionId(m.id)&&(!g||g.member_ids.includes(m.id)));
+}
+function mentionSummary(v,t,text,m=null){
+  if(!t||t.peer||!v.roster||typeof text!=='string'||m?.deleted_at)return '';
+  const f=m&&chatAttachment(m);if(f&&(text==='Attachment: '+f.name||f.voice_note&&text==='Voice message'))return '';
+  const ids=[...new Set([...text.matchAll(/@\{(m-[0-9a-f]{16})\}/g)].map(x=>x[1]))];if(!ids.length)return '';
+  const people=new Map(mentionPeople(v,t).map(m=>[m.id,m]));
+  const labels=ids.slice(0,4).map(id=>{const p=people.get(id);return p?p.name+' · Tag '+pickerCompareTag(p.id):'Tag unavailable in this chat';});
+  return 'Tags (current names): '+labels.join('; ')+(ids.length>4?'; +'+(ids.length-4)+' more':'');
+}
+function mentionContext(input){
+  if(input.selectionStart!==input.selectionEnd)return null;
+  const end=input.selectionEnd,left=input.value.slice(0,end),start=left.lastIndexOf('@');
+  if(start<0||/[\p{L}\p{N}_@]/u.test(Array.from(left.slice(0,start)).at(-1)||''))return null;
+  const term=left.slice(start+1);
+  if(/[{}\r\n@]/u.test(term)||Array.from(term).length>40)return null;
+  return {start,end,term,icon:false};
+}
+const mentionContextKey=(t,d,c)=>JSON.stringify([t.id,d.revision,c.start,c.end,c.term,c.icon]);
+function mentionCanChoose(v,t,d,input){return active(v,t)&&t.ready&&!t.revoked&&!t.peer&&!d.pending&&!v.voice&&v.composition?.draft!==d&&navigator.onLine!==false&&!input.disabled&&(!isGroup(t.id)||groupFor(v,t.id)?.can_post===true);}
+function hideMention(v){
+  const p=v.mentionPicker;p?.controller?.abort();if(p?.timer)clearTimeout(p.timer);v.mentionPicker=null;
+  const panel=v.root?.querySelector('#moot-mention-panel'),field=v.root?.querySelector('#moot-compose-text');
+  if(panel){panel.hidden=true;panel.querySelector('#moot-mention-options').replaceChildren();panel.querySelector('#moot-mention-status').textContent='';}
+  if(field){field.removeAttribute('aria-controls');field.removeAttribute('aria-expanded');field.removeAttribute('aria-activedescendant');}
+}
+function dismissMention(v){
+  const p=v.mentionPicker;if(p)v.mentionDismissed=p.key;hideMention(v);
+}
+function openMentionIcon(v,t){
+  const input=v.root.querySelector('#moot-compose-text'),d=draft(v,t);if(!mentionCanChoose(v,t,d,input))return;
+  hideMention(v);input.focus({preventScroll:true});const c={start:input.selectionStart,end:input.selectionEnd,term:'',icon:true};
+  v.mentionDismissed=null;v.mentionPicker={thread:t,draft:d,c,key:mentionContextKey(t,d,c),index:-1,notice:''};paintMention(v,t,d,input);
+}
+function mentionRecords(v,t,term,roster=v.roster,groups=v.groups){
+  const all=mentionPeople(v,t,roster,groups).filter(m=>m.id!==v.identity.viewer),records=pickerRecords(v,all);
+  const q=pickerFold(term).trim();return [...records.values()].filter(r=>pickerFold(r.member.name).includes(q)).sort((a,b)=>a.member.name.localeCompare(b.member.name)||a.member.id.localeCompare(b.member.id));
+}
+function paintMention(v,t,d,input){
+  if(!mentionCanChoose(v,t,d,input)){hideMention(v);return;}
+  const old=v.mentionPicker,icon=old?.thread===t&&old.draft===d&&old.c.icon&&old.key===mentionContextKey(t,d,old.c)&&input.selectionStart===old.c.start&&input.selectionEnd===old.c.end;
+  const c=icon?old.c:mentionContext(input);
+  if(!c||document.activeElement!==input&&!v.root.querySelector('#moot-mention-panel').contains(document.activeElement)){hideMention(v);return;}
+  const key=mentionContextKey(t,d,c);if(v.mentionDismissed===key){hideMention(v);return;}
+  if(old?.key!==key){hideMention(v);v.mentionPicker={thread:t,draft:d,c,key,index:-1,notice:''};}
+  const p=v.mentionPicker,panel=v.root.querySelector('#moot-mention-panel'),list=panel.querySelector('#moot-mention-options');
+  p.rows=mentionRecords(v,t,c.term);panel.hidden=false;input.setAttribute('aria-controls',list.id);input.setAttribute('aria-expanded','true');
+  panel.querySelector('#moot-mention-status').textContent=p.notice||(v.roster?(p.rows.length?'Choose a contact. Exact tag stays.':'No matching contacts in this chat.'):'Current contacts unavailable.');
+  const markup=p.rows.map((r,i)=>{const m=r.member,info=[role(m),m.app].filter(Boolean).join(' · '),tag=pickerCompareTag(m.id);return `<button type="button" role="option" id="moot-mention-option-${i}" data-mention-id="${esc(m.id)}" aria-label="${esc(m.name+' · '+info+' · Tag '+tag)}" aria-selected="${p.index===i}" ${p.checking||r.blocked?'disabled':''}>${peopleAvatar(m)}<span><strong dir="auto">${esc(m.name)}</strong><small>${esc(info)} · Tag ${esc(tag)}</small></span></button>`;}).join('');
+  if(list._mootMarkup!==markup||!list.children.length&&markup){list.innerHTML=markup;list._mootMarkup=markup;}
+  if(p.index>=p.rows.length)p.index=-1;
+  if(p.index>=0)input.setAttribute('aria-activedescendant','moot-mention-option-'+p.index);else input.removeAttribute('aria-activedescendant');
+}
+function mentionKey(v,e){
+  const p=v.mentionPicker;if(!p)return false;
+  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismissMention(v);return true;}
+  if(['ArrowDown','ArrowUp'].includes(e.key)&&p.rows?.length&&!p.checking){e.preventDefault();p.index=p.index<0?(e.key==='ArrowDown'?0:p.rows.length-1):(p.index+(e.key==='ArrowDown'?1:-1)+p.rows.length)%p.rows.length;paintMention(v,p.thread,p.draft,e.target);v.root.querySelector('#moot-mention-option-'+p.index)?.scrollIntoView({block:'nearest'});return true;}
+  if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!p.checking&&p.index>=0)void chooseMention(v,p.rows[p.index]?.member.id);else if(!p.checking&&p.rows?.length===1)void chooseMention(v,p.rows[0].member.id);return true;}
+  return false;
+}
+async function mentionGroupList(v,signal){const r=await api('/chat-groups',{signal,rejectRedirect:true});if(!Array.isArray(r.groups)||r.groups.some(g=>!isGroup(g?.id)||!Array.isArray(g.member_ids)||!g.member_ids.includes(v.identity.viewer)||typeof g.can_post!=='boolean'))throw new Error('Unverified current group');return r.groups;}
+async function chooseMention(v,id){
+  const p=v.mentionPicker,t=p?.thread,d=p?.draft,input=v.root?.querySelector('#moot-compose-text');
+  if(!p||p.checking||!mentionCanChoose(v,t,d,input)||!stableMentionId(id))return;
+  const shown=p.rows.find(r=>r.member.id===id);if(!shown||shown.blocked)return;
+  const c=new AbortController();p.controller=c;p.timer=setTimeout(()=>c.abort(),10000);p.checking=true;p.notice='Checking this contact…';paintMention(v,t,d,input);
+  const current=()=>v.mentionPicker===p&&mentionCanChoose(v,t,d,input)&&p.key===mentionContextKey(t,d,p.c)&&input.selectionStart===(p.c.icon?p.c.start:p.c.end)&&input.selectionEnd===p.c.end;
+  const revision=v.rosterRevision,groups=v.groups;
+  try{
+    const roster=await readPickerRoster(v,c.signal);if(!current())return;
+    const freshGroups=isGroup(t.id)?await mentionGroupList(v,c.signal):groups;if(!current())return;
+    // Check an independent fresh roster after a held earlier response.
+    const latest=await readPickerRoster(v,c.signal);if(!current())return;
+    const latestGroups=isGroup(t.id)?await mentionGroupList(v,c.signal):groups;if(!current())return;
+    const one=mentionRecords(v,t,p.c.term,roster,freshGroups).find(x=>x.member.id===id),two=mentionRecords(v,t,p.c.term,latest,latestGroups).find(x=>x.member.id===id),observed=mentionRecords(v,t,p.c.term).find(x=>x.member.id===id);
+    const same=(x)=>x&&!x.blocked&&x.signature===shown.signature;
+    const post=!isGroup(t.id)||[freshGroups,latestGroups].every(gs=>gs.find(g=>g.id===t.id)?.can_post===true);
+    if(!same(one)||!same(two)||!post||((v.rosterRevision!==revision||v.groups!==groups)&&!same(observed))){p.notice='Contacts changed. Review current names and choose again.';if(v.rosterRevision===revision)reconcileRoster(v,latest);p.checking=false;paintMention(v,t,d,input);if(isGroup(t.id))void refreshDirectory(v);return;}
+    if(v.rosterRevision===revision)reconcileRoster(v,latest);if(!current())return;
+    const {start,end,icon}=p.c;hideMention(v);input.focus({preventScroll:true});
+    const prefix=icon&&start>0&&!/\s/u.test(input.value[start-1])?' ':'';
+    input.setRangeText(prefix+'tag@{'+id+'} ',start,end,'end');input.dispatchEvent(new Event('input',{bubbles:true}));
+  }catch(err){if(current()){handleError(err);if(current()){p.notice='Could not check this contact. Choose again to retry.';p.checking=false;paintMention(v,t,d,input);}}}
+  finally{clearTimeout(p.timer);p.controller=null;if(current()){p.checking=false;paintMention(v,t,d,input);}}
+}
+
 const currentMemberPicker=(v,p)=>Boolean(p&&v.memberPicker===p&&visible(v)&&app.modal===p.modal&&p.input.isConnected&&!p.session.aborted);
 function paintMemberPicker(v) {
   const p=v.memberPicker;
@@ -4532,19 +4634,7 @@ export function chatPreviewAction(e){
     case 'preview-chat-file': if(t)void showFilePreview(v,t,Number(el.dataset.id));break;
     case 'download-chat-file': if(t)void downloadChatFile(v,t,Number(el.dataset.id));break;
     case 'room-attachments': if(active(v,t)&&t.id==='room'&&t.ready&&!t.revoked&&navigator.onLine!==false){closeModal();hooks.attachments?.('chat');}break;
-    case 'mention': {
-      if(!active(v,t)||t.peer||t.revoked||!t.ready)break;
-      const m=groupFor(v,t.id),d=draft(v,t),rev=d.revision;
-      const eligible=members().filter(x=>x.id!==v.identity.viewer&&(!m||m.member_ids.includes(x.id)));
-      showDialog('Mention someone','<ul class="moot-rows">'+eligible.map(x=>`<li><button type="button" data-mention-id="${esc(x.id)}">${peopleAvatar(x)}<span>${esc(x.name)}</span></button></li>`).join('')+'</ul>');
-      for(const b of document.querySelectorAll('[data-mention-id]'))b.onclick=()=>{
-        if(!active(v,t)||d.revision!==rev)return;
-        const selected=eligible.find(x=>x.id===b.dataset.mentionId);if(!selected)return;
-        const name=selected.name,unique=members().filter(x=>x.name.toLowerCase()===name.toLowerCase()).length===1;
-        closeModal();const field=v.root.querySelector('#moot-compose-text');field.focus();field.setRangeText((d.start>0&&!/\s/.test(d.text[d.start-1])?' ':'')+(unique?'@'+name:'@{'+selected.id+'}')+' ',d.start,d.end,'end');field.dispatchEvent(new Event('input',{bubbles:true}));
-      };
-      break;
-    }
+    case 'mention': {if(t)openMentionIcon(v,t);break;}
     case 'draft-emoji': {
       if(!active(v,t)||t.revoked||(isGroup(t.id)&&groupFor(v,t.id)?.can_post!==true)||v.composition?.draft===draft(v,t))break;
       const d=draft(v,t), rev=d.revision;

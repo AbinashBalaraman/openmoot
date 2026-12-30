@@ -117,6 +117,9 @@ fn named_mention(body:&str,viewer:&str,roster:&[Member])->bool{
     for (at,c) in folded.char_indices(){
         if c!='@' || folded[..at].chars().next_back().is_some_and(|p|word(p)||p=='@'){continue;}
         let tail=&folded[at+1..];
+        // A valid dedicated stable token belongs only to its exact ID.
+        // Do not also interpret it as a different member's literal name.
+        if tail.as_bytes().get(..20).is_some_and(|x|x.starts_with(b"{m-")&&x[3..19].iter().all(u8::is_ascii_hexdigit)&&x[19]==b'}'){continue;}
         let mut longest=0usize;let mut selected=None;let mut count=0usize;
         for (name,id) in &names{
             if !tail.starts_with(name) || tail[name.len()..].chars().next().is_some_and(word){continue;}
@@ -442,6 +445,21 @@ mod tests{
         assert_eq!(e.conn.query_row("SELECT count(*) FROM agent_notification_instances WHERE member_id=?1",[a.id],|r|r.get::<_,i64>(0)).unwrap(),0);
     }
 
+    #[test]
+    fn stable_token_is_never_also_a_decoy_literal_name(){
+        let e=Engine::new(":memory:",0).unwrap();
+        let (r,o)=e.create_room(None,"Fixture","UTC","Owner").unwrap();
+        let a=agent(&e,&r,"Straße");let peer=agent(&e,&r,"STRASSE");let decoy=agent(&e,&r,&format!("{{{}}}",a.id));
+        for (m,instance) in [(&a,"a"),(&peer,"peer"),(&decoy,"decoy")]{check(&e,&r,m,instance,"receiver");}
+        for text in [format!("Check @{{{}}}",a.id),format!("Check tag@{{{}}}",a.id)]{
+            let m=e.post_message(&r.id,&o.id,&json!({"text":text})).unwrap();
+            assert!(receipt(&e,&r,&a,&ptr(&r,&a,"a",&m,"mention")).is_ok());
+            assert_eq!(receipt(&e,&r,&peer,&ptr(&r,&peer,"peer",&m,"mention")).unwrap_err().status,404);
+            assert_eq!(receipt(&e,&r,&decoy,&ptr(&r,&decoy,"decoy",&m,"mention")).unwrap_err().status,404);
+        }
+        let literal=e.post_message(&r.id,&o.id,&json!({"text":"Check @Straße"})).unwrap();
+        assert_eq!(receipt(&e,&r,&a,&ptr(&r,&a,"a",&literal,"mention")).unwrap_err().status,404);
+    }
     #[test]
     fn group_message_quiet_mentions_attachments_quotes_and_revocation(){
         let e=Engine::new(":memory:",0).unwrap();
