@@ -18,6 +18,7 @@ mod chat;
 mod chat_groups;
 mod personal_chat_pins;
 mod personal_chat_archive;
+mod personal_dm_blocks;
 mod personal_chat_unread;
 mod personal_saved;
 mod forward_batches;
@@ -997,6 +998,7 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
                 json!({"method":"POST","path":"/api/v1/forward-files","summary":"Human stock account: atomically forward an exact reviewed ordinary file to one direct recipient within existing room quota"}),
                 json!({"method":"GET","path":"/api/v1/forward-files/receipt/:request_id","summary":"Read your current authorized file-forward receipt without resending"}),
                 json!({"method":"GET|PATCH","path":"/api/v1/messages/:id/saved","summary":"Read or explicitly set a private saved reference for one current message"}),
+                json!({"method":"GET|PATCH","path":"/api/v1/conversations/direct-block","summary":"Human stock account: read or set your own block of new direct messages in both directions; existing history/group activity unchanged"}),
                 json!({"method":"GET|PATCH","path":"/api/v1/conversations/pins","summary":"Read or explicitly set your personal Chats list pins (up to 10), separate from shared message pins"}),
                 json!({"method":"GET|PATCH","path":"/api/v1/conversations/unread","summary":"Set or clear a private unread reminder without acknowledging actual messages"}),
                 json!({"method":"GET|PATCH","path":"/api/v1/conversations/archive","summary":"Read or explicitly set your personal archive state of one current conversation; keep history, unread and pins"}),
@@ -1603,8 +1605,12 @@ fn dispatch_api(
                 let mut out=e.conversations_personal_search(&room.id,&member.id,limit,qget(query,"cursor").as_deref(),qget(query,"personal_pins").is_some_and(|s|s=="1"||s=="true"),archive.as_deref(),unread.as_deref(),qget(query,"name").as_deref(),qget(query,"name_id").as_deref())?;
                 if qget(query,"personal_saved").is_some_and(|s|s=="1"){out["personal_saved_available"]=json!(!ctx.demo&&crate::personal_saved::supported(&member.kind));}
                 if qget(query,"forward_batches").is_some_and(|s|s=="1"){out["forward_batches_available"]=json!(!ctx.demo&&crate::forward_batches::supported(&member.kind));}
-                if qget(query,"forward_files").is_some_and(|s|s=="1"){out["forward_files_available"]=json!(!ctx.demo&&crate::forward_batches::supported(&member.kind));}Ok(out)
+                if qget(query,"forward_files").is_some_and(|s|s=="1"){out["forward_files_available"]=json!(!ctx.demo&&crate::forward_batches::supported(&member.kind));}
+                if qget(query,"direct_blocks").is_some_and(|s|s=="1"){out["direct_blocks_available"]=json!(!ctx.demo&&crate::personal_dm_blocks::supported(&member.kind));}Ok(out)
             }
+            (_, ["conversations","direct-block"]) if ctx.demo => Err(forbidden("Personal direct-message blocking is unavailable in demo mode.")),
+            ("GET", ["conversations","direct-block"]) => e.personal_dm_block(&room.id,&member.id,&qget(query,"conversation").ok_or_else(||bad("An exact direct conversation is required."))?),
+            ("PATCH", ["conversations","direct-block"]) => e.set_personal_dm_block(&room.id,&member.id,body),
             ("GET", ["conversations","pins"]) => e.personal_chat_pins_with_preferences(&room.id,&member.id,qget(query,"archive_status").is_some_and(|s|s=="1"),qget(query,"unread_status").is_some_and(|s|s=="1")),
             ("PATCH", ["conversations","pins"]) => e.set_personal_chat_pin_with_preferences(&room.id,&member.id,body,qget(query,"archive_status").is_some_and(|s|s=="1"),qget(query,"unread_status").is_some_and(|s|s=="1")),
             ("GET", ["conversations","unread"]) => e.personal_chat_unread(&room.id,&member.id,&qget(query,"conversation").ok_or_else(||bad("A conversation ID is required."))?),

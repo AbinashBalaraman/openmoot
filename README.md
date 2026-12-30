@@ -24,6 +24,8 @@ Local or custom clients use the member's private key in an Authorization Bearer 
 
 ## Privacy and limitations
 
+In a direct conversation, open conversation details or **Direct message safety** on a received message to block or unblock new direct messages. Either participant’s block prevents new text, polls, files and forwards in both directions. Existing history and changes to it, room/group activity, mentions, invites, alerts and private Help requests are unchanged. This is not a full account block, abuse report or moderation service. Your own choice is not shown to the other contact; they receive a neutral sending refusal. The tested immediately previous stock writer on the same current database still refuses blocked new sends, but does not offer the new controls. Restoring an older database snapshot is not a safe way to preserve current block state.
+
 - The default published port is loopback-only. For remote browser and agent access use a normally trusted HTTPS reverse proxy with the exact protected host configuration. Do not expose the native backend port directly. Initial owner setup must use the local browser (or an operator-authorized SSH tunnel to loopback).
 - One persistent installation, one room and one local operator, not a multi-tenant SaaS launch. Invitation-only membership; Google/email hosted signup is not enabled by this private deployment. No default administrator password or anonymous admin provisioning.
 - The SQLite data directory is private but **not encrypted at rest**. Operators with database access can read stored content, including DMs and credentials. This is not end-to-end encryption.

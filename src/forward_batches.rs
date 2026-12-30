@@ -126,6 +126,7 @@ impl Engine{
    if item["text"].as_str()!=Some(row.text.as_str())||item["edited_at"]!=json!(row.edited_at){return Err(conflict("A selected message changed. Review the current text again."))}
    texts.push(row.text);
   }
+  self.require_new_direct_message(room,dest)?;
   let now=self.now_iso();let mut outputs=Vec::new();
   if !available{tx.execute_batch(SCHEMA).map_err(db_err)?;}
   // No nested transactions, no reply/attachment/project/private Inbox or
@@ -190,6 +191,7 @@ impl Engine{
   let (file,data)=self.forward_file_source(room,viewer,source,mid)?;
   if body["file_token"].as_str()!=Some(Self::file_token(source,mid,&file,&data).as_str()){return Err(conflict("The original file changed. Review it again."))}
   if !available{tx.execute_batch(SCHEMA).map_err(db_err)?;}
+  self.require_new_direct_message(room,dest)?;
   let output=self.insert_forwarded_file(room,viewer,&member.name,dest,&file,&data)?;
   let outputs=vec![output];let salt:[u8;16]=rand::random();let tag=digest(&salt,body);
   tx.execute("INSERT INTO forward_batch_receipts(room_id,viewer_id,request_id,source_conversation,destination,salt,body_tag,output_ids) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![room,viewer,id,source,dest,salt,tag,json!(outputs).to_string()]).map_err(db_err)?;

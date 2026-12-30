@@ -211,6 +211,7 @@ impl Engine {
             tx.commit().map_err(db_err)?;
             return Ok(json!({"message":message, "client_message_id":cid}));
         }
+        self.require_new_direct_message(room,conv)?;
         if let Some(id) = reply_to {
             if !self.get_message(id)?.is_some_and(|p| p.room_id==room && p.conversation==conv && p.deleted_at.is_none()) {
                 return Err(bad("That message isn't here to reply to."));

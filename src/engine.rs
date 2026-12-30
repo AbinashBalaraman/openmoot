@@ -2495,6 +2495,7 @@ impl Engine {
                 return Err(bad("That message isn't here to reply to."));
             }
         }
+        self.require_new_direct_message(room_id,&conv)?;
         let now_iso = iso(now);
         self.conn.execute("INSERT INTO messages (room_id, conversation, author_id, author_name, text, kind, reply_to, project, poll_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![room_id, conv, member_id, member.name, body_text, kind, reply_to, project, poll.map(|p| p.to_string()), now_iso]).map_err(db_err)?;

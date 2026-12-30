@@ -5,7 +5,7 @@ import { esc, dayKey, fmtDateLong, fmtDateNum, fmtTime, msgTime, leftLabel, avat
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
-  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,fileForwardAvailable:false,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),replyReviewOp:null,quoteOpenOp:null,savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
+  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,fileForwardAvailable:false,directBlocksAvailable:false,directBlocks:new Map(),directBlockRead:null,directBlockRevision:0,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),replyReviewOp:null,quoteOpenOp:null,savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
   drafts: new Map(), recovery:null, work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,mentionPicker:null,mentionDismissed:null,rosterRevision:0,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
@@ -16,7 +16,7 @@ let hooks = {};
 export function configureChatPreview(options) { hooks = options; }
 export function clearRecoveredDrafts(){clearDraftRecovery(view.recovery?.record||null);view.recovery=null;}
 export function resetChatPreview() {
-  cancelVoice(view); clearFileRead(view);stopReplyReview(view);stopQuoteOpen(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.mentionPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
+  cancelVoice(view); clearFileRead(view);stopReplyReview(view);stopQuoteOpen(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.mentionPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.directBlockRead?.abort();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
   cancelInitialHistoryRetry(view.selected);
   if (mobileEntry()) history.replaceState(null,'');
   mobileNav=null;
@@ -574,6 +574,7 @@ function reconcileRoster(v, roster) {
     .map(id => chatId(v.identity.viewer,id)).concat(v.groups.map(g=>g.id)));
   v.roster = roster;v.rosterRevision++;
   for(const [id,e] of v.messageEdits)if(e.conversation!=='room'&&!allowed.has(e.conversation))v.messageEdits.delete(id);
+  for(const id of v.directBlocks.keys())if(!allowed.has(id))v.directBlocks.delete(id);
   const pending=v.batchForwardPending;
   if(pending&&[pending.source,pending.dest].some(id=>id!=='room'&&!allowed.has(id))){pending.body=null;pending.revoked=true;}
   v.batchForwardDialog?.checkScope(allowed);
@@ -665,7 +666,7 @@ async function refreshDirectory(v, more = false) {
     let head, cursor = null;
     for (let i=0; i<Math.ceil(depth/DIRECTORY_BATCH)+2; i++) {
       const limit = Math.min(DIRECTORY_BATCH,depth - ordered.size);
-      const r = await api('/conversations?limit='+limit+'&archive='+archiveMode+'&unread_view='+unreadMode+(nameTerm?'&name='+encodeURIComponent(nameTerm):'')+(cursor ? '&cursor='+encodeURIComponent(cursor):'&personal_pins=1&personal_saved=1&forward_batches=1&forward_files=1'),
+      const r = await api('/conversations?limit='+limit+'&archive='+archiveMode+'&unread_view='+unreadMode+(nameTerm?'&name='+encodeURIComponent(nameTerm):'')+(cursor ? '&cursor='+encodeURIComponent(cursor):'&personal_pins=1&personal_saved=1&forward_batches=1&forward_files=1&direct_blocks=1'),
         {signal:controller.signal,rejectRedirect:true});
       if (!visible(v) || controller.signal.aborted) return;
       if ((r.room_code && r.room_code!==v.identity.room) || (app.state.room.id && r.room_id!==app.state.room.id) ||
@@ -685,6 +686,7 @@ async function refreshDirectory(v, more = false) {
     }
     if(typeof head.personal_saved_available==='boolean')v.savedAvailable=head.personal_saved_available&&!app.demo;
     v.batchForwardAvailable=head.forward_batches_available===true&&!app.demo;v.fileForwardAvailable=head.forward_files_available===true&&!app.demo;
+    const hadDirectBlocks=v.directBlocksAvailable;v.directBlocksAvailable=head.direct_blocks_available===true&&!app.demo;if(!hadDirectBlocks&&v.directBlocksAvailable&&v.selected?.peer)void refreshDirectBlock(v,v.selected);
     const pins=parsePersonalPins(v,head.personal_pins,true),archive=parseArchiveProjection(v,head.personal_archive,archiveMode),unread=parseUnreadProjection(v,head.personal_unread,unreadMode);
     if(nameTerm){const revision=v.rosterRevision;const roster=await readPickerRoster(v,controller.signal);if(!visible(v)||controller.signal.aborted)return;if(v.rosterRevision===revision)reconcileRoster(v,roster);}
     else if (!v.roster || [...ordered.values(),...pins.items.filter(item=>item.kind==='dm')].some(item => !member(item.peer.id))) await refreshRoster(v);
@@ -967,16 +969,17 @@ function paintComposer(v,t) {
   const offline = navigator.onLine===false;
   const expired=pendingExpired(d.pending);
   const allowedToPost=!isGroup(t.id)||groupFor(v,t.id)?.can_post===true;
+  const ownBlock=directBlocked(v,t);
   const fileCapability=app.state?.chat_attachments_available===true;
   input.disabled=!allowedToPost;
   input.placeholder=allowedToPost?(d.file?'Caption…':'Message…'):groupFor(v,t.id)?.archived?'This conversation is read-only':'Only the channel creator can post';
-  const locked=!allowedToPost||offline || !t.ready || t.revoked || Boolean(t.peer&&!member(t.peer)) || Boolean(d.pending?.saving) ||
+  const locked=!allowedToPost||(ownBlock&&!d.pending?.uncertain)||offline || !t.ready || t.revoked || Boolean(t.peer&&!member(t.peer)) || Boolean(d.pending?.saving) ||
     v.composition?.draft===d || expired;
   const recording=Boolean(v.voice);
   const voiceFeature=fileCapability&&app.state?.voice_notes_available===true;
   const canRecord=voiceFeature&&voiceRecorderSupported();
   const mic=v.root.querySelector('#moot-record-voice');
-  const wantsMic=voiceFeature&&allowedToPost&&!d.text.trim()&&!d.file&&!d.pending&&!d.batch&&!recording;
+  const wantsMic=voiceFeature&&allowedToPost&&!ownBlock&&!d.text.trim()&&!d.file&&!d.pending&&!d.batch&&!recording;
   mic.hidden=!wantsMic;mic.disabled=locked;mic.setAttribute('aria-label',canRecord?'Record voice message':'Voice recording unavailable');mic.title=canRecord?'Record a voice message':'Voice recording unavailable in this browser';
   send.hidden=wantsMic;send.disabled=locked||recording||v.recovery?.unsafe===true||Boolean((d.pending?.file||d.file)&&!fileCapability)||Boolean(d.reply&&!d.pending&&d.replyReview?.phase!=='present');
   input.disabled=!allowedToPost||recording;
@@ -995,7 +998,7 @@ function paintComposer(v,t) {
   if(send._mootIcon!==sendMarkup){send.innerHTML=sendMarkup;send._mootIcon=sendMarkup;}
   send.classList.toggle('moot-retry-send',retrying);
   const attachment=v.root.querySelector('#moot-compose-attachment');
-  if(attachment){attachment.hidden=!allowedToPost||!fileCapability;attachment.disabled=locked||recording||Boolean(d.pending)||Boolean(d.file?.voice_note)||Boolean(d.batch);}
+  if(attachment){attachment.hidden=!allowedToPost||!fileCapability||ownBlock;attachment.disabled=locked||recording||Boolean(d.pending)||Boolean(d.file?.voice_note)||Boolean(d.batch);}
   const fileDraft=v.root.querySelector('#moot-file-draft');
   const fileMarkup=d.file?`<span class="moot-file-icon">${d.file.voice_note?micIcon:chatFileIcon}</span><span class="moot-file-info"><strong dir="auto">${d.file.voice_note?'Voice message':esc(d.file.name)}</strong><small>${d.file.voice_note?voiceDuration(d.file.voice_note.duration_ms)+' · ':''}${chatFileSize(d.file.size)} · Send to this chat</small></span>${d.file.voice_note?button('listen-voice-draft','▶','aria-label="Listen to unsent voice message"'+(d.pending?' disabled':'')):''}${!d.file.voice_note&&draftImageType(d.file)?button('preview-draft-picture','Preview','class="moot-draft-picture-button" aria-label="Preview unsent picture"'+(locked||d.pending?' disabled':'')):''}${button('remove-chat-file',closeIcon,'aria-label="Remove attachment"'+(d.pending?' disabled':''))}`:'';
   if(fileDraft._mootMarkup!==fileMarkup){fileDraft.innerHTML=fileMarkup;fileDraft._mootMarkup=fileMarkup;}
@@ -1034,6 +1037,7 @@ function paintComposer(v,t) {
       'The pending attempt is too old to retry. Check history or discard the attempt; your draft will stay.'):
     t.historyError||d.status||t.status||'';
   const status=v.root.querySelector('#moot-thread-status');
+  if(ownBlock&&!offline&&!expired&&!d.pending?.saving)text='You blocked new direct messages. Your draft stays here.'+(d.pending?.uncertain?' You can check the same previous send.':'');
   if(v.recovery?.unsafe)text='Could not safely clear saved drafts. Turn off draft recovery or clear this tab’s browser data before sending.';
   status.textContent=text;status.dataset.confirmed=String(text==='Sent');
 }
@@ -1110,7 +1114,7 @@ function paintLog(v,t,{jump='preserve',id}={}) {
     const previousGap=previousMessage ? Date.parse(m.created_at)-Date.parse(previousMessage.created_at) : Infinity;
     const grouped=m.author_id && previousMessage?.author_id===m.author_id && previousGap>=0 && previousGap<=300000 &&
       ['chat','message','dm','reply',''].includes(m.kind||'') && ['chat','message','dm','reply',''].includes(previousMessage.kind||'');
-    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id,mentionSummary:mentionSummary(v,t,m.text,m),replySourceState:v.deletedKnown.get(m.reply_to)===t.id?'deleted':null,batchForwardAvailable:v.batchForwardAvailable,fileForwardAvailable:v.fileForwardAvailable,batchForwardPending:Boolean(v.batchForwardPending)});
+    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id,mentionSummary:mentionSummary(v,t,m.text,m),replySourceState:v.deletedKnown.get(m.reply_to)===t.id?'deleted':null,batchForwardAvailable:v.batchForwardAvailable,fileForwardAvailable:v.fileForwardAvailable,directBlockAvailable:Boolean(t.peer&&v.directBlocksAvailable),batchForwardPending:Boolean(v.batchForwardPending)});
     push('message:'+m.id,grouped ? html.replace('class="msg','class="msg moot-grouped') : html);
     previousMessage=m;
   }
@@ -1199,6 +1203,7 @@ function showSelectedThread(v,t,moveFocus,fromHistory){
   }
   v.mobileOpen=moveFocus||v.mobileOpen;
   paintList(v); paintSelection(v);
+  if(t.peer&&v.directBlocksAvailable)void refreshDirectBlock(v,t);
   if(moveFocus) v.root.querySelector('#moot-thread-title').focus({preventScroll:true});
 }
 function cancelInitialHistoryRetry(t) {
@@ -1936,7 +1941,7 @@ async function downloadChatFile(v,t,id,play=false){
 async function send(v,t,form){
   if(navigator.onLine===false || !active(v,t)||t.revoked||!t.ready||form.dataset.conversation!==t.id||t.peer&&!member(t.peer)||(isGroup(t.id)&&!groupFor(v,t.id)?.can_post))return;
   const d=draft(v,t);
-  if(v.voice||v.batchReview?.run)return;
+  if(v.voice||v.batchReview?.run||(directBlocked(v,t)&&!d.pending?.uncertain))return;
   if(d.pending?.saving||v.composition?.draft===d||((d.pending?.file||d.file)&&app.state?.chat_attachments_available!==true))return;
   applyDraftConfirmation(v,t,d);
   syncDraftControl(v,t,d,form);
@@ -1946,7 +1951,7 @@ async function send(v,t,form){
       if(d.replyReview?.phase!=='present')return;
       const revision=d.revision,file=d.file,id=d.reply;
       const checked=await checkReplySource(v,t,{dispatch:true});
-      if(!checked||!active(v,t)||draft(v,t)!==d||d.revision!==revision||d.reply!==id||d.file!==file||d.pending||v.composition?.draft===d)return;
+      if(!checked||!active(v,t)||directBlocked(v,t)||draft(v,t)!==d||d.revision!==revision||d.reply!==id||d.file!==file||d.pending||v.composition?.draft===d)return;
     }
     const text=d.text;
     if((!d.file&&!text.trim())||Array.from(text).length>8000){d.status=d.file?'Caption is too long (max 8,000 characters).':'Write a message of 1–8,000 characters.';paintComposer(v,t);return;}
@@ -3133,6 +3138,81 @@ async function changePersonalUnread(v,t,el){
     else{try{const matches=await checkCurrent();if(current()){repaint();toast(matches?'Your current unread reminder matches the requested change.':'Unread reminder change not confirmed. Check Chats before trying again.',matches?'ok':'error');}}catch(error){if(current()){handleError(error);if(current())toast('Unread reminder change not confirmed. Reconnect and check Chats.','error');}}}
   }finally{clearTimeout(op.timer);if(v.unreadWrite===op){v.unreadWrite=null;updateUnreadButtons(v);updateArchiveButtons(v);}}
 }
+// Own preference only; never project or infer the other person's choice.
+const directBlocked=(v,t)=>Boolean(t?.peer&&v.directBlocksAvailable&&v.directBlocks.get(t.id)===true);
+const directBlockPath=t=>'/conversations/direct-block?conversation='+encodeURIComponent(t.id);
+function parseDirectBlock(v,t,r){
+  if(r?.viewer_id!==v.identity.viewer||r.room_id!==app.state.room.id||r.conversation!==t.id||typeof r.blocked!=='boolean'||r.peer?.id!==t.peer||typeof r.peer.name!=='string'||typeof r.peer.kind!=='string'||typeof r.peer.app!=='string')throw new Error('Unverified direct-message setting.');
+  return r;
+}
+function applyDirectBlock(v,t,r){
+  if(!active(v,t)||!member(t.peer)||t.revoked)return false;
+  v.directBlocks.set(t.id,r.blocked);
+  if(t.details&&canDock())paintDetails(v,t);
+  paintComposer(v,t);return true;
+}
+async function refreshDirectBlock(v,t){
+  if(!active(v,t)||!t.peer||!v.directBlocksAvailable||navigator.onLine===false)return;
+  v.directBlockRead?.abort();const c=new AbortController(),rev=v.directBlockRevision;
+  v.directBlockRead=c;const timer=setTimeout(()=>c.abort(),10000);
+  try{
+    const r=parseDirectBlock(v,t,await api(directBlockPath(t),{signal:c.signal,rejectRedirect:true}));
+    if(active(v,t)&&v.directBlockRead===c&&v.directBlockRevision===rev&&!c.signal.aborted)applyDirectBlock(v,t,r);
+  }catch(e){if(active(v,t)&&!c.signal.aborted)handleError(e);}
+  finally{clearTimeout(timer);if(v.directBlockRead===c)v.directBlockRead=null;}
+}
+function directBlockDialog(v,t){
+  if(!active(v,t)||!t.peer||t.revoked||!v.directBlocksAvailable||navigator.onLine===false)return;
+  v.directBlockRead?.abort();v.directBlockRevision++;
+  showDialog('Direct messages',`<div class="moot-forward-batch moot-direct-block-review">
+    <p>Blocks new DMs both directions (text, files, polls). Existing history, edits and reactions remain.</p>
+    <p>Room/groups, mentions, alerts, invites and private Help stay unchanged. No report is sent. Your choice is private; sends may fail.</p>
+    <p class="moot-direct-block-peer" hidden></p>
+    <p role="status" class="moot-direct-block-status">Checking current contact…</p>
+    <div class="moot-forward-batch-actions"><button type="button" class="btn btn-primary" id="moot-direct-block-confirm" hidden>Block new direct messages</button><button type="button" id="moot-direct-block-check" hidden>Check current setting</button></div></div>`);
+  const root=document.querySelector('.moot-direct-block-review'),modal=app.modal,session=app.sessionAbort.signal;
+  let c=null,timer=null,latest=null,busy=false;
+  const person=root.querySelector('.moot-direct-block-peer'),status=root.querySelector('[role=status]'),confirm=root.querySelector('#moot-direct-block-confirm'),check=root.querySelector('#moot-direct-block-check');
+  const current=()=>active(v,t)&&!t.revoked&&Boolean(member(t.peer))&&!session.aborted&&app.modal===modal&&root.isConnected;
+  const abort=()=>{clearTimeout(timer);c?.abort();c=null;};
+  session.addEventListener('abort',abort,{once:true});modal.dispose=()=>{abort();session.removeEventListener('abort',abort);if(still(v)&&t.peer)void refreshDirectBlock(v,t);};
+  async function call(path,opts={}){
+    abort();const request=new AbortController();c=request;timer=setTimeout(()=>request.abort(),10000);
+    try{return await api(path,{...opts,signal:request.signal,rejectRedirect:true});}
+    finally{if(c===request){clearTimeout(timer);c=null;}}
+  }
+  function wait(){busy=true;confirm.hidden=true;check.hidden=true;person.hidden=true;person.textContent='';}
+  function disclose(r,message){
+    latest=r;applyDirectBlock(v,t,r);person.hidden=false;
+    person.textContent='Contact: '+r.peer.name+' · '+role(r.peer)+' · Tag '+pickerCompareTag(t.peer);
+    status.textContent=message||(r.blocked?'Your block is on.':'Your block is off.');
+    confirm.textContent=r.blocked?'Unblock new direct messages':'Block new direct messages';confirm.hidden=false;check.hidden=true;busy=false;
+  }
+  async function read(desired=null){
+    if(!current())return;wait();
+    try{
+      const r=parseDirectBlock(v,t,await call(directBlockPath(t)));if(!current())return;
+      const roster=verifiedBatchRoster(v,await call('/members?view=directory'));if(!current())return;
+      const peer=roster.get(t.peer),observed=member(t.peer);
+      if(!peer||peer.name!==r.peer.name||!observed||observed.name!==r.peer.name)throw new Error('Contact changed.');
+      disclose(r,desired===null?null:r.blocked===desired?(desired?'New direct messages blocked.':'Your block removed. Sending may still be unavailable.'):'Requested change not confirmed. Review the current setting before changing again.');
+    }catch(e){if(current()){handleError(e);if(current()){latest=null;status.textContent='Could not verify the current setting. Nothing is confirmed. Check again.';check.hidden=false;busy=false;}}}
+  }
+  check.onclick=()=>{if(!busy)void read();};
+  confirm.onclick=async()=>{
+    if(!current()||busy||!latest)return;
+    const desired=!latest.blocked,expected=latest.peer.name;wait();status.textContent='Checking the current contact before changing…';
+    try{
+      const roster=verifiedBatchRoster(v,await call('/members?view=directory'));if(!current())return;
+      if(roster.get(t.peer)?.name!==expected||member(t.peer)?.name!==expected){latest=null;status.textContent='The contact changed. Check the current setting again.';check.hidden=false;busy=false;return;}
+      status.textContent='Saving your choice…';v.directBlockRevision++;
+      try{parseDirectBlock(v,t,await call('/conversations/direct-block',{method:'PATCH',body:{conversation:t.id,blocked:desired,expected_peer_name:expected}}));}
+      catch(e){if(!current())return;handleError(e);}
+      if(current())await read(desired);
+    }catch(e){if(current()){handleError(e);if(current()){latest=null;status.textContent='Could not verify the contact. No change was confirmed. Check again.';check.hidden=false;busy=false;}}}
+  };
+  void read();
+}
 function detailBody(t) {
   const name=threadTitle(t);
   const appearance=button('goto','Appearance settings','data-tab="more"');
@@ -3146,7 +3226,7 @@ function detailBody(t) {
     files+button('link-catalog','Links')+button('from-info-search','Search messages')+button('pinned','Pinned messages')+(view.savedAvailable?button('saved-messages','Saved messages'):'');
   if(t.peer){
     const peer=member(t.peer),compare=peer?pickerRecords(view,members()).get(peer.id):null;
-    return `${personalControls}${view.batchForwardPending?.file?button('check-file-forward','Check previous forward'):''}<p>Other room members can’t open this DM in the app. It isn’t end-to-end encrypted. The person operating this server can access stored messages.</p>
+    return `${personalControls}${view.directBlocksAvailable?button('direct-block-dialog',directBlocked(view,t)?'Unblock new direct messages':'Block new direct messages','class="btn btn-soft moot-direct-block-control"'):''}${view.batchForwardPending?.file?button('check-file-forward','Check previous forward'):''}<p>Other room members can’t open this DM in the app. It isn’t end-to-end encrypted. The person operating this server can access stored messages.</p>
       <p><strong>${esc(role(peer))}</strong>${peer?.app ? ' · '+esc(peer.app):''}</p>
       ${compare?.tag?`<p class="moot-contact-compare">${compare.blocked?'Contact tag conflict. Ask the owner to rename a contact.':'Contact tag <strong dir="ltr">'+esc(compare.tag)+'</strong> · Comparison only, not identity verification.'}</p>`:''}
       ${canReadAgentStatus(peer)?`<section class="om-notify-card" aria-label="Connection method"><h3>Connection method</h3><div class="moot-agent-connection-status" role="status" aria-live="polite">${agentConnectionSummary(view.agentConnections.get(peer.id),peer.id)}</div>${button('agent-connection-options','Check connection','data-member="'+esc(peer.id)+'" class="btn btn-soft"')}</section><section class="om-notify-card" aria-label="Notification readiness"><h3>Notification readiness</h3><div class="moot-notification-status" role="status" aria-live="polite">${notificationReadinessMarkup(agentStatus(peer.id))}</div>${button('agent-notification-status','Check readiness','data-member="'+esc(peer.id)+'" class="btn btn-soft"')}</section>`:''}
@@ -4766,6 +4846,7 @@ export function chatPreviewAction(e){
     }
     case 'latest': if(t){t.reviewingJump=false;t.scroll=null;void reload(v,t);}break;
     case 'details': if(t)threadInfo(v,t);break;
+    case 'direct-block-dialog': if(t)directBlockDialog(v,t);break;
     case 'personal-chat-pin': if(t)void changePersonalPin(v,t,el);break;
     case 'personal-chat-archive': if(t)void changePersonalArchive(v,t,el);break;
     case 'personal-chat-unread':if(t)void changePersonalUnread(v,t,el);break;
@@ -5135,7 +5216,7 @@ export function pauseChatPreview() {
   view.summary=null; view.directoryQueued=view.moreQueued=false;
   view.rosterRequest?.controller.abort(); view.rosterRequest=null;
   view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);
-  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
+  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.directBlockRead?.abort();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
   const picker=view.memberPicker;
   if(picker?.controller){
     picker.controller.abort();picker.controller=null;picker.checking=false;picker.failed=!picker.ready;
