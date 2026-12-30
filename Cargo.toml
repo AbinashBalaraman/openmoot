@@ -24,7 +24,7 @@ sqlite-sqlcipher = ["rusqlite/sqlcipher", "rusqlite/modern_sqlite"]
 tiny_http = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.32", features = ["blob"] }
+rusqlite = { version = "0.32", features = ["blob", "functions"] }
 libc = "0.2"
 chrono = "0.4"
 chrono-tz = "0.10"

@@ -120,6 +120,45 @@ pub(crate) fn search_scope_sql(db:&Connection)->AResult<String>{
     )"))
 }
 
+/// Optional constraints are exact current-directory identity and room-local
+/// calendar day. They never add a conversation or expose a historical roster.
+#[derive(Default)]
+pub(crate) struct SearchFilters<'a> {
+    pub sender: Option<&'a str>,
+    pub day: Option<&'a str>,
+    pub zone: Option<&'a str>,
+}
+impl SearchFilters<'_> {
+    pub(crate) fn prepare(&self, db: &Connection, room: &str, q: &str) -> AResult<(String, Option<String>, Value)> {
+        if self.sender.is_some_and(|id| id.is_empty() || id.len()>128) {return Err(bad("Invalid sender filter."));}
+        if self.zone.is_some() && self.day.is_none() {return Err(bad("A timezone requires a date filter."));}
+        let term=if q.trim().is_empty() && (self.sender.is_some() || self.day.is_some()) {String::new()}
+            else {crate::engine::require_text(Some(&json!(q)), "A search term",1,120)?};
+        let mut echo=json!({"sender":self.sender,"day":self.day,"zone":null});
+        let day_sql=if let Some(day)=self.day {
+            let date=chrono::NaiveDate::parse_from_str(day,"%Y-%m-%d")
+                .ok().filter(|d|day.len()==10 && d.format("%Y-%m-%d").to_string()==day && !day.starts_with("0000"))
+                .ok_or_else(||bad("Choose a valid calendar date."))?;
+            let zone:String=db.query_row("SELECT timezone FROM rooms WHERE id=?1",[room],|r|r.get(0)).map_err(db_err)?;
+            if self.zone.is_some_and(|expected|expected!=zone) {return Err(conflict("Room timezone changed. Reopen search and choose the date again."));}
+            let tz=crate::parse_tz(&zone).map_err(|_|bad("Invalid room timezone."))?;
+            echo["zone"]=json!(zone);
+            // Exact predicate before the page limit: no midnight fallback or
+            // guessed 24-hour duration. Handles repeated hours, skipped local
+            // dates and legacy naive UTC using the existing native parser.
+            use rusqlite::functions::FunctionFlags;
+            db.create_scalar_function("om_search_local_day",1,FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_DIRECTONLY,
+                move |ctx| {
+                    let wire=ctx.get::<String>(0)?;
+                    Ok(crate::engine::parse_iso(&wire).is_some_and(|dt|dt.with_timezone(&tz).date_naive()==date))
+                }).map_err(db_err)?;
+            Some(" AND om_search_local_day(m.created_at)".into())
+        }else{None};
+        Ok((term,day_sql,echo))
+    }
+    pub(crate) fn selected(&self)->bool { self.sender.is_some() || self.day.is_some() }
+}
+
 impl Engine {
     pub(crate) fn unread_for(&self, room:&str, viewer:&str, conv:&str) -> AResult<(i64,Option<i64>)> {
         self.conn.query_row("SELECT count(*),min(id) FROM messages WHERE room_id=?1 AND conversation=?3
@@ -176,31 +215,38 @@ impl Engine {
     /// Never enumerate or activate group schema in a database without groups.
     /// Results carry only normal message text and currently visible chat labels.
     pub fn search_all_messages(&self,room:&str,viewer:&str,q:&str,limit:i64,before:Option<i64>)->AResult<Value>{
+        self.search_all_messages_filtered(room,viewer,q,limit,before,SearchFilters::default())
+    }
+    pub(crate) fn search_all_messages_filtered(&self,room:&str,viewer:&str,q:&str,limit:i64,before:Option<i64>,filters:SearchFilters<'_>)->AResult<Value>{
         let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
         self.ensure_member(room,viewer)?;
-        let term=crate::engine::require_text(Some(&json!(q)),"A search term",1,120)?;
+        let (term,day_sql,echo)=filters.prepare(&tx,room,q)?;
+        let day_sql=day_sql.as_deref().unwrap_or("");
         let limit=limit.clamp(1,50);
         let upper=match before{Some(n) if n>0=>n-1,Some(_)=>return Err(bad("before must be a positive message ID.")),None=>i64::MAX};
         let literal=term.replace('\\',"\\\\").replace('%',"\\%").replace('_',"\\_");
         let scope=search_scope_sql(&tx)?;
-        let sql=format!("{scope} SELECT m.id,m.conversation,a.kind,a.title,a.peer_id,m.author_name,m.created_at,m.text
+        let sql=format!("{scope} SELECT m.id,m.conversation,a.kind,a.title,a.peer_id,m.author_name,m.created_at,m.text,m.author_id
             FROM allowed a JOIN messages m ON m.room_id=?1 AND m.conversation=a.conv
             WHERE m.id<=?3 AND m.deleted_at IS NULL AND m.text LIKE ?4 ESCAPE '\\'
+              AND (?6 IS NULL OR (m.author_id=?6 AND EXISTS(SELECT 1 FROM members s WHERE s.room_id=?1 AND s.id=?6))){day_sql}
             ORDER BY m.id DESC LIMIT ?5");
         let mut hits={
             let mut st=tx.prepare(&sql).map_err(db_err)?;
-            let rows=st.query_map(params![room,viewer,upper,format!("%{}%",literal),limit+1],|r|Ok(json!({
+            let rows=st.query_map(params![room,viewer,upper,format!("%{}%",literal),limit+1,filters.sender],|r|{let mut hit=json!({
                 "id":r.get::<_,i64>(0)?,"conversation":r.get::<_,String>(1)?,
                 "kind":r.get::<_,String>(2)?,"title":r.get::<_,String>(3)?,"peer_id":r.get::<_,Option<String>>(4)?,
                 "author":r.get::<_,String>(5)?,"created_at":r.get::<_,String>(6)?,"text":r.get::<_,String>(7)?
-            }))).map_err(db_err)?;
+            });if filters.sender.is_some(){hit["sender_id"]=json!(r.get::<_,Option<String>>(8)?);}Ok(hit)}).map_err(db_err)?;
             rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_err)?
         };
         // Defense in depth for the exact same current conversation contract.
         for h in &hits {self.validate_conversation(room,viewer,h["conversation"].as_str().unwrap_or(""),None)?;}
         let next=if hits.len()>limit as usize{hits.pop();hits.last().and_then(|h|h["id"].as_i64())}else{None};
         tx.commit().map_err(db_err)?;
-        Ok(json!({"room_id":room,"viewer_id":viewer,"query":term,"hits":hits,"next_before":next}))
+        let mut out=json!({"room_id":room,"viewer_id":viewer,"query":term,"hits":hits,"next_before":next});
+        if filters.selected(){out["filters"]=echo;}
+        Ok(out)
     }
     pub fn acknowledge(&self,room:&str,viewer:&str,conversation:&str,through:i64)->AResult<Value>{
         if through<1 {return Err(bad("through_id must be a positive message ID."));}

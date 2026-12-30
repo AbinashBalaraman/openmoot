@@ -1638,15 +1638,17 @@ fn dispatch_api(
                 };
                 Ok(json!({"message":message}))
             },
-            ("GET", ["search", "all-files"]) => e.search_all_chat_attachments(
+            ("GET", ["search", "all-files"]) => e.search_all_chat_attachments_filtered(
                 &room.id,&member.id,&qget(query,"q").unwrap_or_default(),
                 qget(query,"limit").map(|s|s.parse::<i64>().map_err(|_|bad("Invalid attachment search page."))).transpose()?.unwrap_or(20),
                 qget(query,"before").map(|s|s.parse::<i64>().map_err(|_|bad("Invalid attachment search page."))).transpose()?,
+                crate::chat::SearchFilters{sender:qget(query,"sender").as_deref(),day:qget(query,"day").as_deref(),zone:qget(query,"zone").as_deref()},
             ),
-            ("GET", ["search", "all"]) => e.search_all_messages(
+            ("GET", ["search", "all"]) => e.search_all_messages_filtered(
                 &room.id,&member.id,&qget(query,"q").unwrap_or_default(),
                 qget(query,"limit").and_then(|s|s.parse().ok()).unwrap_or(20),
                 qget(query,"before").map(|s|s.parse::<i64>().map_err(|_|bad("before must be a positive message ID."))).transpose()?,
+                crate::chat::SearchFilters{sender:qget(query,"sender").as_deref(),day:qget(query,"day").as_deref(),zone:qget(query,"zone").as_deref()},
             ),
             ("GET", ["search"]) => e.search_messages(
                 &room.id,

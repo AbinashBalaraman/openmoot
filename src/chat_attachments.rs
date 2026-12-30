@@ -319,11 +319,15 @@ impl Engine {
     /// Never select payload bytes, inspect content, activate schema, or expose
     /// the generated internal filename of a voice note.
     pub fn search_all_chat_attachments(&self,room:&str,viewer:&str,q:&str,limit:i64,before:Option<i64>)->AResult<Value>{
+        self.search_all_chat_attachments_filtered(room,viewer,q,limit,before,crate::chat::SearchFilters::default())
+    }
+    pub(crate) fn search_all_chat_attachments_filtered(&self,room:&str,viewer:&str,q:&str,limit:i64,before:Option<i64>,filters:crate::chat::SearchFilters<'_>)->AResult<Value>{
         qualified()?;
         if !(1..=20).contains(&limit)||before.is_some_and(|n|n<=0){return Err(bad("Invalid attachment search page."));}
         let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
         self.ensure_member(room,viewer)?;
-        let term=crate::engine::require_text(Some(&json!(q)),"A search term",1,120)?;
+        let (term,day_sql,echo)=filters.prepare(&tx,room,q)?;
+        let day_sql=day_sql.as_deref().unwrap_or("");
         let literal=term.replace('\\',"\\\\").replace('%',"\\%").replace('_',"\\_");
         let mut hits=Vec::new();
         if schema_available(&tx).map_err(db_err)?{
@@ -333,21 +337,22 @@ impl Engine {
                  "CASE WHEN vn.message_id IS NOT NULL THEN 'Voice message' ELSE f.name END")
             }else{("","f.name")};
             let sql=format!("{scope} SELECT m.id,m.conversation,a.kind,a.title,a.peer_id,m.author_name,m.created_at,m.text,
-                {visible_name},f.size
+                {visible_name},f.size,m.author_id
                 FROM allowed a JOIN messages m ON m.room_id=?1 AND m.conversation=a.conv
                 JOIN chat_attachments f ON f.message_id=m.id AND f.room_id=m.room_id AND f.conversation=m.conversation AND f.author_id=m.author_id
                 {voice_join}
                 WHERE m.kind='attachment' AND m.deleted_at IS NULL AND (?3 IS NULL OR m.id<?3)
                  AND (({visible_name}) LIKE ?4 ESCAPE '\\' OR m.text LIKE ?4 ESCAPE '\\')
+                AND (?6 IS NULL OR (m.author_id=?6 AND EXISTS(SELECT 1 FROM members s WHERE s.room_id=?1 AND s.id=?6))){day_sql}
                 ORDER BY m.id DESC LIMIT ?5");
             {
                 let mut st=tx.prepare(&sql).map_err(db_err)?;
-                let rows=st.query_map(params![room,viewer,before,format!("%{}%",literal),limit+1],|r|Ok(json!({
+                let rows=st.query_map(params![room,viewer,before,format!("%{}%",literal),limit+1,filters.sender],|r|{let mut hit=json!({
                     "id":r.get::<_,i64>(0)?,"conversation":r.get::<_,String>(1)?,
                     "kind":r.get::<_,String>(2)?,"title":r.get::<_,String>(3)?,"peer_id":r.get::<_,Option<String>>(4)?,
                     "author":r.get::<_,String>(5)?,"created_at":r.get::<_,String>(6)?,"text":r.get::<_,String>(7)?,
                     "file_name":r.get::<_,String>(8)?,"file_size":r.get::<_,i64>(9)?
-                }))).map_err(db_err)?;
+                });if filters.sender.is_some(){hit["sender_id"]=json!(r.get::<_,Option<String>>(10)?);}Ok(hit)}).map_err(db_err)?;
                 hits=rows.collect::<rusqlite::Result<_>>().map_err(db_err)?;
             }
         }
@@ -357,7 +362,9 @@ impl Engine {
         }
         let next=if hits.len()>limit as usize{hits.pop();hits.last().and_then(|h|h["id"].as_i64())}else{None};
         tx.commit().map_err(db_err)?;
-        Ok(json!({"room_id":room,"viewer_id":viewer,"query":term,"hits":hits,"next_before":next}))
+        let mut out=json!({"room_id":room,"viewer_id":viewer,"query":term,"hits":hits,"next_before":next});
+        if filters.selected(){out["filters"]=echo;}
+        Ok(out)
     }
 
     // All errors that might disclose membership or an attachment ID are

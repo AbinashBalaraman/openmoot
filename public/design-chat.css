@@ -704,7 +704,7 @@ html[data-om-design] #app .moot-chat-list .om-directory-search-row .moot-search-
 #app #moot-return-global-search {min-block-size:44px;min-inline-size:44px;font-size:.85rem;padding-inline:8px;}
 
 #modal-root .om-global-search-modes {display:grid;grid-template-columns:repeat(auto-fit,minmax(70px,1fr));gap:6px;margin-bottom:8px;}
-#modal-root .om-global-search-modes button {min-block-size:44px;border:1px solid var(--om-control,var(--line));border-radius:10px;font-weight:600;background:transparent;color:inherit;}
+#modal-root .om-global-search-modes button {min-block-size:44px;min-inline-size:0;padding-inline:5px;font-size:.82rem;overflow-wrap:anywhere;border:1px solid var(--om-control,var(--line));border-radius:10px;font-weight:600;background:transparent;color:inherit;}
 #modal-root .om-global-search-modes button[aria-pressed="true"] {background:var(--om-selected,var(--moot-out));border-color:var(--om-accent,var(--moot-focus));color:var(--om-ink,currentColor);}
 #modal-root .om-global-results .om-global-file-name {display:block;overflow-wrap:anywhere;font-weight:650;line-height:1.4;}
 #modal-root .om-global-results .om-global-file-size {display:block;color:var(--om-muted,currentColor);font-size:.8rem;}
@@ -719,3 +719,11 @@ html[data-om-design] #app .moot-chat-list .om-directory-search-row .moot-search-
 #moot-catalog-results [data-chat-action="catalog-link"] .moot-row-text strong {white-space:normal;overflow-wrap:anywhere;}
 
 #modal-root #moot-global-links-refresh:not([hidden]) {min-height:44px;}
+
+/* Keep optional all-chat filters compact and usable at short mobile heights. */
+#modal-root .om-global-filter-fields {display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 8px;align-items:center;flex:1 1 100%;min-width:0;}
+#modal-root .om-global-filter-fields label {grid-column:1;min-width:0;overflow-wrap:anywhere;font-size:.85rem;}
+#modal-root .om-global-filter-fields :is(select,input) {grid-column:2;min-width:0;width:100%;min-height:44px;box-sizing:border-box;}
+#modal-root #moot-date-zone {grid-column:1/-1;overflow-wrap:anywhere;font-size:.78rem;}
+#modal-root #moot-search-form [hidden] {display:none!important;}
+#modal-root #moot-link-filters {min-block-size:44px;min-inline-size:44px;}

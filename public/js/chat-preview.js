@@ -2776,6 +2776,7 @@ async function showPins(v,t) {
 // SQLite LIKE on the stock server folds ASCII case only; preserve the exact matched
 // source text. Slice surrounding code points, never a UTF-16 half-surrogate.
 function searchExcerpt(text,term) {
+  if(!term)return esc(Array.from(text).slice(0,140).join(''));
   const fold=s=>s.replace(/[A-Z]/g,ch=>ch.toLowerCase());
   const pos=fold(text).indexOf(fold(term));
   if(pos<0)return esc(Array.from(text).slice(0,140).join(''));
@@ -2784,21 +2785,25 @@ function searchExcerpt(text,term) {
     '</mark>'+esc(right.slice(0,82).join(''))+(right.length>82?'…':'');
 }
 function searchFileName(name,term){
+  if(!term)return esc(name);
   const fold=s=>s.replace(/[A-Z]/g,ch=>ch.toLowerCase()),pos=fold(name).indexOf(fold(term));
   return pos<0?esc(name):esc(name.slice(0,pos))+'<mark>'+esc(name.slice(pos,pos+term.length))+'</mark>'+esc(name.slice(pos+term.length));
 }
 // Fresh ordinary scopes after the search response prevent a delayed result
 // from painting text for a now-removed chat/contact. Never cache result text.
-async function globalSearchScope(v,signal){
-  const [m,g]=await Promise.all([
+async function globalSearchScope(v,signal,zone=null){
+  const [m,g,r]=await Promise.all([
     api('/members?view=directory',{signal,rejectRedirect:true}),
     api('/chat-groups',{signal,rejectRedirect:true}),
+    zone?api('/room',{signal,rejectRedirect:true}):null,
   ]);
   if(!visible(v)||signal.aborted)throw new Error('Search no longer current.');
   if(!Array.isArray(m.members)||m.members.some(x=>typeof x?.id!=='string'||typeof x.name!=='string')||
       !m.members.some(x=>x.id===v.identity.viewer)||!Array.isArray(g.groups)||
       g.groups.some(x=>!isGroup(x?.id)||typeof x.title!=='string'||!Array.isArray(x.member_ids)||!x.member_ids.includes(v.identity.viewer)))
     throw new Error('Unverified search scope.');
+  if(zone&&(r?.room?.info?.id!==app.state.room.id||r.room.info.viewer?.id!==v.identity.viewer||r.room.info.timezone!==zone||app.state.room.timezone!==zone))
+    throw Object.assign(new Error('Room timezone changed.'),{zoneChanged:true});
   return {members:new Map(m.members.map(x=>[x.id,x])),groups:new Map(g.groups.map(x=>[x.id,x]))};
 }
 function globalSearchTitle(v,scope,h){
@@ -2807,23 +2812,66 @@ function globalSearchTitle(v,scope,h){
   if(['group','channel'].includes(h.kind)&&h.conversation.startsWith(h.kind+':')&&h.peer_id==null)return scope.groups.get(h.conversation)?.title;
   return undefined;
 }
+function searchDayMatches(wire,filters){
+  if(!filters.day)return true;
+  try{
+    const date=new Date(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(wire)?wire+'Z':wire);
+    const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:filters.zone,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date).map(p=>[p.type,p.value]));
+    return parts.year.padStart(4,'0')+'-'+parts.month+'-'+parts.day===filters.day;
+  }catch{return false;}
+}
 function globalSearchDialog(v,restore=null){
   if(!visible(v))return;
   const filesAvailable=app.state?.chat_attachments_available===true;
   const modes=`<div class="om-global-search-modes" role="group" aria-label="Search type"><button type="button" data-search-mode="messages" aria-pressed="true">Messages</button>${filesAvailable?'<button type="button" data-search-mode="files" aria-pressed="false">Photos &amp; files</button>':''}<button type="button" data-search-mode="links" aria-pressed="false">Links</button></div>`;
-  showDialog('Search all chats',`${modes}<form id="moot-search-form"><label for="moot-query">Search messages in your chats</label><input id="moot-query" name="q" type="search" maxlength="120" required data-autofocus><button type="submit">Search</button></form><p id="moot-search-status" role="status" tabindex="-1"></p><div id="moot-search-pages" aria-label="Search result pages" role="group" hidden><button type="button" id="moot-search-newer" hidden>Show newer matches</button><button type="button" id="moot-search-older" hidden>Show older matches</button><button type="button" class="btn btn-soft" id="moot-global-links-refresh" aria-label="Refresh links" hidden>Refresh</button></div><ul id="moot-results" class="moot-rows om-global-results"></ul>`);
+  showDialog('Search all chats',`${modes}<form id="moot-search-form"><label for="moot-query" id="moot-query-label">Search messages in your chats</label><input id="moot-query" name="q" type="search" maxlength="120" data-autofocus><button type="button" id="moot-link-filters" aria-expanded="false" aria-controls="moot-search-filter-fields" hidden>Filters</button><div class="om-global-filter-fields" id="moot-search-filter-fields"><label for="moot-search-sender">From</label><select id="moot-search-sender" name="sender" disabled><option value="">Anyone</option></select><label for="moot-search-day">Date</label><input id="moot-search-day" name="day" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="moot-date-zone"><small id="moot-date-zone" class="muted"></small></div><button type="submit" id="moot-global-submit">Search</button></form><p id="moot-search-status" role="status" tabindex="-1"></p><div id="moot-search-pages" aria-label="Search result pages" role="group" hidden><button type="button" id="moot-search-newer" hidden>Show newer matches</button><button type="button" id="moot-search-older" hidden>Show older matches</button><button type="button" class="btn btn-soft" id="moot-global-links-refresh" aria-label="Refresh links" hidden>Refresh</button></div><ul id="moot-results" class="moot-rows om-global-results"></ul>`);
   const form=document.getElementById('moot-search-form'),status=document.getElementById('moot-search-status'),results=document.getElementById('moot-results'),pages=document.getElementById('moot-search-pages'),newer=document.getElementById('moot-search-newer'),older=document.getElementById('moot-search-older'),modal=app.modal,refreshLinks=document.getElementById('moot-global-links-refresh');
   const current=()=>visible(v)&&app.modal===modal&&form.isConnected;
-  let displayed=null,nextBefore=null,controller=null,opening=false,mode=restore?.mode==='links'?'links':filesAvailable&&restore?.mode==='files'?'files':'messages';
+  const zone=app.state.room.timezone||'UTC',sender=form.elements.sender,day=form.elements.day,q=form.elements.q;
+  form.querySelector('#moot-date-zone').textContent='Dates use '+zone+' room time.';
+  const getFilters=()=>({sender:sender.value||null,day:day.value||null,zone:day.value?zone:null});
+  const filtered=f=>Boolean(f.sender||f.day);
+  const sameFilters=(a,b)=>a.sender===b.sender&&a.day===b.day&&a.zone===b.zone;
+  day.value=restore?.filters?.day||'';
+  const rosterController=new AbortController();
+  function paintSenders(members,selected=sender.value){
+    const people=[...members.values()].sort((a,b)=>a.name.localeCompare(b.name));
+    const nameKey=m=>m.name.normalize('NFKC').toLowerCase();
+    const counts=new Map(),tails=new Map();for(const m of people){counts.set(nameKey(m),(counts.get(nameKey(m))||0)+1);tails.set(m.id.slice(-6),(tails.get(m.id.slice(-6))||0)+1);}
+    sender.replaceChildren(new Option('Anyone',''));
+    for(const m of people){
+      const label=m.name+(m.id===v.identity.viewer?' (you)':'')+(counts.get(nameKey(m))>1?' · '+(m.app||m.role||'contact')+' · '+(tails.get(m.id.slice(-6))>1?m.id:'…'+m.id.slice(-6)):'');
+      sender.add(new Option(label,m.id));
+    }
+    sender.value=members.has(selected)?selected:'';
+    sender.disabled=false;
+    return !selected||members.has(selected);
+  }
+  let displayed=null,nextBefore=null,controller=null,opening=false,interacted=false,mode=restore?.mode==='links'?'links':filesAvailable&&restore?.mode==='files'?'files':'messages';
   const modeControls=[...form.closest('.moot-modal').querySelectorAll('[data-search-mode]')];
-  const paintMode=()=>{for(const b of modeControls)b.setAttribute('aria-pressed',String(b.dataset.searchMode===mode));form.hidden=mode==='links';refreshLinks.hidden=mode!=='links';form.querySelector('label').textContent=mode==='files'?'Search file names and captions':'Search messages in your chats';older.textContent=mode==='links'?'Older messages':'Show older matches';newer.textContent=mode==='links'?'Newer messages':'Show newer matches';};
+  const linkFilters=form.querySelector('#moot-link-filters'),filterFields=form.querySelector('#moot-search-filter-fields'),submit=form.querySelector('#moot-global-submit');
+  let linksFilterExpanded=Boolean(restore?.filters?.sender||restore?.filters?.day);
+  function paintFilters(){
+    const links=mode==='links',applied=filtered(getFilters());
+    if(links&&applied)linksFilterExpanded=true;
+    const expanded=!links||linksFilterExpanded;
+    linkFilters.hidden=!links||applied;filterFields.hidden=submit.hidden=!expanded;
+    linkFilters.setAttribute('aria-expanded',String(linksFilterExpanded));
+    linkFilters.textContent=linksFilterExpanded?'Hide filters':'Filters';
+  }
+  linkFilters.addEventListener('click',()=>{linksFilterExpanded=!linksFilterExpanded;paintFilters();});
+  const paintMode=()=>{for(const b of modeControls)b.setAttribute('aria-pressed',String(b.dataset.searchMode===mode));q.hidden=mode==='links';form.querySelector('#moot-query-label').hidden=mode==='links';refreshLinks.hidden=mode!=='links';form.querySelector('#moot-query-label').textContent=mode==='files'?'Search file names and captions':'Search messages in your chats';older.textContent=mode==='links'?'Older messages':'Show older matches';newer.textContent=mode==='links'?'Newer messages':'Show newer matches';paintFilters();};
   paintMode();
-  form.elements.q.value=(restore?.mode==='links'?'':restore?.term)||v.query||'';
+  q.value=restore?(restore.mode==='links'?'':restore.term||''):(v.query||'');
   const clear=()=>{results.replaceChildren();pages.hidden=true;displayed=null;nextBefore=null;};
-  modal.dispose=()=>{controller?.abort();if(v.globalSearchDialog?.form===form)v.globalSearchDialog=null;};
+  modal.dispose=()=>{rosterController.abort();controller?.abort();if(v.globalSearchDialog?.form===form)v.globalSearchDialog=null;};
   v.globalSearchDialog={form,prune(kind,ids){
     if(!current())return;
     let removed=false;
+    if(kind==='dm'&&sender.value&&!ids.has(sender.value)){
+      controller?.abort();opening=false;clear();sender.value='';status.textContent='That sender is no longer available. Choose a current contact.';removed=true;
+    }
+    if(kind==='dm'&&v.roster&&!sender.disabled){paintSenders(v.roster);paintFilters();}
     for(const el of results.querySelectorAll('button[data-conversation]')){
       const target=el.dataset.kind==='dm'?el.dataset.peer:el.dataset.conversation;
       if((kind==='dm'?el.dataset.kind==='dm':['group','channel'].includes(el.dataset.kind))&&!ids.has(target)){el.closest('li')?.remove();removed=true;}
@@ -2831,7 +2879,8 @@ function globalSearchDialog(v,restore=null){
     if(removed)status.textContent='Some matches are no longer available. Search again to refresh.';
   }};
   async function run(term,cursors,restoreId=null,paging=false){
-    if(!current()||!term||opening)return;
+    if(!current()||opening)return;
+    const constraints=getFilters();if(!term&&!filtered(constraints)){status.textContent='Enter a phrase or choose a sender or date.';return;}
     controller?.abort();const c=new AbortController();controller=c;v.search=c;
     const before=cursors.at(-1),wantedMode=mode;
     // Every explicit renderer-supported HTTP(S) link includes ASCII http. Existing
@@ -2841,20 +2890,26 @@ function globalSearchDialog(v,restore=null){
     status.textContent=wantedMode==='links'?'Checking messages…':'Searching…';older.disabled=newer.disabled=refreshLinks.disabled=true;
     if(!paging)clear();
     try{
-      const r=await api((wantedMode==='files'?'/search/all-files':'/search/all')+'?limit=20&q='+encodeURIComponent(term)+(before?'&before='+before:''),{signal:c.signal,rejectRedirect:true});
+      const args=new URLSearchParams({limit:20,q:term});if(before)args.set('before',before);
+      for(const [key,value] of Object.entries(constraints))if(value)args.set(key,value);
+      const r=await api((wantedMode==='files'?'/search/all-files':'/search/all')+'?'+args.toString(),{signal:c.signal,rejectRedirect:true});
       if(!current()||c.signal.aborted||mode!==wantedMode)return;
-      if((app.state.room.id&&r.room_id!==app.state.room.id)||r.viewer_id!==v.identity.viewer||typeof r.query!=='string'||!r.query||(wantedMode==='links'&&r.query!=='http')||!Array.isArray(r.hits)||r.hits.length>20||
+      if((app.state.room.id&&r.room_id!==app.state.room.id)||r.viewer_id!==v.identity.viewer||typeof r.query!=='string'||(!r.query&&!filtered(constraints))||(wantedMode==='links'&&r.query!=='http')||(filtered(constraints)?!r.filters||!sameFilters(r.filters,constraints):r.filters!=null)||!Array.isArray(r.hits)||r.hits.length>20||
           r.hits.some((h,i)=>!Number.isSafeInteger(h?.id)||h.id<1||(before&&h.id>=before)||(i>0&&h.id>=r.hits[i-1].id)||
-            typeof h.conversation!=='string'||typeof h.kind!=='string'||typeof h.title!=='string'||typeof h.author!=='string'||typeof h.text!=='string'||typeof h.created_at!=='string'||(wantedMode==='files'&&(!safeChatFileName(h.file_name)||!Number.isSafeInteger(h.file_size)||h.file_size<1||h.file_size>CHAT_FILE_LIMIT))))
+            typeof h.conversation!=='string'||typeof h.kind!=='string'||typeof h.title!=='string'||typeof h.author!=='string'||typeof h.text!=='string'||typeof h.created_at!=='string'||(constraints.sender&&h.sender_id!==constraints.sender)||!searchDayMatches(h.created_at,constraints)||(wantedMode==='files'&&(!safeChatFileName(h.file_name)||!Number.isSafeInteger(h.file_size)||h.file_size<1||h.file_size>CHAT_FILE_LIMIT))))
         throw new Error('Unverified search results.');
       const next=r.next_before??null;
       if(next!==null&&(!Number.isSafeInteger(next)||next!==r.hits.at(-1)?.id||(before&&next>=before)))throw new Error('Unverified search cursor.');
-      const scope=await globalSearchScope(v,c.signal);
+      const scope=await globalSearchScope(v,c.signal,constraints.zone);
+      if(constraints.sender&&!scope.members.has(constraints.sender)){
+        if(current()&&!c.signal.aborted){paintSenders(scope.members,'');paintFilters();clear();status.textContent='That sender is no longer available. Choose a current contact.';}
+        return;
+      }
       if(!current()||c.signal.aborted||mode!==wantedMode)return;
       const scoped=r.hits.map(h=>({h,title:globalSearchTitle(v,scope,h)})).filter(x=>typeof x.title==='string');
       const hits=wantedMode==='links'?scoped.map(x=>({...x,links:messageLinkParts(x.h.text).filter(p=>p.href)})).filter(x=>x.links.length):scoped;
-      displayed={term:r.query,cursors,mode:wantedMode};nextBefore=next;
-      status.textContent=hits.length?`${hits.length} ${hits.length===1?'match':'matches'} on this page for “${r.query}”`:wantedMode==='files'?'No matching files on this page.':'No matching messages on this page.';
+      displayed={term:r.query,cursors,mode:wantedMode,filters:constraints};nextBefore=next;
+      status.textContent=hits.length?`${hits.length} ${hits.length===1?'match':'matches'} on this page${r.query?' for “'+r.query+'”':''}`:wantedMode==='files'?'No matching files on this page.':'No matching messages on this page.';
       if(wantedMode==='links')status.textContent=(hits.length?hits.length+' linked '+(hits.length===1?'message':'messages')+' on this page.':'No links in this batch.')+(next!==null?' Older messages may contain links.':' No older link candidates.');
       if(scoped.length!==r.hits.length)status.textContent+=' Some matches are no longer available.';
       results.replaceChildren();
@@ -2882,7 +2937,7 @@ function globalSearchDialog(v,restore=null){
     }catch(error){
       if(current()&&!c.signal.aborted){
         handleError(error);
-        if(current()){clear();if(wantedMode==='links'){older.hidden=newer.hidden=true;refreshLinks.hidden=false;pages.hidden=false;}status.textContent='Could not search current chats. Reconnect and try again.';}
+        if(current()){clear();if(wantedMode==='links'){older.hidden=newer.hidden=true;refreshLinks.hidden=false;pages.hidden=false;}status.textContent=error.zoneChanged||error.status===409?'Room timezone changed. Close search and choose the date again.':'Could not search current chats. Reconnect and try again.';}
       }
     }finally{if(current()&&!c.signal.aborted)older.disabled=newer.disabled=refreshLinks.disabled=false;}
   }
@@ -2890,7 +2945,7 @@ function globalSearchDialog(v,restore=null){
     if(!displayed||opening||!current()||!btn.isConnected)return;
     if(navigator.onLine===false){status.textContent='Offline. Reconnect before opening a result.';return;}
     const record={id:Number(btn.dataset.id),conversation:btn.dataset.conversation,kind:btn.dataset.kind,peer_id:btn.dataset.peer||null};
-    const context={term:displayed.term,cursors:[...displayed.cursors],id:record.id,mode:displayed.mode};
+    const context={term:displayed.term,cursors:[...displayed.cursors],id:record.id,mode:displayed.mode,filters:displayed.filters};
     if(context.mode==='links')record.links=btn.dataset.links;
     if(context.mode==='files'){record.fileName=btn.dataset.fileName;record.fileSize=Number(btn.dataset.fileSize);}
     opening=true;controller?.abort();const c=new AbortController();controller=c;v.search=c;
@@ -2901,7 +2956,7 @@ function globalSearchDialog(v,restore=null){
       if(!current()||c.signal.aborted)return;
       const m=response.message,fold=s=>s.replace(/[A-Z]/g,ch=>ch.toLowerCase());
       if(!m||m.id!==record.id||m.conversation!==record.conversation||typeof m.text!=='string')throw new Error('Unverified message.');
-      if(m.deleted_at)throw Object.assign(new Error('Search result changed.'),{unavailable:true});
+      if(m.deleted_at||(context.filters.sender&&m.author_id!==context.filters.sender)||!searchDayMatches(m.created_at,context.filters))throw Object.assign(new Error('Search result changed.'),{unavailable:true});
       const matchedCaption=fold(m.text).includes(fold(context.term));
       if(context.mode==='files'){
         const file=chatAttachment(m),name=file?.voice_note?'Voice message':file?.name;
@@ -2910,9 +2965,9 @@ function globalSearchDialog(v,restore=null){
       }else if(context.mode==='links'){
         if(JSON.stringify(sharedMessageLinks(m))!==record.links)throw Object.assign(new Error('Search result changed.'),{unavailable:true});
       }else if(!matchedCaption)throw Object.assign(new Error('Search result changed.'),{unavailable:true});
-      const scope=await globalSearchScope(v,c.signal);
+      const scope=await globalSearchScope(v,c.signal,context.filters.zone);
       if(!current()||c.signal.aborted)return;
-      if(!globalSearchTitle(v,scope,record))throw Object.assign(new Error('Search result unavailable.'),{unavailable:true});
+      if((context.filters.sender&&!scope.members.has(context.filters.sender))||!globalSearchTitle(v,scope,record))throw Object.assign(new Error('Search result unavailable.'),{unavailable:true});
       if(record.kind==='dm'&&!member(record.peer_id))await refreshRoster(v);
       if(['group','channel'].includes(record.kind)&&!groupFor(v,record.conversation))await refreshDirectory(v);
       if(!current()||c.signal.aborted)return;
@@ -2923,7 +2978,7 @@ function globalSearchDialog(v,restore=null){
         handleError(error);
         if(current()){
           if(error.unavailable||[403,404].includes(error.status)){btn.closest('li')?.remove();status.textContent='This search result is no longer available. Search again.';}
-          else status.textContent='Could not check this message. Reconnect and try again.';
+          else if(error.zoneChanged){clear();status.textContent='Room timezone changed. Close search and choose the date again.';}else status.textContent='Could not check this message. Reconnect and try again.';
         }
       }
     }finally{
@@ -2932,16 +2987,26 @@ function globalSearchDialog(v,restore=null){
   }
   for(const b of modeControls)b.addEventListener('click',()=>{
     if(!current()||b.dataset.searchMode===mode)return;
-    controller?.abort();opening=false;mode=b.dataset.searchMode;clear();paintMode();status.textContent='';
-    if(mode==='links')void run('http',[null]);else if(form.elements.q.value.trim())void run(form.elements.q.value.trim(),[null]);
+    interacted=true;controller?.abort();opening=false;mode=b.dataset.searchMode;if(mode==='links')linksFilterExpanded=filtered(getFilters());clear();paintMode();status.textContent='';
+    if(mode==='links')void run('http',[null]);else if(q.value.trim()||filtered(getFilters()))void run(q.value.trim(),[null]);
   });
-  form.elements.q.addEventListener('input',()=>{controller?.abort();opening=false;clear();status.textContent='';});
-  form.addEventListener('submit',e=>{e.preventDefault();if(mode!=='links')void run(form.elements.q.value.trim(),[null]);});
+  const changed=()=>{interacted=true;controller?.abort();opening=false;clear();paintFilters();status.textContent='';};
+  q.addEventListener('input',changed);sender.addEventListener('change',changed);day.addEventListener('input',changed);
+  form.addEventListener('submit',e=>{e.preventDefault();interacted=true;void run(mode==='links'?'http':q.value.trim(),[null]);});
   refreshLinks.addEventListener('click',()=>{if(mode==='links')void run('http',[null]);});
   older.addEventListener('click',()=>{if(displayed&&nextBefore)void run(displayed.term,[...displayed.cursors,nextBefore],null,true);});
   newer.addEventListener('click',()=>{if(displayed&&displayed.cursors.length>1)void run(displayed.term,displayed.cursors.slice(0,-1),null,true);});
-  if(restore)void run(restore.mode==='links'?'http':restore.term,restore.cursors||[null],restore.id);
-  else if(form.elements.q.value.trim())void run(form.elements.q.value.trim(),[null]);
+  // The picker is populated only from the ordinary current directory.
+  void globalSearchScope(v,rosterController.signal).then(scope=>{
+    if(!current())return;
+    if(!paintSenders(scope.members,(!interacted&&restore?.filters?.sender)||sender.value)){
+      clear();status.textContent='That sender is no longer available. Choose a current contact.';return;
+    }
+    paintFilters();
+    if(!interacted&&restore?.filters?.zone&&restore.filters.zone!==zone){status.textContent='Room timezone changed. Choose the date again.';return;}
+    if(restore&&!interacted)void run(restore.mode==='links'?'http':restore.term,restore.cursors||[null],restore.id);
+  }).catch(()=>{if(current()){sender.disabled=true;if(!controller)status.textContent='Could not load current contacts. Close search and reconnect to choose a sender.';}});
+  if(!restore&&q.value.trim())void run(q.value.trim(),[null]);
 }
 function searchDialog(v,t,restore=false){
   const stored=restore?t.returnSearch:null;

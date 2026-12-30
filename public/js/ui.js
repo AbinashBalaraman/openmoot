@@ -71,7 +71,8 @@ const timeFormatters = new Map();
 const formatLocale = 'en-US';
 
 function fmt(iso, opts, zone = tz()) {
-  const date = iso instanceof Date ? iso : new Date(iso);
+  // Native legacy timestamps without an offset are UTC, not device-local.
+  const date = iso instanceof Date ? iso : new Date(typeof iso==='string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(iso)?iso+'Z':iso);
   if (Number.isNaN(date.getTime())) return '—';
   const key = JSON.stringify([formatLocale, zone, opts]);
   let formatter = timeFormatters.get(key);
