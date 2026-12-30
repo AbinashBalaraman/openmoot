@@ -612,6 +612,15 @@ html[data-om-design] #app .moot-thread-header #moot-private-return:not([hidden])
 .moot-batch-row{display:flex;gap:8px;min-width:0;align-items:center;}
 .moot-batch-index{font-weight:600;flex:none;}
 .moot-batch-info{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere;}
+#moot-batch-items .moot-batch-caption-trigger{flex:1 1 auto;min-height:44px;min-width:44px;border:0;background:transparent;color:inherit;text-align:start;padding:0;cursor:pointer;align-content:center;}
+.moot-batch-caption-trigger :is(.moot-batch-caption-summary,.moot-batch-caption-add){text-decoration:underline;color:var(--om-ink,currentColor);}
+.moot-batch-caption-summary{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
+.moot-batch-caption-editor{display:grid;gap:6px;min-width:0;}
+.moot-batch-caption-editor[hidden],#modal-root .modal:has(#moot-batch-caption-editor) .moot-batch-actions[hidden],#modal-root #moot-batch-items[hidden]{display:none!important;}
+.moot-batch-caption-editor label{font-weight:600;overflow-wrap:anywhere;}
+.moot-batch-caption-editor textarea{width:100%;min-height:44px;max-height:clamp(44px,22dvh,136px);resize:vertical;box-sizing:border-box;font:inherit;}
+#moot-batch-caption-count{margin:0;font-size:.81rem;overflow-wrap:anywhere;}
+.moot-batch-caption-editor textarea[aria-invalid="true"]{border-color:var(--om-danger,var(--moot-focus));}
 .moot-batch-info small{font-size:.76rem;color:var(--om-muted);}
 .moot-batch-row-actions{display:flex;gap:5px;justify-content:flex-end;}
 .moot-batch-row-actions button{min-height:44px;min-width:44px;border-radius:8px;padding:4px 7px;}
@@ -627,6 +636,12 @@ html[data-om-design] #app .moot-thread-header #moot-private-return:not([hidden])
   .moot-batch-row-actions{gap:3px;}
   .moot-batch-row-actions button{padding:4px;font-size:.75rem;}
   .moot-batch-info strong{font-size:.85rem;}
+  #moot-batch-items .moot-batch-caption-trigger{grid-template-columns:minmax(0,1fr) auto;gap:0;align-items:center;}
+  #moot-batch-items .moot-batch-caption-trigger strong{grid-column:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  #moot-batch-items .moot-batch-caption-trigger .moot-batch-file-meta{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  #moot-batch-items .moot-batch-caption-trigger .moot-batch-caption-summary{grid-column:1/-1;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  #moot-batch-items .moot-batch-caption-trigger :is(.moot-batch-caption-add,.moot-batch-caption-prefix){display:none;}
+  #moot-batch-items .moot-batch-caption-trigger::after{content:"✎";grid-column:2;grid-row:1;font-size:.95rem;line-height:1;color:var(--om-ink,currentColor);}
 }
 
 .moot-group-overview {display:grid;gap:4px;margin-bottom:6px;min-width:0;}

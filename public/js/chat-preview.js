@@ -1607,6 +1607,13 @@ async function send(v,t,form){
   }
 }
 
+// The native attachment endpoint trims Rust Unicode whitespace and counts
+// Unicode scalars, not UTF-16 units. Keep the raw editor value; never truncate.
+function batchCaption(value){
+  const text=value.replace(/^[\x09-\x0d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\x09-\x0d \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu,'');
+  const count=Array.from(text).length,unicode=/[\uD800-\uDFFF]/u.test(text);
+  return {text,count,valid:!unicode&&count<=8000,error:unicode?'Caption contains invalid Unicode. Edit it before sending.':count>8000?'Caption is too long (max 8,000 characters).':''};
+}
 function createFileBatch(v,t,d,files){
   if(!canAttach(v,t)||d.batch||d.pending||v.voice)return;
   if(files.length<2||files.length>5){d.status='Choose two to five files for a batch.';paintComposer(v,t);return;}
@@ -1614,7 +1621,7 @@ function createFileBatch(v,t,d,files){
     d.status='Every selected file must have a safe name and be nonempty, up to 512 KiB. Nothing selected for sending.';paintComposer(v,t);return;
   }
   const items=files.map(file=>({id:globalThis.crypto?.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join(''),
-    file,name:file.name.trim(),size:file.size,status:'ready',body:null,attemptedAt:null}));
+    file,name:file.name.trim(),size:file.size,caption:'',status:'ready',body:null,attemptedAt:null}));
   d.batch={items,notice:'',started:false,discardAsked:false};d.status='';
   paintList(v);paintComposer(v,t);openBatchReview(v,t);
 }
@@ -1632,15 +1639,47 @@ function openBatchReview(v,t){
   if(!batch||d.pending)return;
   clearFileRead(v);
   const destination=(t.peer?'Direct message to ':isGroup(t.id)?(groupFor(v,t.id)?.kind==='channel'?'Channel: ':'Group: '):'Room: ')+threadTitle(t);
-  showDialog('Send separate files','<p class="moot-batch-destination" dir="auto"><strong>'+esc(destination)+'</strong></p><p class="moot-batch-note">Originals sent separately, in order. Your draft, reply and selected file stay unchanged. No captions are copied.</p><p id="moot-batch-status" role="status"></p><div class="moot-batch-actions"><button type="button" class="btn btn-primary" id="moot-batch-send"></button><button type="button" class="btn btn-soft" id="moot-batch-discard">Discard batch</button></div><ol id="moot-batch-items" aria-label="Files in send order"></ol>');
-  const op={thread:t,draft:d,batch,session:app.sessionAbort.signal,modal:app.modal,run:null};
+  showDialog('Send separate files','<p class="moot-batch-destination" dir="auto"><strong>'+esc(destination)+'</strong></p><p class="moot-batch-note">Sent separately, in order. Your draft, reply and selected file stay unchanged. No captions are copied.</p><p id="moot-batch-status" role="status"></p><div class="moot-batch-actions"><button type="button" class="btn btn-primary" id="moot-batch-send"></button><button type="button" class="btn btn-soft" id="moot-batch-discard">Discard batch</button></div><ol id="moot-batch-items" aria-label="Files in send order"></ol><section id="moot-batch-caption-editor" class="moot-batch-caption-editor" hidden><label for="moot-batch-caption-text" id="moot-batch-caption-label">Caption</label><textarea id="moot-batch-caption-text" rows="3" placeholder="Add an optional caption" aria-describedby="moot-batch-caption-count"></textarea><p id="moot-batch-caption-count" role="status"></p><div class="moot-batch-actions"><button type="button" class="btn btn-primary" id="moot-batch-caption-done">Done</button><button type="button" class="btn btn-soft" id="moot-batch-caption-cancel">Cancel</button></div></section>');
+  const op={thread:t,draft:d,batch,session:app.sessionAbort.signal,modal:app.modal,run:null,editing:null};
   const list=document.getElementById('moot-batch-items'),sendButton=document.getElementById('moot-batch-send'),discard=document.getElementById('moot-batch-discard'),status=document.getElementById('moot-batch-status');
+  const editor=document.getElementById('moot-batch-caption-editor'),captionInput=document.getElementById('moot-batch-caption-text'),captionLabel=document.getElementById('moot-batch-caption-label'),captionCount=document.getElementById('moot-batch-caption-count'),captionDone=document.getElementById('moot-batch-caption-done'),captionCancel=document.getElementById('moot-batch-caption-cancel');
+  const reviewParts=[status,sendButton.parentElement,list,list.parentElement.querySelector('.moot-batch-note')];
   if(!op.modal||!list||op.session.aborted)return;
   v.batchReview=op;
   const current=()=>currentBatchReview(v,op)&&list.isConnected;
   const pending=()=>batch.items.find(i=>i.status!=='confirmed');
   const done=()=>batch.items.length>0&&!pending();
   const expired=i=>Boolean(i&&i.attemptedAt!==null&&Date.now()-i.attemptedAt>=SEND_RETRY_MAX_AGE);
+  const editable=i=>Boolean(i&&['ready','failed'].includes(i.status)&&i.attemptedAt===null&&!i.body&&!op.run);
+  const retrying=i=>Boolean(i&&['unknown','failed'].includes(i.status));
+  const invalidForSend=next=>(retrying(next)?[next]:batch.items.filter(i=>i.status!=='confirmed')).find(i=>!batchCaption(i.caption).valid);
+  function paintCaptionCount(){
+    if(!current()||!op.editing)return;
+    const c=batchCaption(op.editing.item.caption);
+    captionCount.textContent=c.count.toLocaleString('en-US')+' / 8,000 characters'+(c.error?' · '+c.error:'');
+    captionInput.setAttribute('aria-invalid',String(!c.valid));
+  }
+  function editCaption(item){
+    if(!current()||!editable(item)||op.editing)return;
+    op.editing={item,original:item.caption};
+    captionLabel.textContent='Caption for '+item.name;
+    captionInput.value=item.caption;editor.hidden=false;for(const el of reviewParts)el.hidden=true;
+    paintCaptionCount();captionInput.focus();
+  }
+  function finishCaption(cancel=false){
+    if(!current()||!op.editing)return;
+    const {item,original}=op.editing;
+    if(cancel)item.caption=original;
+    op.editing=null;editor.hidden=true;for(const el of reviewParts)el.hidden=false;
+    render();
+    (list.querySelector('[data-batch-command="caption"][data-item="'+batch.items.indexOf(item)+'"]')||sendButton).focus();
+  }
+  captionInput.addEventListener('input',()=>{
+    if(!current()||!op.editing||!editable(op.editing.item))return;
+    op.editing.item.caption=captionInput.value;batch.notice='';batch.discardAsked=false;paintCaptionCount();
+  });
+  captionDone.addEventListener('click',()=>finishCaption());
+  captionCancel.addEventListener('click',()=>finishCaption(true));
   op.abort=()=>clearBatchReview(v);
   op.dispose=()=>{
     const run=op.run;op.run=null;
@@ -1659,10 +1698,11 @@ function openBatchReview(v,t){
   const labels={ready:'Not sent',sending:'Sending…',confirmed:'Confirmed sent',failed:'Failed · not confirmed',unknown:'Delivery unconfirmed'};
   function render(){
     if(!current())return;
-    const next=pending(),n=batch.items.filter(i=>i.status==='confirmed').length,busy=Boolean(op.run),remaining=batch.items.length-n;
+    const next=pending(),n=batch.items.filter(i=>i.status==='confirmed').length,busy=Boolean(op.run),remaining=batch.items.length-n,invalid=invalidForSend(next);
     status.textContent=n+' of '+batch.items.length+' confirmed. '+(batch.notice||(done()?'All selected files were confirmed.':busy?'Sending one file at a time. Close stops the rest.':n?'Confirmed files remain in the chat.':'No uploads until Send.'));
     sendButton.textContent=busy?'Sending…':next?.status==='unknown'||next?.status==='failed'?'Retry same file':n?'Send remaining '+remaining+' file'+(remaining===1?'':'s'):'Send '+remaining+' separate file'+(remaining===1?'':'s');
-    sendButton.hidden=done();sendButton.disabled=busy||!next||expired(next);
+    sendButton.hidden=done();sendButton.disabled=busy||!next||expired(next)||Boolean(invalid);
+    if(invalid&&!busy)status.textContent+=' Edit the caption for '+invalid.name+' before sending.';
     if(next&&expired(next))status.textContent+=' This retry is too old. Check the chat before discarding; do not send a new copy of an unconfirmed file.';
     discard.hidden=done();discard.disabled=busy;discard.textContent=batch.discardAsked?'Confirm discard':'Discard batch';
     list.innerHTML=batch.items.map((item,index)=>{
@@ -1672,13 +1712,19 @@ function openBatchReview(v,t){
         controls.push('<button type="button" class="btn btn-soft" data-batch-command="down" data-item="'+index+'" aria-label="Move down '+esc(item.name)+'"'+(index<batch.items.length-1?'':' disabled')+'>↓</button>');
       }
       if(!busy&&['ready','failed'].includes(item.status))controls.push('<button type="button" class="btn btn-soft" data-batch-command="remove" data-item="'+index+'" aria-label="Remove '+esc(item.name)+'">Remove</button>');
-      return '<li><div class="moot-batch-row"><span class="moot-batch-index">'+(index+1)+'</span><span class="moot-batch-info"><strong dir="auto">'+esc(item.name)+'</strong><small>'+esc(chatFileSize(item.size)+' · '+labels[item.status])+'</small></span></div>'+(controls.length?'<div class="moot-batch-row-actions">'+controls.join('')+'</div>':'')+'</li>';
+      const caption=batchCaption(item.caption),preview=caption.valid&&caption.text?Array.from(caption.text).slice(0,40).join('')+(caption.count>40?'…':''):'';
+      const hasCaption=Boolean(caption.text||!caption.valid),canEdit=editable(item);
+      const summary=hasCaption?(caption.valid?'<span class="moot-batch-caption-prefix">'+(canEdit?'Edit caption: ':'Caption: ')+'</span>'+esc(preview):'Caption needs editing'):'';
+      const info='<strong dir="auto">'+esc(item.name)+'</strong><small class="moot-batch-file-meta">'+esc(chatFileSize(item.size)+' · '+labels[item.status])+(canEdit&&!hasCaption?'<span class="moot-batch-caption-add"> · Add caption</span>':'')+'</small>'+(summary?'<small class="moot-batch-caption-summary" dir="auto">'+summary+'</small>':'');
+      const detail=canEdit?'<button type="button" class="moot-batch-info moot-batch-caption-trigger" data-batch-command="caption" data-item="'+index+'" aria-label="'+esc((hasCaption?'Edit caption for ':'Add caption to ')+item.name)+'">'+info+'</button>':'<span class="moot-batch-info">'+info+'</span>';
+      return '<li><div class="moot-batch-row"><span class="moot-batch-index">'+(index+1)+'</span>'+detail+'</div>'+(controls.length?'<div class="moot-batch-row-actions">'+controls.join('')+'</div>':'')+'</li>';
     }).join('');
   }
   list.addEventListener('click',e=>{
     const action=e.target.closest('[data-batch-command]');if(!action||!current()||op.run)return;
     const i=Number(action.dataset.item),item=batch.items[i];if(!item)return;
     const kind=action.dataset.batchCommand;
+    if(kind==='caption'){editCaption(item);return;}
     if(kind==='remove'&&['ready','failed'].includes(item.status))batch.items.splice(i,1);
     else if(!batch.started&&item.status==='ready'&&kind==='up'&&i>0)[batch.items[i-1],batch.items[i]]=[item,batch.items[i-1]];
     else if(!batch.started&&item.status==='ready'&&kind==='down'&&i<batch.items.length-1)[batch.items[i+1],batch.items[i]]=[item,batch.items[i+1]];
@@ -1697,8 +1743,8 @@ function openBatchReview(v,t){
     d.batch=null;closeModal();
   });
   sendButton.addEventListener('click',async()=>{
-    if(!current()||op.run)return;
-    const first=pending();if(!first||expired(first))return;
+    if(!current()||op.run||op.editing)return;
+    const first=pending();if(!first||expired(first)||invalidForSend(first))return;
     const retry=first.status==='unknown'||first.status==='failed';
     const run={controller:new AbortController(),item:null,dispatched:false};op.run=run;batch.started=true;batch.discardAsked=false;
     const running=()=>current()&&op.run===run&&!run.controller.signal.aborted;
@@ -1715,16 +1761,17 @@ function openBatchReview(v,t){
           if(!running()){if(op.run===run)clearBatchReview(v);return;}
           if(bytes.length!==item.size||bytes.length>CHAT_FILE_LIMIT)throw new ApiError('File could not be read.',400);
           let binary='';for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
-          item.body={conversation:t.id,name:item.name,data_base64:btoa(binary),client_message_id:item.id};
+          const caption=batchCaption(item.caption);if(!caption.valid)throw new ApiError(caption.error,400);
+          item.body={conversation:t.id,name:item.name,data_base64:btoa(binary),client_message_id:item.id,...(caption.text?{text:item.caption}:{})};
         }
         if(!running()){if(op.run===run)clearBatchReview(v);return;}
         if(item.attemptedAt===null)item.attemptedAt=Date.now();
         run.dispatched=true;
         const r=await api('/chat-attachments',{method:'POST',body:item.body,signal:run.controller.signal,rejectRedirect:true});
         if(!running()){if(op.run===run)clearBatchReview(v);return;}
-        const attachment=chatAttachment(r?.message);
+        const attachment=chatAttachment(r?.message),expectedText=batchCaption(item.body.text||'').text||('Attachment: '+item.name);
         if(r?.client_message_id!==item.id||r.message?.conversation!==t.id||r.message?.author_id!==v.identity.viewer||
-          !attachment||attachment.name!==item.name||attachment.size!==item.size||attachment.voice_note)throw new ApiError('Unconfirmed file receipt.',0);
+          !attachment||attachment.name!==item.name||attachment.size!==item.size||attachment.voice_note||r.message.text!==expectedText||r.message.reply_to!=null)throw new ApiError('Unconfirmed file receipt.',0);
         item.status='confirmed';item.file=null;item.body=null;
         run.item=null;run.dispatched=false;
         merge(t,[r.message]);t.messages=t.messages.slice(-150);t.newCount=0;paintLog(v,t,{jump:'latest'});
@@ -1735,7 +1782,7 @@ function openBatchReview(v,t){
         handleError(e);
         if(!running()){if(op.run===run)clearBatchReview(v);return;}
         item.status=run.dispatched&&(!(e instanceof ApiError)||e.status===0||e.status>=500)?'unknown':'failed';
-        batch.notice=item.status==='unknown'?'Delivery was not confirmed. Retry uses the exact same file and identifier. Remaining files were not attempted.':'This file could not be sent. Remaining files were not attempted. You may retry or remove this file.';
+        batch.notice=item.status==='unknown'?'Delivery was not confirmed. Retry uses the exact same file, caption and identifier. Remaining files were not attempted.':'This file could not be sent. Remaining files were not attempted. You may retry or remove this file.';
         run.item=null;run.dispatched=false;
         if([403,404].includes(e.status))void refreshDirectory(v);
         break;
