@@ -43,7 +43,7 @@ export function isOwner() {
 export async function api(path, { method = 'GET', body, room, key, rejectRedirect = false, signal = app.sessionAbort.signal } = {}) {
   const code = room ?? roomCode();
   const k = key ?? app.viewerKey;
-  const url = path.startsWith('/api/') || path.startsWith('/healthz') ? path : `/api/v1${path}`;
+  const url = path==='/state'?'/api/v1/state?profile_avatars=1':path.startsWith('/api/') || path.startsWith('/healthz') ? path : `/api/v1${path}`;
   const sep = url.includes('?') ? '&' : '?';
   const full = code && !url.startsWith('/healthz') ? `${url}${sep}room=${encodeURIComponent(code)}` : url;
   const headers = {};

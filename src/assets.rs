@@ -65,6 +65,8 @@ pub const ASSETS: &[Asset] = &[
     asset!("js/bot-onboarding.js", "js/bot-onboarding.js"),
     asset!("js/chat-task-bridge.js", "js/chat-task-bridge.js"),
     asset!("js/ui.js", "js/ui.js"),
+    asset!("js/pictures.js", "js/pictures.js"),
+    asset!("js/profile-avatars.js", "js/profile-avatars.js"),
     asset!("js/meeting-clips.js", "js/meeting-clips.js"),
     asset!("js/room-packages.js", "js/room-packages.js"),
     asset!("js/views-core.js", "js/views-core.js"),

@@ -219,7 +219,8 @@ export function avatarFor(peer, { size = '', kind = '', id = '' } = {}) {
     const mark = '<svg class="om-avatar-fingerprint" viewBox="0 0 64 64" aria-hidden="true"><g transform="translate('+x+' '+y+') rotate('+rotation+')" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">'+design+'</g></svg>';
     return '<span class="avatar avatar--agent om-avatar om-avatar--agent om-avatar-hue-'+hue+sizeClass+'" role="img" aria-label="'+esc((displayName||'Agent')+' · AI agent')+'"><img src="/brand/'+asset+'.svg" alt="" width="44" height="44">'+mark+'</span>';
   }
-  return '<span class="avatar om-avatar om-avatar--person om-person-'+(h % 6)+sizeClass+'" role="img" aria-label="'+esc(displayName||'Person')+'">'+esc(initials(displayName))+'</span>';
+  const photo=['owner','guest'].includes(type)&&/^m-[a-f0-9]{16}$/.test(identity)?' data-human-avatar="'+esc(identity)+'"':'';
+  return '<span class="avatar om-avatar om-avatar--person om-person-'+(h % 6)+sizeClass+'"'+photo+' role="img" aria-label="'+esc(displayName||'Person')+'">'+esc(initials(displayName))+'</span>';
 }
 
 export function memberByName(state, name) {

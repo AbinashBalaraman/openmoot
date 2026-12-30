@@ -155,7 +155,7 @@ export function renderPreviewMore(theme) {
       values.map(([id,label,visible])=>`<label class="om-pref-option"><input id="om-pref-${key}-${id}" type="radio" name="theme-${key}" value="${id}" aria-label="${esc(label)}" data-change="moot-theme-${key}" ${selected===id?'checked':''}><span class="om-choice-face">${key==='accent'?'<span class="om-swatch is-'+id+'" aria-hidden="true"></span>':''}<span>${esc(visible||label)}</span></span></label>`).join('')+'</div></fieldset>';
   };
   return `<div class="om-preferences"><header class="om-identity"><h1 dir="auto">${esc(viewer.name||'Profile')}</h1><p dir="auto">${esc(app.state?.room?.name||'Workspace')}${viewer.role?' · '+esc(viewer.role.charAt(0).toUpperCase()+viewer.role.slice(1)):''}</p></header>`+
-    group('Your profile',row('edit-member','Edit profile','people'))+
+    group('Your profile',row('edit-member','Edit profile','people')+(app.state?.profile_avatars_available===true&&['owner','guest'].includes(viewer.role)?row('profile-photo','Profile photo','people'):''))+
     group('Workspace',row('tab','People &amp; invitations','people','people')+row('tab','Private inbox','inbox','inbox')+row('tab','Settings &amp; connection','settings','settings'))+
     group('Agent connections',(viewer.role==='owner'&&connector.oauth_management===true?row('oauth-connections','Connected apps','lock'):'')+
       (viewer.role==='owner'?row('add-bot','Register an agent directly','people'):'')+row('api-info','API &amp; MCP','api'))+

@@ -20,6 +20,7 @@ mod personal_chat_pins;
 mod personal_chat_archive;
 mod personal_dm_blocks;
 mod message_reports;
+mod profile_avatars;
 mod personal_chat_unread;
 mod personal_saved;
 mod forward_batches;
@@ -1504,6 +1505,9 @@ fn dispatch_api(
                     meeting_clip::decorate(media,e,&room.id,&mut st["today"],ctx.meeting_clip.is_some(),ctx.meeting_audio.is_some(),ctx.meeting_av.is_some())?;
                 }
                 st["demo"] = json!(ctx.demo);
+                if qget(query,"profile_avatars").is_some_and(|s|s=="1"){
+                    st["profile_avatars_available"]=json!(!ctx.demo&&crate::profile_avatars::supported(&member.kind));
+                }
                 if ctx.room_packages.is_some() { st["room_packages_enabled"] = json!(true); }
                 st["me"] = st["viewer"].clone();
                 st["connection"] = json!({"room_code": room.code, "mcp_endpoint": if member.kind == "guest" { Value::Null } else { json!("/mcp") }, "calls_url": "/api/v1/calls", "auth": "Authorization: Bearer <room or member key>"});
@@ -1845,6 +1849,9 @@ fn dispatch_api(
                     _ => unreachable!(),
                 }
             }
+            ("GET", ["profile-avatars"]) if !ctx.demo&&crate::profile_avatars::supported(&member.kind) => e.avatar_directory(&room.id,&member.id),
+            ("GET", ["profile-avatars",target]) if !ctx.demo&&crate::profile_avatars::supported(&member.kind) => e.avatar_read(&room.id,&member.id,if *target=="me"{&member.id}else{target}),
+            ("PATCH", ["profile-avatars","me"]) if !ctx.demo&&crate::profile_avatars::supported(&member.kind) => e.avatar_set(&room.id,&member.id,body),
             ("GET", ["members"]) => {
                 let members = e.list_members(&room.id)?;
                 if qget(query, "view").as_deref() == Some("directory") {

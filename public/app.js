@@ -15,6 +15,7 @@ import * as roomPackages from './js/room-packages.js';
 import * as chatPreview from './js/chat-preview.js';
 import { oauthActions } from './js/oauth-connections.js';
 import { openBotOnboarding } from './js/bot-onboarding.js';
+import { startProfileAvatars, openProfilePhoto } from './js/profile-avatars.js';
 import { openChatLinkedTasks, makeChatTaskBridge } from './js/chat-task-bridge.js';
 const { resetChatPreview } = chatPreview;
 let chatTheme = readChatTheme();
@@ -4279,6 +4280,7 @@ const ACTIONS = {
 
   'refresh-people'() { void refreshPeopleDirectory(); },
   'edit-member'(el) { void openMemberProfile(el.dataset.id || app.state?.viewer?.id); },
+  'profile-photo'() { openProfilePhoto(); },
   async 'view-notebook'(el) {
     const m = findMember(el.dataset.id);
     if (!m) return;
@@ -5424,4 +5426,5 @@ function bindEvents() {
 void savedViewerId;
 void saveViewerId;
 
+startProfileAvatars();
 boot();

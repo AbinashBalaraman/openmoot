@@ -249,3 +249,20 @@ html[data-om-design] #app[data-state="connect"] > :is(.topbar,.timetable,.tabbar
 html[data-om-design] #app[data-state="connect"] > .shell > :is(.rail,.context) {display:none!important;}
 html[data-om-design] #app[data-state="connect"] > .shell {display:block;background:var(--om-surface);padding:0;margin:0;max-width:none;}
 html[data-om-design] #app[data-state="connect"] > .shell > .main {box-sizing:border-box;min-height:100dvh;background:var(--om-surface);padding:clamp(24px,9vh,85px) 16px 24px;max-width:none;}
+
+/* Human profile photos retain the existing accessible initials and theme. */
+.om-avatar[data-human-avatar]{position:relative;overflow:hidden;}
+.om-profile-avatar-image{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;}
+.om-photo-editor{display:grid;gap:8px;}
+.om-photo-editor p{margin:0;}
+.om-photo-current{display:flex;align-items:center;gap:12px;min-height:44px;}
+.om-photo-current img,.om-photo-editor canvas{width:72px;height:72px;border-radius:50%;object-fit:cover;background:#fff;}
+#om-photo-preview{display:grid;gap:6px;justify-items:start;}
+#om-photo-preview[hidden]{display:none;}
+#om-photo-crop{width:100%;min-height:44px;}
+#om-photo-file{min-height:44px;width:100%;max-width:100%;}
+.om-photo-actions{display:flex;gap:8px;flex-wrap:wrap;}
+.om-photo-actions .btn{min-height:44px;}
+@media(max-height:430px){.om-photo-editor{gap:6px;}.om-photo-editor p{font-size:.84rem;line-height:1.3;}.om-photo-current img,.om-photo-editor canvas{width:60px;height:60px;}}
+.om-photo-editor [hidden]{display:none!important;}
+#om-photo-pick{justify-self:start;min-height:44px;}
