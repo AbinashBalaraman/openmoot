@@ -4,7 +4,7 @@ import { esc, dayKey, fmtDateLong, fmtDateNum, msgTime, leftLabel, avatarFor, re
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
-  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
+  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
   drafts: new Map(), work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,rosterRevision:0,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
@@ -14,7 +14,7 @@ let view = blank();
 let hooks = {};
 export function configureChatPreview(options) { hooks = options; }
 export function resetChatPreview() {
-  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);
+  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();
   cancelInitialHistoryRetry(view.selected);
   if (mobileEntry()) history.replaceState(null,'');
   mobileNav=null;
@@ -505,6 +505,7 @@ function reconcileRoster(v, roster) {
   prunePersonalPins(v,'dm',new Set(roster.keys()));
   pruneArchiveKnown(v,'dm',new Set([...roster.keys()].filter(id=>id!==v.identity.viewer).map(id=>chatId(v.identity.viewer,id))));
   pruneUnreadKnown(v,'dm',new Set([...roster.keys()].filter(id=>id!==v.identity.viewer).map(id=>chatId(v.identity.viewer,id))));
+  pruneSavedKnown(v,'dm',new Set([...roster.keys()].filter(id=>id!==v.identity.viewer).map(id=>chatId(v.identity.viewer,id))));
   for(const [id,entry] of v.voicePositions)if(entry.conversation!=='room'&&!allowed.has(entry.conversation))v.voicePositions.delete(id);
   v.directory = v.directory.filter(row => allowed.has(row.id));
   for (const cache of [v.drafts,v.positions]) {
@@ -589,7 +590,7 @@ async function refreshDirectory(v, more = false) {
     let head, cursor = null;
     for (let i=0; i<Math.ceil(depth/DIRECTORY_BATCH)+2; i++) {
       const limit = Math.min(DIRECTORY_BATCH,depth - ordered.size);
-      const r = await api('/conversations?limit='+limit+'&archive='+archiveMode+'&unread_view='+unreadMode+(nameTerm?'&name='+encodeURIComponent(nameTerm):'')+(cursor ? '&cursor='+encodeURIComponent(cursor):'&personal_pins=1'),
+      const r = await api('/conversations?limit='+limit+'&archive='+archiveMode+'&unread_view='+unreadMode+(nameTerm?'&name='+encodeURIComponent(nameTerm):'')+(cursor ? '&cursor='+encodeURIComponent(cursor):'&personal_pins=1&personal_saved=1'),
         {signal:controller.signal,rejectRedirect:true});
       if (!visible(v) || controller.signal.aborted) return;
       if ((r.room_code && r.room_code!==v.identity.room) || (app.state.room.id && r.room_id!==app.state.room.id) ||
@@ -607,6 +608,7 @@ async function refreshDirectory(v, more = false) {
       if (!cursor || ordered.size>=depth) break;
       seen.add(cursor);
     }
+    if(typeof head.personal_saved_available==='boolean')v.savedAvailable=head.personal_saved_available&&!app.demo;
     const pins=parsePersonalPins(v,head.personal_pins,true),archive=parseArchiveProjection(v,head.personal_archive,archiveMode),unread=parseUnreadProjection(v,head.personal_unread,unreadMode);
     if(nameTerm){const revision=v.rosterRevision;const roster=await readPickerRoster(v,controller.signal);if(!visible(v)||controller.signal.aborted)return;if(v.rosterRevision===revision)reconcileRoster(v,roster);}
     else if (!v.roster || [...ordered.values(),...pins.items.filter(item=>item.kind==='dm')].some(item => !member(item.peer.id))) await refreshRoster(v);
@@ -622,6 +624,7 @@ async function refreshDirectory(v, more = false) {
     prunePersonalPins(v,'group',new Set(g.groups.map(x=>x.id)));
     pruneArchiveKnown(v,'group',new Set(g.groups.map(x=>x.id)));
     pruneUnreadKnown(v,'group',new Set(g.groups.map(x=>x.id)));
+    pruneSavedKnown(v,'group',new Set(g.groups.map(x=>x.id)));
     if(v.archiveRevision===archiveRevision)applyArchiveProjection(v,archive,v.directory);
     else v.directoryQueued=true;
     if(v.unreadRevision===unreadRevision)applyUnreadProjection(v,unread,v.directory);else v.directoryQueued=true;
@@ -673,6 +676,7 @@ function paintHeading(v) {
   if (!visible(v) || !t) return;
   v.root.querySelector('#moot-return-search').hidden=!t.returnSearch;
   v.root.querySelector('#moot-global-return-row').hidden=!t.returnGlobalSearch;
+  const returnSaved=t.returnGlobalSearch?.kind==='saved',returnButton=v.root.querySelector('#moot-return-global-search');returnButton.textContent=returnSaved?'Back to saved messages':'Back to search';returnButton.setAttribute('aria-label',returnSaved?'Back to saved messages':'Back to search results');
   v.root.querySelector('#moot-return-files').hidden=!t.returnFiles;
   v.root.querySelector('#moot-return-files').textContent=t.returnFiles?.kind==='links'?'Back to links':'Back to files';
   v.root.querySelector('#moot-private-return').hidden=!t.privateReplyReturn||isSmall()||!groupFor(v,t.privateReplyReturn.group);
@@ -950,7 +954,7 @@ function paintLog(v,t,{jump='preserve',id}={}) {
     const previousGap=previousMessage ? Date.parse(m.created_at)-Date.parse(previousMessage.created_at) : Infinity;
     const grouped=m.author_id && previousMessage?.author_id===m.author_id && previousGap>=0 && previousGap<=300000 &&
       ['chat','message','dm','reply',''].includes(m.kind||'') && ['chat','message','dm','reply',''].includes(previousMessage.kind||'');
-    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null});
+    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id});
     push('message:'+m.id,grouped ? html.replace('class="msg','class="msg moot-grouped') : html);
     previousMessage=m;
   }
@@ -990,6 +994,10 @@ function paintLog(v,t,{jump='preserve',id}={}) {
 }
 function parsePage(t,r) {
   if(r.conversation!==t.id||!Array.isArray(r.messages)||r.messages.some(m=>m.conversation!==t.id||!Number.isSafeInteger(m.id))) throw new Error('Unverified conversation history.');
+  if(r.personal_saved_available!==undefined){
+    if(typeof r.personal_saved_available!=='boolean'||r.messages.some(m=>typeof m.saved_by_me!=='boolean'))throw new Error('Unverified saved message state.');
+    const v=view;if(active(v,t)&&r._savedRevision===v.savedRevision){v.savedAvailable=r.personal_saved_available&&!app.demo;for(const m of r.messages){if(m.saved_by_me&&!m.deleted_at)v.savedKnown.set(m.id,{conversation:t.id,saved:true});else v.savedKnown.delete(m.id);}}
+  }
   return r.messages.filter(m=>!m.deleted_at).sort((a,b)=>a.id-b.id);
 }
 function merge(t,msgs) {
@@ -1065,7 +1073,8 @@ function retryInitialHistory(v,t,{manual=false,reconnect=false,userInitiated=fal
   return reload(v,t,t.initialAnchorUnavailable?null:anchor,false,false,false,false,userInitiated);
 }
 function historyPage(t,controller,query='',limit=PAGE_SIZE){
-  return api('/messages?conversation='+encodeURIComponent(t.id)+'&limit='+limit+query,{signal:controller.signal,rejectRedirect:navigator.onLine===false});
+  const revision=view.savedRevision;
+  return api('/messages?conversation='+encodeURIComponent(t.id)+'&limit='+limit+'&saved=1'+query,{signal:controller.signal,rejectRedirect:navigator.onLine===false}).then(r=>{r._savedRevision=revision;return r;});
 }
 // Refresh exactly the loaded, visible neighborhood. A latest page cannot
 // establish that an older missing ID was deleted, especially across DM/room gaps.
@@ -1145,7 +1154,7 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
     const msgs=parsePage(t,r);
     if(Number.isSafeInteger(t.initialSearchId)&&t.initialSearchId===around){
       if(!msgs.some(m=>m.id===around)){
-        t.historyError=t.returnFiles?.kind==='links'?'Link message is no longer available. Back to links to check again.':'Search result is no longer available. Back to search to check again.';
+        t.historyError=t.returnGlobalSearch?.kind==='saved'?'Saved message is no longer available. Back to saved messages to check again.':t.returnFiles?.kind==='links'?'Link message is no longer available. Back to links to check again.':'Search result is no longer available. Back to search to check again.';
         t.historyFailures=1;t.historyRetryAt=0;cancelInitialHistoryRetry(t);paintComposer(v,t);return;
       }
       t.initialSearchId=null;
@@ -1202,7 +1211,7 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
     if(!active(v,t))return;
     if(Number.isSafeInteger(t.initialSearchId)&&t.initialSearchId===around&&[403,404].includes(e.status)){
       if(isGroup(t.id)){closeRevokedGroup(v,t);return;}
-      t.historyError=t.returnFiles?.kind==='links'?'Link message is no longer available. Back to links to check again.':'Search result is no longer available. Back to search to check again.';
+      t.historyError=t.returnGlobalSearch?.kind==='saved'?'Saved message is no longer available. Back to saved messages to check again.':t.returnFiles?.kind==='links'?'Link message is no longer available. Back to links to check again.':'Search result is no longer available. Back to search to check again.';
       t.historyFailures=1;t.historyRetryAt=0;cancelInitialHistoryRetry(t);paintComposer(v,t);return;
     }
     if(around&&e.status===404&&!t.ready){
@@ -2512,7 +2521,7 @@ function workspaceOptions(){
   const row=(act,label,glyph,tab='')=>button(act,glyph+'<strong>'+label+'</strong>'+arrowIcon,tab?'data-tab="'+tab+'"':'');
   showDialog('Account', '<div class="om-account-summary">'+peopleAvatar(v)+'<div><strong dir="auto">'+esc(v.name||'Member')+'</strong><small dir="auto">'+esc(room.name||'Workspace')+'</small></div></div><div class="om-account-rows">'+
     row('goto','Profile &amp; appearance',icon('<circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>'),'more')+
-    row('goto','Inbox',inboxIcon,'inbox')+row('goto','Contacts',roomIcon,'people')+
+    row('goto','Inbox',inboxIcon,'inbox')+(view.savedAvailable?row('saved-messages','Saved messages',icon('<path d="M6 3h12v18l-6-4-6 4z"/>')):'')+row('goto','Contacts',roomIcon,'people')+
     (v.role==='owner'&&!app.demo?row('pending-contact','Pending invitations',plusIcon):'')+
     row('goto','Workspace settings',icon('<path d="M3 7h7m4 0h7M3 17h12m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="17" cy="17" r="2"/>'),'settings')+
     row('switch-workspace','Switch workspace',icon('<path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/>'))+'</div>');
@@ -2866,14 +2875,14 @@ function detailBody(t) {
     '<ul class="moot-group-members">'+group.members.map(m=>'<li>'+peopleAvatar(m)+'<span class="moot-group-member-name"><strong dir="auto">'+esc(m.name)+'</strong><small>'+esc(m.id===group.creator_id?'Creator':group.kind==='channel'?'Subscriber':'Member')+'</small></span>'+((group.can_manage&&m.id!==view.identity.viewer)?button('group-remove','Remove','data-id="'+esc(group.id)+'" data-member="'+esc(m.id)+'" aria-label="Remove '+esc(m.name)+'"'):'')+'</li>').join('')+'</ul>'+
     (group.can_manage?button('group-add',group.kind==='channel'?'Add subscribers':'Add members','data-id="'+esc(group.id)+'"'):'')+
     (!group.can_manage?button('group-remove','Leave '+esc(group.kind),'data-id="'+esc(group.id)+'" data-member="'+esc(view.identity.viewer)+'"'):'')+
-    files+button('link-catalog','Links')+button('from-info-search','Search messages')+button('pinned','Pinned messages');
+    files+button('link-catalog','Links')+button('from-info-search','Search messages')+button('pinned','Pinned messages')+(view.savedAvailable?button('saved-messages','Saved messages'):'');
   if(t.peer){
     const peer=member(t.peer),compare=peer?pickerRecords(view,members()).get(peer.id):null;
     return `${personalControls}<p>Other room members can’t open this DM in the app. It isn’t end-to-end encrypted. The person operating this server can access stored messages.</p>
       <p><strong>${esc(role(peer))}</strong>${peer?.app ? ' · '+esc(peer.app):''}</p>
       ${compare?.tag?`<p class="moot-contact-compare">${compare.blocked?'Contact tag conflict. Ask the owner to rename a contact.':'Contact tag <strong dir="ltr">'+esc(compare.tag)+'</strong> · Comparison only, not identity verification.'}</p>`:''}
       ${canReadAgentStatus(peer)?`<section class="om-notify-card" aria-label="Connection method"><h3>Connection method</h3><div class="moot-agent-connection-status" role="status" aria-live="polite">${agentConnectionSummary(view.agentConnections.get(peer.id),peer.id)}</div>${button('agent-connection-options','Check connection','data-member="'+esc(peer.id)+'" class="btn btn-soft"')}</section><section class="om-notify-card" aria-label="Notification readiness"><h3>Notification readiness</h3><div class="moot-notification-status" role="status" aria-live="polite">${notificationReadinessMarkup(agentStatus(peer.id))}</div>${button('agent-notification-status','Check readiness','data-member="'+esc(peer.id)+'" class="btn btn-soft"')}</section>`:''}
-      ${files}${button('link-catalog','Links')}${button('from-info-search','Search this direct message')}${button('pinned','Pinned messages')}${appearance}`;
+      ${files}${button('link-catalog','Links')}${button('from-info-search','Search this direct message')}${button('pinned','Pinned messages')}${view.savedAvailable?button('saved-messages','Saved messages'):''}${appearance}`;
   }
   const pins=app.state.pins||[];
   return `${personalControls}<p>Shared with everyone in ${esc(name)}.</p><div class="moot-quick-menu">
@@ -2882,6 +2891,7 @@ function detailBody(t) {
     ${button('link-catalog','Links')}
     ${button('from-info-search','Search messages')}
     ${button('pinned','Pinned messages')}
+    ${view.savedAvailable?button('saved-messages','Saved messages'):''}
     ${button('room-work','Request work','data-mode="request"')}
     ${button('room-work','Ask for help privately','data-mode="help"')}
     ${button('goto','Tasks & reviews','data-tab="tasks"')}
@@ -3321,6 +3331,151 @@ function linkCatalog(v,t,restoring=false){
     }finally{if(current())setBusy(false);}
   });
   void page(cursors,saved?.id??null);
+}
+// Only private saved references, never a copy or shared pin.
+function savedMarked(v,conv,id){const entry=v.savedKnown.get(id);return entry?.conversation===conv&&entry.saved===true;}
+function savedState(v,r,conv,id){
+  if(r?.room_id!==app.state.room.id||r.viewer_id!==v.identity.viewer||r.conversation!==conv||r.id!==id||r.available!==true||typeof r.saved!=='boolean')throw new Error('Unverified saved message state.');
+  return r.saved;
+}
+function applySaved(v,conv,id,saved){
+  if(saved)v.savedKnown.set(id,{conversation:conv,saved:true});else v.savedKnown.delete(id);v.savedRevision++;
+}
+function pruneSavedKnown(v,kind,allowed){
+  let changed=false;
+  for(const [id,r] of v.savedKnown)if(kind==='dm'?r.conversation.startsWith('dm:')&&!allowed.has(r.conversation):isGroup(r.conversation)&&!allowed.has(r.conversation)){v.savedKnown.delete(id);changed=true;}
+  if(changed)v.savedRevision++;
+  v.savedDialog?.prune(kind,allowed);
+}
+function repaintSaved(v,conv,id){
+  const t=v.selected;if(active(v,t)&&t.id===conv&&t.ready&&t.messages.some(m=>m.id===id)){rememberScroll(v,t);paintLog(v,t);}
+}
+async function mutateSaved(v,conv,id,desired){
+  if(!still(v)||v.savedWrite||!v.savedAvailable||navigator.onLine===false)throw new Error('Reconnect or finish the other saved change before trying again.');
+  const op={conv,id,controller:new AbortController(),timer:null};v.savedWrite=op;
+  const current=()=>still(v)&&v.savedWrite===op;
+  const arm=()=>{clearTimeout(op.timer);op.controller=new AbortController();op.timer=setTimeout(()=>op.controller.abort(),10000);return op.controller.signal;};
+  const path='/messages/'+id+'/saved';
+  let recovered=false;
+  try{
+    let result;
+    try{result=await api(path,{method:'PATCH',body:{conversation:conv,saved:desired},signal:arm(),rejectRedirect:true});}
+    catch(e){
+      if(!current())return null;handleError(e);if(!current())return null;
+      if(e instanceof ApiError&&[400,403,404,409].includes(e.status))throw e;
+      recovered=true;result=await api(path+'?conversation='+encodeURIComponent(conv),{signal:arm(),rejectRedirect:true});
+    }
+    if(!current())return null;
+    let actual;
+    try{actual=savedState(v,result,conv,id);}
+    catch(e){
+      if(recovered)throw e;
+      recovered=true;result=await api(path+'?conversation='+encodeURIComponent(conv),{signal:arm(),rejectRedirect:true});
+      if(!current())return null;actual=savedState(v,result,conv,id);
+    }
+    applySaved(v,conv,id,actual);
+    return {matches:actual===desired,recovered,saved:actual};
+  }finally{clearTimeout(op.timer);if(v.savedWrite===op){v.savedWrite=null;if(visible(v))repaintSaved(v,conv,id);}}
+}
+async function saveCurrentMessage(v,t,el){
+  const id=Number(el.dataset.id),m=t.messages.find(m=>m.id===id&&!m.deleted_at),desired=el.dataset.saved==='true';
+  if(!active(v,t)||!m||!['true','false'].includes(el.dataset.saved)||!v.savedAvailable||v.savedWrite)return;
+  if(navigator.onLine===false){toast('Reconnect before saving a message.','error');return;}
+  const menu=el.closest('.moot-message-menu');if(menu)menu.open=false;el.disabled=true;
+  try{
+    const r=await mutateSaved(v,t.id,id,desired);if(!r||!still(v))return;
+    if(r.matches)toast(desired?'Saved for you. Open Saved messages in the Chats menu.':'Removed from your saved messages.');
+    else toast('Saved message change not confirmed. Check Saved messages before trying again.','error');
+  }catch(e){if(still(v)){handleError(e);if(still(v))toast([403,404].includes(e.status)?'That message is no longer available.':'Saved message change not confirmed. Check Saved messages before trying again.','error');}}
+  finally{if(el.isConnected)el.disabled=false;}
+}
+function savedMessagesDialog(v,restore=null){
+  if(!visible(v)||!v.savedAvailable)return;
+  showDialog('Saved messages','<p class="moot-saved-note">Only you. Links to original messages; deleted or inaccessible messages disappear.</p><p id="moot-saved-status" role="status" tabindex="-1">Loading saved messages…</p><button id="moot-saved-retry" type="button" class="btn btn-soft" hidden>Retry saved messages</button><div id="moot-saved-pages" role="group" aria-label="Saved message pages"><button id="moot-saved-newer" type="button" hidden>Show newer saved</button><button id="moot-saved-older" type="button" hidden>Show older saved</button></div><ul id="moot-saved-list" class="moot-rows moot-saved-list"></ul>');
+  const modal=app.modal,list=document.getElementById('moot-saved-list'),status=document.getElementById('moot-saved-status'),retry=document.getElementById('moot-saved-retry'),older=document.getElementById('moot-saved-older'),newer=document.getElementById('moot-saved-newer');
+  let cursors=restore?.cursors?.length?[...restore.cursors]:[null],next=null,records=new Map(),controller=null,timer=null,busy=false;
+  const current=()=>visible(v)&&app.modal===modal&&list.isConnected;
+  const abort=()=>{clearTimeout(timer);controller?.abort();controller=null;};
+  const op={abort,prune(kind,allowed){
+    if(!current())return;let removed=false;
+    for(const [id,row] of records)if(kind==='dm'?row.kind==='dm'&&!allowed.has(row.conversation):isGroup(row.conversation)&&!allowed.has(row.conversation)){records.delete(id);list.querySelector('[data-saved-id="'+id+'"]')?.remove();removed=true;}
+    if(removed){status.textContent='Some saved messages are no longer available. Check again.';retry.hidden=false;}
+  }};
+  v.savedDialog=op;modal.dispose=()=>{abort();if(v.savedDialog===op)v.savedDialog=null;};
+  function setBusy(value){busy=value;for(const b of list.querySelectorAll('button'))b.disabled=value;older.disabled=newer.disabled=retry.disabled=value;}
+  function begin(message){abort();const c=new AbortController();controller=c;setBusy(true);timer=setTimeout(()=>{if(current()&&controller===c){c.abort();records.clear();list.replaceChildren();status.textContent=message;older.hidden=newer.hidden=true;retry.hidden=false;controller=null;setBusy(false);}},10000);return c;}
+  function end(c){if(controller===c){clearTimeout(timer);controller=null;if(current())setBusy(false);}}
+  const parse=r=>{
+    if(r?.room_id!==app.state.room.id||r.viewer_id!==v.identity.viewer||r.available!==true||!Array.isArray(r.items)||r.items.length>30||r.next_before!=null&&(typeof r.next_before!=='string'||!r.next_before))throw new Error('Unverified saved message list.');
+    const seen=new Set();for(const row of r.items){if(!Number.isSafeInteger(row?.id)||row.id<1||seen.has(row.id)||typeof row.conversation!=='string'||typeof row.preview!=='string'||typeof row.title!=='string'||typeof row.author!=='string'||typeof row.created_at!=='string'||!['room','dm','group','channel'].includes(row.kind))throw new Error('Unverified saved message entry.');seen.add(row.id);}
+    return r;
+  };
+  async function page(wanted=cursors,focusId=null){
+    if(!current()||busy)return;
+    const c=begin('Saved messages took too long. Retry to check current messages.');records.clear();list.replaceChildren();retry.hidden=older.hidden=newer.hidden=true;status.textContent='Loading saved messages…';
+    const cursor=wanted.at(-1),url='/saved-messages?limit=30'+(cursor?'&before='+encodeURIComponent(cursor):'');
+    try{
+      const first=parse(await api(url,{signal:c.signal,rejectRedirect:true}));
+      if(!current()||controller!==c||c.signal.aborted)return;
+      // A held valid list can outlive a member's grant. Current scope and
+      // current references are both checked before painting any metadata.
+      const scope=await globalSearchScope(v,c.signal);
+      const r=first.items.length?parse(await api(url,{signal:c.signal,rejectRedirect:true})):first;
+      if(!current()||controller!==c||c.signal.aborted)return;
+      const tags=directoryChoiceRecords(v,scope.members,[...scope.groups.values()]);
+      for(const row of r.items){
+        const title=globalSearchTitle(v,scope,row);if(!title)continue;
+        const tag=tags.get(row.conversation)?.tag;records.set(row.id,{...row,title,tag});
+      }
+      cursors=[...wanted];next=r.next_before;
+      list.innerHTML=[...records.values()].map(row=>{
+        const text=row.preview||({'attachment':'Attachment','poll':'Poll','meeting-summary':'Meeting summary'}[row.message_kind]||'Message');
+        const attachment=row.message_kind==='attachment'&&typeof row.attachment_name==='string'?row.attachment_name:null;
+        const summary=attachment?'<span dir="auto"><strong class="moot-saved-file-name">'+esc(attachment)+'</strong> · '+esc(row.author||'Message')+(row.preview&&row.preview!=='Attachment: '+attachment&&row.preview!==attachment?' · '+esc(row.preview):'')+'</span>':'<span dir="auto">'+esc(row.author||'Message')+' · '+esc(text)+'</span>';
+        return '<li class="moot-saved-row" data-saved-id="'+row.id+'"><button type="button" class="moot-saved-open" data-saved-open="'+row.id+'"><strong dir="auto">'+esc(row.title)+'</strong>'+(row.tag?'<small>Comparison tag '+esc(row.tag)+'</small>':'')+summary+'<small>'+esc(fmtDateNum(row.created_at))+' '+esc(msgTime(row.created_at))+'</small></button><button type="button" class="btn btn-soft moot-saved-remove" data-saved-remove="'+row.id+'" aria-label="Remove saved message">Remove</button></li>';
+      }).join('');
+      status.textContent=records.size?records.size+' saved message'+(records.size===1?'':'s')+' on this page.':'No saved messages'+(cursors.length>1?' on this page.':' yet. In a message’s menu, choose Save message.');
+      older.hidden=!next||wanted.includes(next);newer.hidden=cursors.length<=1;
+      if(focusId){const target=list.querySelector('[data-saved-open="'+focusId+'"]');(target||status).focus();}
+    }catch(e){if(current()&&controller===c&&!c.signal.aborted){handleError(e);if(current()){records.clear();list.replaceChildren();status.textContent='Could not load current saved messages. Try again.';retry.hidden=false;}}}
+    finally{end(c);}
+  }
+  async function openRow(row){
+    if(!current()||busy||navigator.onLine===false)return;
+    const c=begin('Checking this message took too long. Retry saved messages.');status.textContent='Checking this saved message…';const path='/messages/'+row.id+'/saved?conversation='+encodeURIComponent(row.conversation),revision=v.rosterRevision;
+    try{
+      const first=await api(path,{signal:c.signal,rejectRedirect:true});if(!current()||controller!==c||c.signal.aborted)return;
+      if(!savedState(v,first,row.conversation,row.id))throw Object.assign(new Error('Saved message changed.'),{unavailable:true});
+      const scope=await globalSearchScope(v,c.signal);if(!current()||controller!==c||c.signal.aborted)return;
+      if(!globalSearchTitle(v,scope,row))throw Object.assign(new Error('Saved message unavailable.'),{unavailable:true});
+      // Exact fresh recheck after scope; no history fetch until source is
+      // still saved and visible to this current viewer.
+      const final=await api(path,{signal:c.signal,rejectRedirect:true});if(!current()||controller!==c||c.signal.aborted)return;
+      if(!savedState(v,final,row.conversation,row.id))throw Object.assign(new Error('Saved message changed.'),{unavailable:true});
+      if(v.rosterRevision===revision)reconcileRoster(v,scope.members);
+      if(!current()||controller!==c||c.signal.aborted)return;
+      if(row.kind==='dm'&&!member(row.peer_id))throw new Error('Current contact unavailable.');
+      if(isGroup(row.conversation)){
+        const fresh=scope.groups.get(row.conversation),i=v.groups.findIndex(g=>g.id===row.conversation);
+        if(!fresh)throw new Error('Current group unavailable.');
+        if(i>=0)v.groups[i]=fresh;else v.groups.push(fresh);
+      }
+      const context={kind:'saved',cursors:[...cursors],id:row.id};closeModal();void select(v,row.conversation,row.peer_id,true,false,true,null,context);
+    }catch(e){if(current()&&controller===c&&!c.signal.aborted){handleError(e);if(current()){if(e.unavailable||[403,404].includes(e.status)){records.delete(row.id);list.querySelector('[data-saved-id="'+row.id+'"]')?.remove();status.textContent='That saved message is no longer available. Check again.';}else status.textContent='Could not check this saved message. Try again.';retry.hidden=false;}}}
+    finally{end(c);}
+  }
+  list.addEventListener('click',async e=>{
+    const open=e.target.closest('[data-saved-open]'),remove=e.target.closest('[data-saved-remove]');if(!current()||busy||(!open&&!remove))return;
+    const row=records.get(Number(open?.dataset.savedOpen||remove?.dataset.savedRemove));if(!row)return;
+    if(open){void openRow(row);return;}
+    if(navigator.onLine===false){status.textContent='Reconnect before removing a saved message.';return;}
+    setBusy(true);status.textContent='Removing saved message…';
+    try{const r=await mutateSaved(v,row.conversation,row.id,false);if(!current()||!r)return;setBusy(false);if(r.matches)void page(cursors);else{status.textContent='Removal not confirmed. Check current saved messages.';retry.hidden=false;}}
+    catch(e){if(current()){handleError(e);if(current()){if([403,404].includes(e.status)){records.delete(row.id);list.querySelector('[data-saved-id="'+row.id+'"]')?.remove();}status.textContent='Could not confirm removal. Check current saved messages.';retry.hidden=false;}}}
+    finally{if(current()&&!controller)setBusy(false);}
+  });
+  retry.addEventListener('click',()=>void page(cursors));older.addEventListener('click',()=>{if(next&&!cursors.includes(next))void page([...cursors,next]);});newer.addEventListener('click',()=>{if(cursors.length>1)void page(cursors.slice(0,-1));});
+  void page(cursors,restore?.id??null);
 }
 async function showPins(v,t) {
   if(!active(v,t))return;
@@ -3832,6 +3987,8 @@ export function chatPreviewAction(e){
     case 'new': newChat(v);break;
     case 'quick-actions': quickActions(v);break;
     case 'workspace-options': workspaceOptions();break;
+    case 'saved-messages': if(v.savedAvailable)savedMessagesDialog(v);break;
+    case 'save-message':if(t&&v.savedAvailable)void saveCurrentMessage(v,t,el);break;
     case 'switch-workspace': closeModal();v.root.querySelector('[data-action=workspace-menu]').click();break;
     case 'pending-contact': void pendingContacts(v);break;
     case 'invite-contact': void inviteContact(v,el.dataset.kind);break;
@@ -3877,7 +4034,7 @@ export function chatPreviewAction(e){
     case 'manage-mcp-links': if(t)manageMcpLinks(v,t,el);break;
     case 'thread-search': if(t)searchDialog(v,t);break;
     case 'return-search': if(t)searchDialog(v,t,true);break;
-    case 'return-global-search': if(t?.returnGlobalSearch)globalSearchDialog(v,t.returnGlobalSearch);break;
+    case 'return-global-search':if(t?.returnGlobalSearch){if(t.returnGlobalSearch.kind==='saved')savedMessagesDialog(v,t.returnGlobalSearch);else globalSearchDialog(v,t.returnGlobalSearch);}break;
     case 'global-search': globalSearchDialog(v);break;
     case 'file-catalog': if(t)fileCatalog(v,t);break;
     case 'link-catalog': if(t)linkCatalog(v,t);break;
@@ -4243,7 +4400,7 @@ export function pauseChatPreview() {
   view.summary=null; view.directoryQueued=view.moreQueued=false;
   view.rosterRequest?.controller.abort(); view.rosterRequest=null;
   view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);
-  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);
+  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();
   const picker=view.memberPicker;
   if(picker?.controller){
     picker.controller.abort();picker.controller=null;picker.checking=false;picker.failed=!picker.ready;

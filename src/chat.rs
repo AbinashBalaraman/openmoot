@@ -413,6 +413,10 @@ impl Engine {
 
     pub fn history(&self,room:&str,viewer:&str,conversation:&str,limit:i64,
         after:Option<i64>,before:Option<i64>,around:Option<i64>,pinned:bool,project:Option<&str>)->AResult<Value>{
+        self.history_with_saved(room,viewer,conversation,limit,after,before,around,pinned,project,false)
+    }
+    pub fn history_with_saved(&self,room:&str,viewer:&str,conversation:&str,limit:i64,
+        after:Option<i64>,before:Option<i64>,around:Option<i64>,pinned:bool,project:Option<&str>,with_saved:bool)->AResult<Value>{
         if around.is_some() && (after.is_some() || before.is_some()) {return Err(bad("Use around on its own."));}
         let tx=Transaction::new_unchecked(&self.conn,TransactionBehavior::Deferred).map_err(db_err)?;
         let conv=self.validate_conversation(room,viewer,conversation,None)?;
@@ -452,9 +456,12 @@ impl Engine {
             }
         }
         self.project_linked_work(room,&conv,&mut msgs)?;
+        let saved=if with_saved{Some(self.annotate_personal_saved(room,viewer,&conv,&mut msgs)?)}else{None};
         tx.commit().map_err(db_err)?;
-        Ok(json!({"conversation":conv,"messages":msgs,"has_older":older,"has_newer":newer,
-            "contains_earlier_history":contains_earlier}))
+        let mut out=json!({"conversation":conv,"messages":msgs,"has_older":older,"has_newer":newer,
+            "contains_earlier_history":contains_earlier});
+        if let Some(enabled)=saved{out["personal_saved_available"]=json!(enabled);}
+        Ok(out)
     }
 }
 

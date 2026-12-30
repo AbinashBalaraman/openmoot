@@ -482,7 +482,7 @@ function renderChatAttachment(m, readOnly) {
     (a.preview_kind!=='none'?'<button type="button" class="btn btn-soft" data-chat-action="preview-chat-file" data-id="'+m.id+'" aria-label="Preview '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Preview</button>':'')+
     '<button type="button" class="btn btn-soft" data-chat-action="download-chat-file" data-id="'+m.id+'" aria-label="Download '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Download</button></div></div>';
 }
-export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null, reactionStatus = null } = {}) {
+export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null, reactionStatus = null, personalSavedAvailable = false, personalSaved = false, personalSaveBusy = false } = {}) {
   const viewer = state.viewer || {};
   const you = m.author_id && m.author_id === viewer.id;
   const deleted = Boolean(m.deleted_at);
@@ -545,6 +545,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
       (bubble ? `<button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${file?'Copy text':'Copy'}</button>` : '') +
       (bubble && allowForward && !m.poll && ['chat','dm','forward','message','reply'].includes(m.kind)
         ? `<button type="button" class="msg-action" data-chat-action="forward-message" data-id="${m.id}">Forward</button>` : '') +
+      (bubble&&personalSavedAvailable?`<button type="button" class="msg-action" data-chat-action="save-message" data-id="${m.id}" data-saved="${!personalSaved}"${personalSaveBusy?' disabled':''}>${personalSaved?'Remove saved message':'Save message'}</button>`:'') +
       `<span class="react-sep" aria-hidden="true"></span>` +
       ((canModerate!==false) && (!isDm || bubble) && (m.kind !== 'meeting-summary' || viewer.role === 'owner')
         ? `<button type="button" class="msg-action" data-action="pin" data-id="${m.id}" data-pinned="${m.pinned ? '1' : '0'}">${m.pinned ? 'Unpin' : 'Pin'}</button>`
@@ -576,6 +577,6 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
     `${poll}${requestLine}${linkChip}` +
     `${reactions ? `<div class="reactions" aria-label="Reactions">${reactions}</div>` : ''}` +
     `${!deleted&&reactionStatus?`<div class="moot-reaction-review"><p role="status">${esc(reactionStatus.text)}</p>${reactionStatus.check?`<button type="button" class="btn btn-soft" data-chat-action="check-reaction-state" data-id="${m.id}"${readOnly?' disabled':''}>Check reactions</button>`:''}</div>`:''}` +
-    `${bubble ? `<footer class="moot-bubble-footer"><time class="msg-time" datetime="${esc(m.created_at)}">${esc(msgTime(m.created_at, nowMs))}</time>${you&&!deleted?'<span class="moot-saved-mark" role="img" aria-label="Saved to room" title="Saved to room (not a read receipt)"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8 3 3 6-6"/></svg></span>':''}</footer></div>` : ''}${actions}</article>`
+    `${bubble ? `<footer class="moot-bubble-footer">${!deleted&&personalSaved?'<span class="moot-personal-saved-mark" role="img" aria-label="Saved for you" title="Saved for you"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M4 2h8v12l-4-3-4 3z"/></svg></span>':''}<time class="msg-time" datetime="${esc(m.created_at)}">${esc(msgTime(m.created_at, nowMs))}</time>${you&&!deleted?'<span class="moot-saved-mark" role="img" aria-label="Saved to room" title="Saved to room (not a read receipt)"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8 3 3 6-6"/></svg></span>':''}</footer></div>` : ''}${actions}</article>`
   );
 }
