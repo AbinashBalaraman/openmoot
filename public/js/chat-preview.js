@@ -2997,7 +2997,7 @@ function globalSearchDialog(v,restore=null){
   if(!visible(v))return;
   const filesAvailable=app.state?.chat_attachments_available===true;
   const modes=`<div class="om-global-search-modes" role="group" aria-label="Search type"><button type="button" data-search-mode="messages" aria-pressed="true">Messages</button>${filesAvailable?'<button type="button" data-search-mode="files" aria-pressed="false">Photos &amp; files</button>':''}<button type="button" data-search-mode="links" aria-pressed="false">Links</button></div>`;
-  showDialog('Search all chats',`${modes}<form id="moot-search-form"><label for="moot-query" id="moot-query-label">Search messages in your chats</label><input id="moot-query" name="q" type="search" maxlength="120" data-autofocus><button type="button" id="moot-link-filters" aria-expanded="false" aria-controls="moot-search-filter-fields" hidden>Filters</button><div class="om-global-filter-fields" id="moot-search-filter-fields"><label for="moot-search-sender">From</label><select id="moot-search-sender" name="sender" disabled><option value="">Anyone</option></select><label for="moot-search-day">Date</label><input id="moot-search-day" name="day" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="moot-date-zone"><small id="moot-date-zone" class="muted"></small></div><button type="submit" id="moot-global-submit">Search</button></form><p id="moot-search-status" role="status" tabindex="-1"></p><div id="moot-search-pages" aria-label="Search result pages" role="group" hidden><button type="button" id="moot-search-newer" hidden>Show newer matches</button><button type="button" id="moot-search-older" hidden>Show older matches</button><button type="button" class="btn btn-soft" id="moot-global-links-refresh" aria-label="Refresh links" hidden>Refresh</button></div><ul id="moot-results" class="moot-rows om-global-results"></ul>`);
+  showDialog('Search all chats',`${modes}<form id="moot-search-form"><label for="moot-query" id="moot-query-label">Search messages in your chats</label><input id="moot-query" name="q" type="search" maxlength="120" data-autofocus><button type="button" id="moot-link-filters" aria-expanded="false" aria-controls="moot-search-filter-fields" hidden>Filters</button><div class="om-global-filter-fields" id="moot-search-filter-fields"><label for="moot-search-sender">From</label><select id="moot-search-sender" name="sender" disabled><option value="">Anyone</option></select><label for="moot-search-day">Date</label><input id="moot-search-day" name="day" type="date" min="0001-01-01" max="9999-12-31" aria-describedby="moot-date-zone"><small id="moot-date-zone" class="muted"></small></div><button type="submit" id="moot-global-submit">Search</button></form><small id="moot-search-contact-status" role="status" hidden></small><button type="button" class="btn btn-soft" id="moot-search-retry-contacts" hidden>Retry contacts</button><p id="moot-search-status" role="status" tabindex="-1"></p><button type="button" class="btn btn-soft" id="moot-search-retry" hidden>Retry search</button><div id="moot-search-pages" aria-label="Search result pages" role="group" hidden><button type="button" id="moot-search-newer" hidden>Show newer matches</button><button type="button" id="moot-search-older" hidden>Show older matches</button><button type="button" class="btn btn-soft" id="moot-global-links-refresh" aria-label="Refresh links" hidden>Refresh</button></div><ul id="moot-results" class="moot-rows om-global-results"></ul>`);
   const form=document.getElementById('moot-search-form'),status=document.getElementById('moot-search-status'),results=document.getElementById('moot-results'),pages=document.getElementById('moot-search-pages'),newer=document.getElementById('moot-search-newer'),older=document.getElementById('moot-search-older'),modal=app.modal,refreshLinks=document.getElementById('moot-global-links-refresh');
   const current=()=>visible(v)&&app.modal===modal&&form.isConnected;
   const zone=app.state.room.timezone||'UTC',sender=form.elements.sender,day=form.elements.day,q=form.elements.q;
@@ -3006,7 +3006,13 @@ function globalSearchDialog(v,restore=null){
   const filtered=f=>Boolean(f.sender||f.day);
   const sameFilters=(a,b)=>a.sender===b.sender&&a.day===b.day&&a.zone===b.zone;
   day.value=restore?.filters?.day||'';
-  const rosterController=new AbortController();
+  // Keep the exact already-chosen sender while its current name is checked;
+  // do not silently broaden a restored search to Anyone.
+  if(restore?.filters?.sender){sender.add(new Option('Previous sender (checking…)',restore.filters.sender));sender.value=restore.filters.sender;}
+  // One bounded operation covers both the request and its fresh-scope verification.
+  const deadlineMs=10000;
+  let rosterController=null,rosterTimer=null;
+  const contactStatus=document.getElementById('moot-search-contact-status'),retryContacts=document.getElementById('moot-search-retry-contacts'),retrySearch=document.getElementById('moot-search-retry');
   function paintSenders(members,selected=sender.value){
     const people=[...members.values()].sort((a,b)=>a.name.localeCompare(b.name));
     const nameKey=m=>m.name.normalize('NFKC').toLowerCase();
@@ -3020,7 +3026,7 @@ function globalSearchDialog(v,restore=null){
     sender.disabled=false;
     return !selected||members.has(selected);
   }
-  let displayed=null,nextBefore=null,controller=null,opening=false,interacted=false,mode=restore?.mode==='links'?'links':filesAvailable&&restore?.mode==='files'?'files':'messages';
+  let displayed=null,nextBefore=null,controller=null,operationTimer=null,retryContext=null,opening=false,interacted=false,mode=restore?.mode==='links'?'links':filesAvailable&&restore?.mode==='files'?'files':'messages';
   const modeControls=[...form.closest('.moot-modal').querySelectorAll('[data-search-mode]')];
   const linkFilters=form.querySelector('#moot-link-filters'),filterFields=form.querySelector('#moot-search-filter-fields'),submit=form.querySelector('#moot-global-submit');
   let linksFilterExpanded=Boolean(restore?.filters?.sender||restore?.filters?.day);
@@ -3037,12 +3043,41 @@ function globalSearchDialog(v,restore=null){
   paintMode();
   q.value=restore?(restore.mode==='links'?'':restore.term||''):(v.query||'');
   const clear=()=>{results.replaceChildren();pages.hidden=true;displayed=null;nextBefore=null;};
-  modal.dispose=()=>{rosterController.abort();controller?.abort();if(v.globalSearchDialog?.form===form)v.globalSearchDialog=null;};
+  const setPagesBusy=busy=>{older.disabled=newer.disabled=refreshLinks.disabled=busy;};
+  function cancelOperation(){
+    clearTimeout(operationTimer);operationTimer=null;
+    if(v.search===controller)v.search=null;
+    controller?.abort();controller=null;opening=false;retryContext=null;retrySearch.hidden=true;setPagesBusy(false);
+  }
+  function beginOperation(context,message){
+    cancelOperation();const c=new AbortController();controller=c;v.search=c;
+    operationTimer=setTimeout(()=>{
+      if(!current()||controller!==c||c.signal.aborted)return;
+      // Abort the exact controller used by all verification reads. Release the
+      // UI immediately even if a separate directory refresh is still pending.
+      cancelOperation();clear();status.textContent=message;
+      retryContext=context;retrySearch.hidden=false;retrySearch.focus();
+    },deadlineMs);
+    return c;
+  }
+  function endOperation(c){
+    if(controller!==c)return;
+    clearTimeout(operationTimer);operationTimer=null;
+    if(v.search===c)v.search=null;
+    c.abort();controller=null;opening=false;setPagesBusy(false);
+  }
+  function cancelRoster(){clearTimeout(rosterTimer);rosterTimer=null;rosterController?.abort();rosterController=null;}
+  modal.dispose=()=>{cancelRoster();cancelOperation();if(v.globalSearchDialog?.form===form)v.globalSearchDialog=null;};
+  retrySearch.addEventListener('click',()=>{
+    const context=retryContext;
+    if(!current()||!context||context.mode!==mode||!sameFilters(context.filters,getFilters()))return;
+    interacted=true;void run(context.term,context.cursors,context.id??null);
+  });
   v.globalSearchDialog={form,prune(kind,ids){
     if(!current())return;
     let removed=false;
     if(kind==='dm'&&sender.value&&!ids.has(sender.value)){
-      controller?.abort();opening=false;clear();sender.value='';status.textContent='That sender is no longer available. Choose a current contact.';removed=true;
+      interacted=true;cancelOperation();clear();sender.value='';status.textContent='That sender is no longer available. Choose a current contact.';removed=true;
     }
     if(kind==='dm'&&v.roster&&!sender.disabled){paintSenders(v.roster);paintFilters();}
     for(const el of results.querySelectorAll('button[data-conversation]')){
@@ -3054,13 +3089,13 @@ function globalSearchDialog(v,restore=null){
   async function run(term,cursors,restoreId=null,paging=false){
     if(!current()||opening)return;
     const constraints=getFilters();if(!term&&!filtered(constraints)){status.textContent='Enter a phrase or choose a sender or date.';return;}
-    controller?.abort();const c=new AbortController();controller=c;v.search=c;
     const before=cursors.at(-1),wantedMode=mode;
     // Every explicit renderer-supported HTTP(S) link includes ASCII http. Existing
     // literal scoped search bounds this conservative candidate superset; only
     // the exact browser classifier selects visible links. Never auto-scan pages.
     if(wantedMode==='links')term='http';
-    status.textContent=wantedMode==='links'?'Checking messages…':'Searching…';older.disabled=newer.disabled=refreshLinks.disabled=true;
+    const c=beginOperation({term,cursors:[...cursors],mode:wantedMode,filters:constraints,id:restoreId},'Search took too long. Retry to check current chats.');
+    status.textContent=wantedMode==='links'?'Checking messages…':'Searching…';setPagesBusy(true);
     if(!paging)clear();
     try{
       const args=new URLSearchParams({limit:20,q:term});if(before)args.set('before',before);
@@ -3112,7 +3147,7 @@ function globalSearchDialog(v,restore=null){
         handleError(error);
         if(current()){clear();if(wantedMode==='links'){older.hidden=newer.hidden=true;refreshLinks.hidden=false;pages.hidden=false;}status.textContent=error.zoneChanged||error.status===409?'Room timezone changed. Close search and choose the date again.':'Could not search current chats. Reconnect and try again.';}
       }
-    }finally{if(current()&&!c.signal.aborted)older.disabled=newer.disabled=refreshLinks.disabled=false;}
+    }finally{endOperation(c);}
   }
   async function openHit(btn){
     if(!displayed||opening||!current()||!btn.isConnected)return;
@@ -3121,7 +3156,7 @@ function globalSearchDialog(v,restore=null){
     const context={term:displayed.term,cursors:[...displayed.cursors],id:record.id,mode:displayed.mode,filters:displayed.filters};
     if(context.mode==='links')record.links=btn.dataset.links;
     if(context.mode==='files'){record.fileName=btn.dataset.fileName;record.fileSize=Number(btn.dataset.fileSize);}
-    opening=true;controller?.abort();const c=new AbortController();controller=c;v.search=c;
+    const c=beginOperation({...context,id:null},'Checking this message took too long. Retry search before choosing it again.');opening=true;
     for(const b of results.querySelectorAll('button'))b.disabled=true;
     status.textContent='Checking this message…';
     try{
@@ -3155,30 +3190,44 @@ function globalSearchDialog(v,restore=null){
         }
       }
     }finally{
-      if(controller===c){opening=false;if(current())for(const b of results.querySelectorAll('button'))b.disabled=false;}
+      if(controller===c){endOperation(c);if(current())for(const b of results.querySelectorAll('button'))b.disabled=false;}
     }
   }
   for(const b of modeControls)b.addEventListener('click',()=>{
     if(!current()||b.dataset.searchMode===mode)return;
-    interacted=true;controller?.abort();opening=false;mode=b.dataset.searchMode;if(mode==='links')linksFilterExpanded=filtered(getFilters());clear();paintMode();status.textContent='';
+    interacted=true;cancelOperation();mode=b.dataset.searchMode;if(mode==='links')linksFilterExpanded=filtered(getFilters());clear();paintMode();status.textContent='';
     if(mode==='links')void run('http',[null]);else if(q.value.trim()||filtered(getFilters()))void run(q.value.trim(),[null]);
   });
-  const changed=()=>{interacted=true;controller?.abort();opening=false;clear();paintFilters();status.textContent='';};
+  const changed=()=>{interacted=true;cancelOperation();clear();paintFilters();status.textContent='';};
   q.addEventListener('input',changed);sender.addEventListener('change',changed);day.addEventListener('input',changed);
-  form.addEventListener('submit',e=>{e.preventDefault();interacted=true;void run(mode==='links'?'http':q.value.trim(),[null]);});
-  refreshLinks.addEventListener('click',()=>{if(mode==='links')void run('http',[null]);});
+  form.addEventListener('submit',e=>{e.preventDefault();interacted=true;cancelOperation();void run(mode==='links'?'http':q.value.trim(),[null]);});
+  refreshLinks.addEventListener('click',()=>{if(mode==='links'){cancelOperation();void run('http',[null]);}});
   older.addEventListener('click',()=>{if(displayed&&nextBefore)void run(displayed.term,[...displayed.cursors,nextBefore],null,true);});
   newer.addEventListener('click',()=>{if(displayed&&displayed.cursors.length>1)void run(displayed.term,displayed.cursors.slice(0,-1),null,true);});
-  // The picker is populated only from the ordinary current directory.
-  void globalSearchScope(v,rosterController.signal).then(scope=>{
-    if(!current())return;
-    if(!paintSenders(scope.members,(!interacted&&restore?.filters?.sender)||sender.value)){
-      clear();status.textContent='That sender is no longer available. Choose a current contact.';return;
-    }
-    paintFilters();
-    if(!interacted&&restore?.filters?.zone&&restore.filters.zone!==zone){status.textContent='Room timezone changed. Choose the date again.';return;}
-    if(restore&&!interacted)void run(restore.mode==='links'?'http':restore.term,restore.cursors||[null],restore.id);
-  }).catch(()=>{if(current()){sender.disabled=true;if(!controller)status.textContent='Could not load current contacts. Close search and reconnect to choose a sender.';}});
+  // The picker is populated only from the ordinary current directory. Give
+  // this independent read its own bounded recovery, without replaying search.
+  function loadSearchContacts(retrying=false){
+    cancelRoster();const c=new AbortController();rosterController=c;
+    sender.disabled=true;retryContacts.hidden=true;contactStatus.hidden=true;
+    const activeRoster=()=>current()&&rosterController===c&&!c.signal.aborted;
+    const failed=message=>{cancelRoster();sender.disabled=true;contactStatus.textContent=message;contactStatus.hidden=false;retryContacts.hidden=false;if(!interacted&&!controller)retryContacts.focus();};
+    rosterTimer=setTimeout(()=>{if(activeRoster())failed('Contacts took too long to load. Retry to choose a sender.');},deadlineMs);
+    void globalSearchScope(v,c.signal).then(scope=>{
+      if(!activeRoster())return;cancelRoster();
+      if(!paintSenders(scope.members,(!interacted&&restore?.filters?.sender)||sender.value)){
+        clear();status.textContent='That sender is no longer available. Choose a current contact.';return;
+      }
+      paintFilters();
+      if(!interacted&&restore?.filters?.zone&&restore.filters.zone!==zone){status.textContent='Room timezone changed. Choose the date again.';return;}
+      if(restore&&!interacted&&!retrying)void run(restore.mode==='links'?'http':restore.term,restore.cursors||[null],restore.id);
+      else if(restore&&!interacted&&retrying){
+        status.textContent='Contacts loaded. Retry search to check current chats.';
+        retryContext={term:mode==='links'?'http':restore.term,cursors:restore.cursors||[null],mode,filters:getFilters(),id:restore.id};retrySearch.hidden=false;retrySearch.focus();
+      }
+    }).catch(error=>{if(activeRoster()){handleError(error);if(activeRoster())failed('Could not load current contacts. Retry to choose a sender.');}});
+  }
+  retryContacts.addEventListener('click',()=>{if(current())loadSearchContacts(true);});
+  loadSearchContacts();
   if(!restore&&q.value.trim())void run(q.value.trim(),[null]);
 }
 function searchDialog(v,t,restore=false){

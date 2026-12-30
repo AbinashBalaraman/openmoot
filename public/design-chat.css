@@ -749,3 +749,9 @@ html[data-om-design] #app .moot-chat-list .om-directory-search-row .moot-search-
 #modal-root #moot-date-zone {grid-column:1/-1;overflow-wrap:anywhere;font-size:.78rem;}
 #modal-root #moot-search-form [hidden] {display:none!important;}
 #modal-root #moot-link-filters {min-block-size:44px;min-inline-size:44px;}
+/* Deadline recovery controls appear only for a failed current operation. */
+#modal-root #moot-search-retry[hidden]{display:none!important}
+#modal-root #moot-search-retry:not([hidden]){min-height:44px;width:100%}
+#modal-root :is(#moot-search-contact-status,#moot-search-retry-contacts)[hidden]{display:none!important}
+#modal-root #moot-search-contact-status:not([hidden]){display:block;overflow-wrap:anywhere;font-size:.8rem;color:var(--om-muted)}
+#modal-root #moot-search-retry-contacts:not([hidden]){min-height:44px;width:100%}
