@@ -4,7 +4,7 @@ import { esc, dayKey, fmtDateLong, fmtDateNum, fmtTime, msgTime, leftLabel, avat
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
-  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
+  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),replyReviewOp:null,quoteOpenOp:null,savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
   drafts: new Map(), work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,mentionPicker:null,mentionDismissed:null,rosterRevision:0,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
@@ -14,7 +14,7 @@ let view = blank();
 let hooks = {};
 export function configureChatPreview(options) { hooks = options; }
 export function resetChatPreview() {
-  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.mentionPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
+  cancelVoice(view); clearFileRead(view);stopReplyReview(view);stopQuoteOpen(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.mentionPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();view.editDialog?.abort?.();
   cancelInitialHistoryRetry(view.selected);
   if (mobileEntry()) history.replaceState(null,'');
   mobileNav=null;
@@ -36,7 +36,7 @@ const isGroup = id => typeof id==='string' && /^(group|channel):[a-z0-9-]+$/.tes
 const groupFor=(v,id)=>v.groups.find(g=>g.id===id);
 const threadTitle = t => isGroup(t.id) ? groupFor(view,t.id)?.title || t.title : t.peer ? (member(t.peer)?.name || t.title || 'Unavailable member') : (app.state?.room?.name || 'Room chat');
 const draft = (v,t) => {
-  if (!v.drafts.has(t.id)) v.drafts.set(t.id,{text:'',start:0,end:0,revision:0,reply:null,pending:null,file:null,batch:null});
+  if (!v.drafts.has(t.id)) v.drafts.set(t.id,{text:'',start:0,end:0,revision:0,reply:null,replyReview:null,pending:null,file:null,batch:null});
   return v.drafts.get(t.id);
 };
 function handleError(e) {
@@ -521,7 +521,7 @@ function reconcileRoster(v, roster) {
   }
   const t = v.selected;
   if (t?.peer && !roster.has(t.peer)) {
-    cancelInitialHistoryRetry(t);
+    stopReplyReview(v);stopQuoteOpen(v);cancelInitialHistoryRetry(t);
     v.reads?.abort(); v.request?.abort(); v.search?.abort();
     clearTimeout(v.announceTimer); v.announceCount = 0;
     cancelVoice(v); clearFileRead(v);
@@ -722,7 +722,7 @@ function paintHeading(v) {
 }
 function paintSelection(v) {
   if (!visible(v)) return;
-  const t=v.selected;if(!active(v,t))hideMention(v);
+  const t=v.selected;if(!active(v,t)){hideMention(v);stopReplyReview(v);stopQuoteOpen(v);}
   v.root.querySelector('.moot-chat').dataset.thread = String(Boolean(v.mobileOpen && t));
   for (const id of ['moot-thread-search','moot-thread-info','moot-compose']) v.root.querySelector('#'+id).hidden = !t;
   paintWorkActions(v,t);
@@ -777,7 +777,7 @@ function applyDraftConfirmation(v,t,d) {
   // never leave the already-sent file queued for a second accidental upload.
   if(sent.file&&d.file===sent.file)d.file=null;
   if(!exact)return;
-  d.text='';d.reply=null;d.start=d.end=0;
+  d.text='';d.reply=null;d.replyReview=null;d.start=d.end=0;
   d.syncRevision=++d.revision;
 }
 function syncDraftControl(v,t,d,form) {
@@ -803,6 +803,77 @@ function endDraftComposition(v) {
     if(active(v,v.selected)&&v.selected.id===edit.thread.id)paintComposer(v,v.selected);
   },0);
 }
+function replyExcerpt(m){
+  const f=chatAttachment(m);let text=m.text||'';
+  if(f&&(text==='Attachment: '+f.name||f.voice_note&&text==='Voice message'))text=f.voice_note?'Voice message':'File: '+f.name;
+  return Array.from(text).slice(0,110).join('');
+}
+function replySourceProjection(t,id,r){
+  const m=r?.message;
+  if(!m||m.id!==id||m.conversation!==t.id||typeof m.deleted_at!=='string'&&m.deleted_at!==null||typeof m.text!=='string'||typeof m.author!=='string'||typeof m.kind!=='string'||typeof m.created_at!=='string')throw new Error('Unverified original message.');
+  return m;
+}
+function sameReplySource(a,b){
+  return a&&b&&['id','conversation','author_id','author','kind','text','edited_at'].every(k=>a[k]===b[k])&&JSON.stringify(chatAttachment(a))===JSON.stringify(chatAttachment(b));
+}
+function stopReplyReview(v){const op=v.replyReviewOp;if(op){clearTimeout(op.timer);op.controller.abort();v.replyReviewOp=null;}}
+function stopQuoteOpen(v){const op=v.quoteOpenOp;if(op){clearTimeout(op.timer);op.controller.abort();v.quoteOpenOp=null;}}
+function setReplyDraft(v,t,d,m){
+  stopReplyReview(v);d.reply=m.id;d.replyReview={id:m.id,phase:v.deletedKnown.get(m.id)===t.id?'deleted':'checking',source:m,checked:0};d.revision++;
+}
+function applyReplyCurrent(v,t,id,m,prior){
+  if(m.deleted_at){exactDeletedInPreview(v,t,id);return;}
+  const current=t.messages.find(x=>x.id===id);
+  if(current&&(!prior||current===prior||sameReplySource(current,prior))&&!sameReplySource(current,m)){
+    rememberScroll(v,t);merge(t,[current===prior?{...m,...(current.earlier_history?{earlier_history:true}:{})}:{...current,text:m.text,edited_at:m.edited_at,author:m.author}]);
+    if(active(v,t))paintLog(v,t);
+  }
+}
+async function checkReplySource(v,t,{force=false,dispatch=false}={}){
+  if(!active(v,t)||!t.ready||t.revoked||navigator.onLine===false)return false;
+  const d=draft(v,t),id=d.reply;
+  if(!Number.isSafeInteger(id)||id<1)return false;
+  if(v.deletedKnown.get(id)===t.id){d.replyReview={id,phase:'deleted',source:null,checked:Date.now()};paintComposer(v,t);return false;}
+  if(v.replyReviewOp?.thread===t&&v.replyReviewOp.draft===d&&v.replyReviewOp.id===id&&!force&&!dispatch)return false;
+  const previous=d.replyReview?.id===id?d.replyReview:null;
+  if(!force&&!dispatch&&previous?.phase==='present'&&Date.now()-previous.checked<8000)return true;
+  if(!force&&!dispatch&&previous?.phase==='unverified')return false;
+  stopReplyReview(v);const c=new AbortController(),op={thread:t,draft:d,id,controller:c};v.replyReviewOp=op;op.timer=setTimeout(()=>c.abort(),10000);
+  const current=()=>v.replyReviewOp===op&&active(v,t)&&!t.revoked&&draft(v,t)===d&&d.reply===id;
+  const prior=t.messages.find(m=>m.id===id);
+  if(force||dispatch||previous?.phase!=='present'){d.replyReview={id,phase:'checking',source:previous?.source||null,checked:previous?.checked||0};paintComposer(v,t);}
+  try{
+    let m=replySourceProjection(t,id,await api('/messages/'+id,{signal:c.signal,rejectRedirect:true}));if(!current())return false;
+    if(!m.deleted_at){m=replySourceProjection(t,id,await api('/messages/'+id,{signal:c.signal,rejectRedirect:true}));if(!current())return false;}
+    if(m.deleted_at){d.replyReview={id,phase:'deleted',source:null,checked:Date.now()};applyReplyCurrent(v,t,id,m,prior);paintComposer(v,t);return false;}
+    const changed=dispatch&&previous?.source&&!sameReplySource(previous.source,m);
+    d.replyReview={id,phase:'present',source:m,checked:Date.now()};applyReplyCurrent(v,t,id,m,prior);
+    if(changed&&!d.pending)d.status='Original message changed. Review the current excerpt, then Send again.';
+    paintComposer(v,t);return !changed;
+  }catch(err){
+    if(!current())return false;handleError(err);if(!current())return false;
+    d.replyReview={id,phase:'unverified',source:null,checked:Date.now()};paintComposer(v,t);return false;
+  }finally{clearTimeout(op.timer);if(v.replyReviewOp===op)v.replyReviewOp=null;}
+}
+async function openOriginalQuote(v,t,id){
+  if(!active(v,t)||!t.ready||t.revoked||navigator.onLine===false||!Number.isSafeInteger(id)||id<1)return;
+  if(!t.messages.some(m=>m.reply_to===id&&!m.deleted_at))return;
+  if(v.deletedKnown.get(id)===t.id){paintLog(v,t);return;}
+  stopQuoteOpen(v);const c=new AbortController(),op={thread:t,id,controller:c};v.quoteOpenOp=op;op.timer=setTimeout(()=>c.abort(),10000);
+  const current=()=>v.quoteOpenOp===op&&active(v,t)&&!t.revoked&&t.messages.some(m=>m.reply_to===id&&!m.deleted_at);
+  const previous=t.reviewingJump;
+  try{
+    let m=replySourceProjection(t,id,await api('/messages/'+id,{signal:c.signal,rejectRedirect:true}));if(!current())return;
+    if(!m.deleted_at){m=replySourceProjection(t,id,await api('/messages/'+id,{signal:c.signal,rejectRedirect:true}));if(!current())return;}
+    if(m.deleted_at){exactDeletedInPreview(v,t,id);toast('Original message deleted.');return;}
+    t.reviewingJump=true;paintHeading(v);
+    // The around response must still contain the exact source. No nearby
+    // fallback or implicit history/read operation on an unavailable quote.
+    if(!await reload(v,t,id,false,false,false,true)&&active(v,t)){t.reviewingJump=previous;paintHeading(v);}
+  }catch(err){if(!current())return;handleError(err);if(current())toast('Could not verify the original message. Current messages kept.','error');}
+  finally{clearTimeout(op.timer);if(v.quoteOpenOp===op)v.quoteOpenOp=null;}
+}
+
 function pendingExpired(ticket) {
   return Boolean(ticket?.uncertain&&!ticket.saving&&Date.now()-ticket.created>=SEND_RETRY_MAX_AGE);
 }
@@ -836,7 +907,7 @@ function paintComposer(v,t) {
   const mic=v.root.querySelector('#moot-record-voice');
   const wantsMic=voiceFeature&&allowedToPost&&!d.text.trim()&&!d.file&&!d.pending&&!d.batch&&!recording;
   mic.hidden=!wantsMic;mic.disabled=locked;mic.setAttribute('aria-label',canRecord?'Record voice message':'Voice recording unavailable');mic.title=canRecord?'Record a voice message':'Voice recording unavailable in this browser';
-  send.hidden=wantsMic;send.disabled=locked||recording||Boolean((d.pending?.file||d.file)&&!fileCapability);
+  send.hidden=wantsMic;send.disabled=locked||recording||Boolean((d.pending?.file||d.file)&&!fileCapability)||Boolean(d.reply&&!d.pending&&d.replyReview?.phase!=='present');
   input.disabled=!allowedToPost||recording;
   const recorder=v.root.querySelector('#moot-voice-recording');
   recorder.hidden=!recording;
@@ -879,8 +950,11 @@ function paintComposer(v,t) {
   check.disabled=offline;
   v.root.querySelector('#moot-discard-pending-send').hidden=!expired;
   const reply=v.root.querySelector('#moot-reply');
-  const parent=t.messages.find(m=>m.id===d.reply&&!m.deleted_at);
-  const html = d.reply ? `<span class="moot-reply-quote"><strong dir="auto">${esc(parent?.author||'Original message')}</strong><small dir="auto">${esc(parent?Array.from(parent.text||'').slice(0,110).join(''):'Reply to this message')}</small></span>${button('cancel-reply',closeIcon,'aria-label="Cancel reply"')}` : '';
+  const review=d.replyReview,phase=review?.phase||'checking',parent=phase==='present'?review.source:null;
+  const label=phase==='deleted'?'Original message deleted':phase==='unverified'?'Original message not verified':phase==='checking'?'Checking original message…':parent?.author||'Original message';
+  const detail=parent?replyExcerpt(parent):phase==='deleted'?'Cancel the reply to send without quoting.':phase==='unverified'?'Check the original or cancel the reply. Your draft is kept.':'Your draft stays here.';
+  const pendingNote=d.pending?.uncertain&&phase!=='present'?' Retry checks the same previous attempt, not a new reply.':'';
+  const html=d.reply?`<span class="moot-reply-quote${parent?'':' moot-reply-warning'}"><strong dir="auto">${esc(label)}</strong><small dir="auto">${esc(detail+pendingNote)}</small></span>${phase==='unverified'?button('check-reply-source','Check','class="moot-check-reply" aria-label="Check original message"'):''}${button('cancel-reply',closeIcon,'aria-label="Cancel reply"')}`:'';
   if (reply._mootMarkup!==html) { reply.innerHTML=html; reply._mootMarkup=html; }
   reply.hidden=!d.reply;
   v.root.querySelector('#moot-copy-draft').hidden=!(offline && d.text);
@@ -964,7 +1038,7 @@ function paintLog(v,t,{jump='preserve',id}={}) {
     const previousGap=previousMessage ? Date.parse(m.created_at)-Date.parse(previousMessage.created_at) : Infinity;
     const grouped=m.author_id && previousMessage?.author_id===m.author_id && previousGap>=0 && previousGap<=300000 &&
       ['chat','message','dm','reply',''].includes(m.kind||'') && ['chat','message','dm','reply',''].includes(previousMessage.kind||'');
-    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id,mentionSummary:mentionSummary(v,t,m.text,m),batchForwardAvailable:v.batchForwardAvailable,batchForwardPending:Boolean(v.batchForwardPending)});
+    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id,mentionSummary:mentionSummary(v,t,m.text,m),replySourceState:v.deletedKnown.get(m.reply_to)===t.id?'deleted':null,batchForwardAvailable:v.batchForwardAvailable,batchForwardPending:Boolean(v.batchForwardPending)});
     push('message:'+m.id,grouped ? html.replace('class="msg','class="msg moot-grouped') : html);
     previousMessage=m;
   }
@@ -1022,7 +1096,7 @@ async function select(v,id,peer,moveFocus=true,fromHistory=false,userInitiated=f
     return;
   }
   if(v.selected) rememberScroll(v,v.selected);
-  cancelVoice(v); clearFileRead(v);
+  cancelVoice(v); clearFileRead(v);stopReplyReview(v);stopQuoteOpen(v);
   v.reads?.abort(); v.request?.abort(); v.search?.abort();
   // A new selection owns its initial load. The aborted request's finally
   // may run later and must neither block nor clear that new controller.
@@ -1112,6 +1186,13 @@ async function reconcileVisible(v,t,controller){
       if(msgs.length<limit&&msgs.every(m=>m.id>=min&&m.id<=max)){
         rememberScroll(v,t);
         const present=new Set(msgs.map(m=>m.id));
+        const d=draft(v,t);
+        if(d.reply&&d.reply>=min&&d.reply<=max&&!present.has(d.reply)&&d.replyReview?.phase==='present'){
+          // Verified visible interval lost its source. That is not itself a
+          // tombstone, but stop showing a current excerpt until exact GET.
+          d.replyReview={id:d.reply,phase:'checking',source:null,checked:0};paintComposer(v,t);
+          if(v.replyReviewOp?.id!==d.reply)void checkReplySource(v,t,{force:true});
+        }
         for(const [id,entry] of v.voicePositions)if(entry.conversation===t.id&&id>=min&&id<=max&&!present.has(id))v.voicePositions.delete(id);
         t.messages=t.messages.filter(m=>m.id<min||m.id>max);
         merge(t,msgs);
@@ -1162,6 +1243,7 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
     const r=await historyPage(t,controller,q);
     if(!active(v,t)||controller.signal.aborted) return;
     const msgs=parsePage(t,r);
+    if(quote&&around&&!msgs.some(message=>message.id===around)){t.status='Original message is no longer available. Current messages kept.';paintComposer(v,t);return false;}
     if(Number.isSafeInteger(t.initialSearchId)&&t.initialSearchId===around){
       if(!msgs.some(m=>m.id===around)){
         t.historyError=t.returnGlobalSearch?.kind==='saved'?'Saved message is no longer available. Back to saved messages to check again.':t.returnFiles?.kind==='links'?'Link message is no longer available. Back to links to check again.':'Search result is no longer available. Back to search to check again.';
@@ -1201,6 +1283,7 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
     cancelInitialHistoryRetry(t);
     t.status='';
     paintComposer(v,t);
+    if(draft(v,t).reply&&draft(v,t).replyReview?.phase!=='deleted')void checkReplySource(v,t);
     let focusId=around;
     if(privatePosition){
       t.privateReturnPosition=null;t.scroll=privatePosition.scroll;focusId=null;
@@ -1208,10 +1291,6 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
         focusId=msgs.find(m=>m.id>Number(t.scroll.id))?.id??msgs.at(-1)?.id??null;
         if(focusId)toast('Earlier reading position unavailable. Showing nearby messages.');
       }
-    }
-    if(quote&&around&&!msgs.some(message=>message.id===around)){
-      focusId=msgs.find(message=>message.id>around)?.id??msgs.at(-1)?.id??null;
-      toast(focusId?'Original message unavailable. Showing nearby messages.':'Original message unavailable. No nearby messages.');
     }
     paintLog(v,t,{jump:older?'older':forward?'forward':(around||t.scroll?'restore':'latest'),id:focusId});
     return true;
@@ -1791,6 +1870,12 @@ async function send(v,t,form){
   syncDraftControl(v,t,d,form);
   let sent=d.pending?.uncertain?d.pending:null;
   if(!sent){
+    if(d.reply){
+      if(d.replyReview?.phase!=='present')return;
+      const revision=d.revision,file=d.file,id=d.reply;
+      const checked=await checkReplySource(v,t,{dispatch:true});
+      if(!checked||!active(v,t)||draft(v,t)!==d||d.revision!==revision||d.reply!==id||d.file!==file||d.pending||v.composition?.draft===d)return;
+    }
     const text=d.text;
     if((!d.file&&!text.trim())||Array.from(text).length>8000){d.status=d.file?'Caption is too long (max 8,000 characters).':'Write a message of 1–8,000 characters.';paintComposer(v,t);return;}
     const nonce=globalThis.crypto?.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
@@ -1842,7 +1927,7 @@ async function send(v,t,form){
     d.pending=sent.uncertain?sent:null;
     d.status=sent.uncertain?(sent.file?'Attachment send not confirmed. Retry submits only the same file and caption to this chat.':'Send not confirmed. Retry submits only the original text to the same chat.'):
       (requestStarted?e.message||'Could not send. Draft kept.':'Could not read the selected file. Draft kept.');
-    if(visible(v)&&v.selected?.id===t.id)paintComposer(v,v.selected);
+    if(visible(v)&&v.selected?.id===t.id){paintComposer(v,v.selected);if(!sent.uncertain&&sent.body.reply_to&&d.reply===sent.body.reply_to&&e.status===400)void checkReplySource(v,t,{force:true});}
   }
 }
 
@@ -2587,7 +2672,7 @@ async function chooseMemberPicker(v,el){
   }
 }
 function closeRevokedGroup(v,t){
-  cancelVoice(v);clearFileRead(v);
+  cancelVoice(v);clearFileRead(v);stopReplyReview(v);stopQuoteOpen(v);
   for(const [id,entry] of v.voicePositions)if(entry.conversation===t.id)v.voicePositions.delete(id);
   cancelInitialHistoryRetry(t);v.request?.abort();v.reads?.abort();v.search?.abort();
   v.drafts.delete(t.id);v.positions?.delete(t.id);
@@ -4258,7 +4343,7 @@ function exactDeletedInPreview(v,t,id){
   v.deletedKnown.set(id,t.id);v.deleteChecks.delete(id);v.savedKnown.delete(id);v.voicePositions.delete(id);
   if(Array.isArray(app.state?.pins))app.state.pins=app.state.pins.filter(m=>m.id!==id);
   if(v.selected===t){rememberScroll(v,t);t.messages=t.messages.filter(m=>m.id!==id);
-    const d=draft(v,t);if(d.reply===id&&!d.pending)d.status='The original message was deleted. Cancel the reply or keep your draft.';
+    const d=draft(v,t);if(d.reply===id){d.replyReview={id,phase:'deleted',source:null,checked:Date.now()};if(!d.pending)d.status='';}
     if(active(v,t)){paintLog(v,t);paintComposer(v,t);paintHeading(v);}
   }
 }
@@ -4656,7 +4741,7 @@ export function chatPreviewAction(e){
     case 'forward-message': if(t)forwardDialog(v,t,t.messages.find(m=>m.id===Number(el.dataset.id)));break;
     case 'from-info-search': if(t){closeModal();searchDialog(v,t);}break;
     case 'jump-message':
-      if(t){closeModal();t.reviewingJump=true;void reload(v,t,Number(el.dataset.id),false,false,false,el.classList.contains('moot-quote'));}break;
+      if(t){closeModal();if(el.classList.contains('moot-quote'))void openOriginalQuote(v,t,Number(el.dataset.id));else{t.reviewingJump=true;void reload(v,t,Number(el.dataset.id));}}break;
     case 'copy-message': {
       const message=t?.messages.find(m=>m.id===Number(el.dataset.id)&&!m.deleted_at);
       if(message) {
@@ -4667,7 +4752,8 @@ export function chatPreviewAction(e){
       break;
     }
     case 'meeting-reply-back': back(v);break;
-    case 'cancel-reply': if(t){const d=draft(v,t);d.reply=null;d.revision++;paintComposer(v,t);}break;
+    case 'check-reply-source': if(t)void checkReplySource(v,t,{force:true});break;
+    case 'cancel-reply': if(t){const d=draft(v,t);stopReplyReview(v);d.reply=null;d.replyReview=null;d.revision++;if(!d.pending)d.status='';paintComposer(v,t);}break;
     case 'meeting': closeModal();hooks.navigate?.('today');break;
     case 'goto': closeModal();hooks.navigate?.(el.dataset.tab);break;
     case 'legacy-poll': case 'legacy-schedule': closeModal();hooks.legacy?.(el.dataset.chatAction);break;
@@ -4735,8 +4821,7 @@ export async function openRoomReplyFromMeeting(message, returnToMeetings) {
   const t=v.selected;
   if(!active(v,t)||t.id!=='room') return false;
   const d=draft(v,t);
-  d.reply=message.id;
-  d.revision++;
+  setReplyDraft(v,t,d,message);
   // The initial unread anchor still scrolls into view, but must not take
   // focus away from a reply explicitly opened from Meetings.
   t.meetingReplyLoading=true;
@@ -4755,10 +4840,10 @@ export async function openRoomReplyFromMeeting(message, returnToMeetings) {
 export function previewReply(id) {
   const v=view,t=v.selected;
   if(!t||!active(v,t)||isGroup(t.id)&&!groupFor(v,t.id)?.can_post||!t.messages.some(m=>m.id===id&&!m.deleted_at))return false;
-  const d=draft(v,t); d.reply=id;d.revision++;
+  const d=draft(v,t);setReplyDraft(v,t,d,t.messages.find(m=>m.id===id));
   for(const menu of v.root.querySelectorAll('.moot-message-menu[open]'))menu.open=false;
   v.root.querySelector('#moot-compose-text').focus();
-  paintComposer(v,t);
+  paintComposer(v,t);void checkReplySource(v,t,{force:true});
   return true;
 }
 function closePollDialog(v,t,id){
@@ -4942,6 +5027,7 @@ export function previewHasDraft() {
     [...view.work.values()].some(d=>d.text.trim()||['saving','unconfirmed'].includes(d.phase));
 }
 export function pauseChatPreview() {
+  stopReplyReview(view);stopQuoteOpen(view);
   cancelVoice(view); clearFileRead(view);cancelInitialHistoryRetry(view.selected);
   view.request?.abort();view.request=null;
   view.summary?.abort();view.search?.abort();view.reads?.abort();view.sync?.abort();view.sync=null;
@@ -4967,6 +5053,7 @@ export function refreshChatPreview({reconnect=false}={}) {
   }
   void refreshRoster(v);
   void refreshDirectory(v);
+  if(v.selected?.ready&&draft(v,v.selected).reply)void checkReplySource(v,v.selected);
   if(v.selected?.ready)void reload(v,v.selected,null,false,true);
   else if(v.selected)void retryInitialHistory(v,v.selected,{reconnect});
 }

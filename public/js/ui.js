@@ -482,7 +482,7 @@ function renderChatAttachment(m, readOnly) {
     (a.preview_kind!=='none'?'<button type="button" class="btn btn-soft" data-chat-action="preview-chat-file" data-id="'+m.id+'" aria-label="Preview '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Preview</button>':'')+
     '<button type="button" class="btn btn-soft" data-chat-action="download-chat-file" data-id="'+m.id+'" aria-label="Download '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Download</button></div></div>';
 }
-export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null, reactionStatus = null, personalSavedAvailable = false, personalSaved = false, personalSaveBusy = false, mentionSummary = '', batchForwardAvailable = false, batchForwardPending = false } = {}) {
+export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null, reactionStatus = null, personalSavedAvailable = false, personalSaved = false, personalSaveBusy = false, mentionSummary = '', replySourceState = null, batchForwardAvailable = false, batchForwardPending = false } = {}) {
   const viewer = state.viewer || {};
   const you = m.author_id && m.author_id === viewer.id;
   const deleted = Boolean(m.deleted_at);
@@ -515,7 +515,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
       const excerpt=parent?Array.from(String(parent.text||'')).slice(0,120).join('').replace(/\s+/gu,' ').trim():'';
       const shortened=parent&&Array.from(String(parent.text||'')).length>120;
       const content=parent?`<strong>${esc(parent.author||'Original message')}</strong><span dir="auto">${esc(excerpt)}${shortened?'…':''}</span>`:'<strong>Original message</strong><span>Open source message</span>';
-      replyLine=!readOnly && /^\d+$/.test(String(m.reply_to))
+      replyLine=replySourceState==='deleted'?'<div class="reply-to moot-quote moot-quote--static"><strong>Original message deleted</strong><span>Reply history only</span></div>':!readOnly && /^\d+$/.test(String(m.reply_to))
         ? `<button type="button" class="reply-to moot-quote" data-chat-action="jump-message" data-id="${m.reply_to}" aria-label="View original message${parent?': '+esc(parent.author||'')+' — '+esc(excerpt):''}">${content}</button>`
         : `<div class="reply-to moot-quote moot-quote--static">${parent?content:'Original message unavailable'}</div>`;
     }else replyLine=`<div class="reply-to">↳ Reply to ${quote}</div>`;
