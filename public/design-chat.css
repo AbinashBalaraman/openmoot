@@ -909,3 +909,12 @@ html[data-om-design] #app #moot-reply .moot-check-reply{min-width:44px;min-heigh
 #modal-root .moot-draft-recovery ul small{color:var(--om-muted,var(--moot-muted))}
 
 #modal-root .moot-draft-recovery-action-note{font-weight:600;font-size:.81rem}
+
+/* Metadata-only reports: ordinary private case list and an exact audience review. */
+#modal-root .moot-report-review{display:grid;gap:4px;min-width:0}
+#modal-root .moot-report-review[hidden],#modal-root .moot-report-recipient[hidden]{display:none}
+#modal-root .moot-report-recipient{font-weight:600;overflow-wrap:anywhere}
+#modal-root .moot-report-case{padding:8px;display:grid;gap:4px;min-width:0;overflow-wrap:anywhere;border-bottom:1px solid var(--om-line,var(--moot-line))}
+#modal-root .moot-report-case:last-child{border-bottom:0}
+#modal-root .moot-report-case button{justify-self:start}
+#modal-root .moot-report-panel [aria-label="Report cases"]{max-height:min(55vh,400px)}

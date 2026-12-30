@@ -482,7 +482,7 @@ function renderChatAttachment(m, readOnly) {
     (a.preview_kind!=='none'?'<button type="button" class="btn btn-soft" data-chat-action="preview-chat-file" data-id="'+m.id+'" aria-label="Preview '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Preview</button>':'')+
     '<button type="button" class="btn btn-soft" data-chat-action="download-chat-file" data-id="'+m.id+'" aria-label="Download '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Download</button></div></div>';
 }
-export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null, reactionStatus = null, personalSavedAvailable = false, personalSaved = false, personalSaveBusy = false, mentionSummary = '', replySourceState = null, batchForwardAvailable = false, batchForwardPending = false, fileForwardAvailable = false, directBlockAvailable = false } = {}) {
+export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null, reactionStatus = null, personalSavedAvailable = false, personalSaved = false, personalSaveBusy = false, mentionSummary = '', replySourceState = null, batchForwardAvailable = false, batchForwardPending = false, fileForwardAvailable = false, directBlockAvailable = false, reportAvailable = false } = {}) {
   const viewer = state.viewer || {};
   const you = m.author_id && m.author_id === viewer.id;
   const deleted = Boolean(m.deleted_at);
@@ -560,6 +560,7 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
         ? `<button type="button" class="msg-action" id="${thread === 'search' ? 'search-' : ''}chat-task-source-${m.id}" data-action="chat-create-source-task" data-id="${m.id}">Create task from message</button>` : '') +
       (allowEdit && you && m.kind !== 'meeting-summary' && (!bubble||(!m.poll&&(['chat','dm','message','reply','forward'].includes(m.kind)||Boolean(file)))) ? `<button type="button" class="msg-action" data-action="edit-msg" data-id="${m.id}">${bubble&&file?'Edit caption':'Edit'}</button>` : '') +
       (canDelete && m.kind !== 'meeting-summary' ? `<button type="button" class="msg-action" data-action="delete-msg" data-id="${m.id}">Delete</button>` : '') +
+      (bubble && reportAvailable ? `<button type="button" class="msg-action" data-chat-action="report-message" data-id="${m.id}">Report message</button>` : '') +
       (bubble && directBlockAvailable && !you ? `<button type="button" class="msg-action" data-chat-action="direct-block-dialog">Direct message safety</button>` : '') +
       `</div>${bubble ? '</details>' : ''}`;
   }

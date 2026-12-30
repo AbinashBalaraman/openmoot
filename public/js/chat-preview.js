@@ -5,7 +5,7 @@ import { esc, dayKey, fmtDateLong, fmtDateNum, fmtTime, msgTime, leftLabel, avat
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
-  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,fileForwardAvailable:false,directBlocksAvailable:false,directBlocks:new Map(),directBlockRead:null,directBlockRevision:0,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),replyReviewOp:null,quoteOpenOp:null,savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
+  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,fileForwardAvailable:false,directBlocksAvailable:false,reportsAvailable:false,directBlocks:new Map(),directBlockRead:null,directBlockRevision:0,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,messageEdits:new Map(),editDialog:null,deletedKnown:new Map(),replyReviewOp:null,quoteOpenOp:null,savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
   drafts: new Map(), recovery:null, work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,mentionPicker:null,mentionDismissed:null,rosterRevision:0,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
@@ -666,7 +666,7 @@ async function refreshDirectory(v, more = false) {
     let head, cursor = null;
     for (let i=0; i<Math.ceil(depth/DIRECTORY_BATCH)+2; i++) {
       const limit = Math.min(DIRECTORY_BATCH,depth - ordered.size);
-      const r = await api('/conversations?limit='+limit+'&archive='+archiveMode+'&unread_view='+unreadMode+(nameTerm?'&name='+encodeURIComponent(nameTerm):'')+(cursor ? '&cursor='+encodeURIComponent(cursor):'&personal_pins=1&personal_saved=1&forward_batches=1&forward_files=1&direct_blocks=1'),
+      const r = await api('/conversations?limit='+limit+'&archive='+archiveMode+'&unread_view='+unreadMode+(nameTerm?'&name='+encodeURIComponent(nameTerm):'')+(cursor ? '&cursor='+encodeURIComponent(cursor):'&personal_pins=1&personal_saved=1&forward_batches=1&forward_files=1&direct_blocks=1&message_reports=1'),
         {signal:controller.signal,rejectRedirect:true});
       if (!visible(v) || controller.signal.aborted) return;
       if ((r.room_code && r.room_code!==v.identity.room) || (app.state.room.id && r.room_id!==app.state.room.id) ||
@@ -686,7 +686,7 @@ async function refreshDirectory(v, more = false) {
     }
     if(typeof head.personal_saved_available==='boolean')v.savedAvailable=head.personal_saved_available&&!app.demo;
     v.batchForwardAvailable=head.forward_batches_available===true&&!app.demo;v.fileForwardAvailable=head.forward_files_available===true&&!app.demo;
-    const hadDirectBlocks=v.directBlocksAvailable;v.directBlocksAvailable=head.direct_blocks_available===true&&!app.demo;if(!hadDirectBlocks&&v.directBlocksAvailable&&v.selected?.peer)void refreshDirectBlock(v,v.selected);
+    const hadDirectBlocks=v.directBlocksAvailable;v.directBlocksAvailable=head.direct_blocks_available===true&&!app.demo;v.reportsAvailable=head.message_reports_available===true&&!app.demo;if(!hadDirectBlocks&&v.directBlocksAvailable&&v.selected?.peer)void refreshDirectBlock(v,v.selected);
     const pins=parsePersonalPins(v,head.personal_pins,true),archive=parseArchiveProjection(v,head.personal_archive,archiveMode),unread=parseUnreadProjection(v,head.personal_unread,unreadMode);
     if(nameTerm){const revision=v.rosterRevision;const roster=await readPickerRoster(v,controller.signal);if(!visible(v)||controller.signal.aborted)return;if(v.rosterRevision===revision)reconcileRoster(v,roster);}
     else if (!v.roster || [...ordered.values(),...pins.items.filter(item=>item.kind==='dm')].some(item => !member(item.peer.id))) await refreshRoster(v);
@@ -1114,7 +1114,7 @@ function paintLog(v,t,{jump='preserve',id}={}) {
     const previousGap=previousMessage ? Date.parse(m.created_at)-Date.parse(previousMessage.created_at) : Infinity;
     const grouped=m.author_id && previousMessage?.author_id===m.author_id && previousGap>=0 && previousGap<=300000 &&
       ['chat','message','dm','reply',''].includes(m.kind||'') && ['chat','message','dm','reply',''].includes(previousMessage.kind||'');
-    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id,mentionSummary:mentionSummary(v,t,m.text,m),replySourceState:v.deletedKnown.get(m.reply_to)===t.id?'deleted':null,batchForwardAvailable:v.batchForwardAvailable,fileForwardAvailable:v.fileForwardAvailable,directBlockAvailable:Boolean(t.peer&&v.directBlocksAvailable),batchForwardPending:Boolean(v.batchForwardPending)});
+    const html=renderMessage(displayState,m,{nowMs:Date.now(),thread:t.id==='room'?'room':'dm',allowTaskSource:t.id==='room',allowReply:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowEdit:!isGroup(t.id)||groupFor(v,t.id)?.can_post===true,allowForward:!isGroup(t.id),allowPrivateReply:Boolean(privateReplyTarget(v,t,m)),canModerate:!isGroup(t.id)?undefined:groupFor(v,t.id)?.can_manage===true,bubble:true,direct:Boolean(t.peer),parents:t.messages,readOnly:navigator.onLine===false,voteStatus:v.pollActions.get(m.id)?.conversation===t.id?v.pollActions.get(m.id):null,reactionStatus:v.reactionActions.get(m.id)?.conversation===t.id?v.reactionActions.get(m.id):null,personalSavedAvailable:v.savedAvailable,personalSaved:savedMarked(v,t.id,m.id),personalSaveBusy:v.savedWrite?.id===m.id,mentionSummary:mentionSummary(v,t,m.text,m),replySourceState:v.deletedKnown.get(m.reply_to)===t.id?'deleted':null,batchForwardAvailable:v.batchForwardAvailable,fileForwardAvailable:v.fileForwardAvailable,directBlockAvailable:Boolean(t.peer&&v.directBlocksAvailable),reportAvailable:Boolean(v.reportsAvailable&&app.state.viewer.role==='guest'&&m.author_id&&m.author_id!==v.identity.viewer&&member(m.author_id)&&['chat','dm','reply','message','forward','attachment'].includes(m.kind)),batchForwardPending:Boolean(v.batchForwardPending)});
     push('message:'+m.id,grouped ? html.replace('class="msg','class="msg moot-grouped') : html);
     previousMessage=m;
   }
@@ -2794,7 +2794,7 @@ function workspaceOptions(){
   const row=(act,label,glyph,tab='')=>button(act,glyph+'<strong>'+label+'</strong>'+arrowIcon,tab?'data-tab="'+tab+'"':'');
   showDialog('Account', '<div class="om-account-summary">'+peopleAvatar(v)+'<div><strong dir="auto">'+esc(v.name||'Member')+'</strong><small dir="auto">'+esc(room.name||'Workspace')+'</small></div></div><div class="om-account-rows">'+
     row('goto','Profile &amp; appearance',icon('<circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>'),'more')+
-    row('goto','Inbox',inboxIcon,'inbox')+(!app.demo?row('draft-recovery','Draft recovery',icon('<path d="M6 3h12v18l-6-4-6 4z"/>')):'')+(view.savedAvailable?row('saved-messages','Saved messages',icon('<path d="M6 3h12v18l-6-4-6 4z"/>')):'')+row('goto','Contacts',roomIcon,'people')+
+    row('goto','Inbox',inboxIcon,'inbox')+(!app.demo?row('draft-recovery','Draft recovery',icon('<path d="M6 3h12v18l-6-4-6 4z"/>')):'')+(view.reportsAvailable?row('message-reports',v.role==='owner'?'Message reports':'My reports',icon('<path d="M5 3v18M5 4h12l-3 5 3 5H5"/>')):'')+(view.savedAvailable?row('saved-messages','Saved messages',icon('<path d="M6 3h12v18l-6-4-6 4z"/>')):'')+row('goto','Contacts',roomIcon,'people')+
     (v.role==='owner'&&!app.demo?row('pending-contact','Pending invitations',plusIcon):'')+
     row('goto','Workspace settings',icon('<path d="M3 7h7m4 0h7M3 17h12m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="17" cy="17" r="2"/>'),'settings')+
     row('switch-workspace','Switch workspace',icon('<path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/>'))+'</div>');
@@ -3736,6 +3736,136 @@ async function saveCurrentMessage(v,t,el){
     else toast('Saved message change not confirmed. Check Saved messages before trying again.','error');
   }catch(e){if(still(v)){handleError(e);if(still(v))toast([403,404].includes(e.status)?'That message is no longer available.':'Saved message change not confirmed. Check Saved messages before trying again.','error');}}
   finally{if(el.isConnected)el.disabled=false;}
+}
+const reportReasons={unwanted:'Unwanted contact',harassment:'Harassment or threats',spam:'Spam or scams',unsafe:'Unsafe or inappropriate content',other:'Other'};
+const reportScopes={room:'Room message',dm:'Direct message',group:'Group message',channel:'Channel message'};
+const reportPerson=p=>p&&typeof p.id==='string'&&p.id&&typeof p.name==='string';
+function parseReportCase(v,r){
+  if(!Number.isSafeInteger(r?.id)||r.id<=0||!Number.isSafeInteger(r.message_id)||r.message_id<=0||!Object.hasOwn(reportReasons,r.reason)||!Object.hasOwn(reportScopes,r.source_kind)||typeof r.created_at!=='string'||typeof r.source_created_at!=='string'||!(r.reviewed_at===null||typeof r.reviewed_at==='string')||!reportPerson(r.reporter)||!reportPerson(r.owner)||!(r.subject===null||reportPerson(r.subject)))throw new Error('Unverified report.');
+  const owner=app.state.viewer.role==='owner';
+  if(owner?r.owner.id!==v.identity.viewer:r.reporter.id!==v.identity.viewer)throw new Error('Unverified report audience.');
+  return r;
+}
+function reportPersonLabel(p){return p?p.name+' · Tag '+pickerCompareTag(p.id):'Removed contact';}
+function reportModal(v,title,markup,guard=()=>visible(v)){
+  showDialog(title,'<div class="moot-forward-batch moot-report-panel">'+markup+'</div>');
+  const root=document.querySelector('#modal-root .moot-report-panel'),modal=app.modal,session=app.sessionAbort.signal;
+  let c=null,timer=null;
+  const current=()=>guard()&&!session.aborted&&app.modal===modal&&root.isConnected;
+  const abort=()=>{clearTimeout(timer);c?.abort();c=null;};
+  session.addEventListener('abort',abort,{once:true});modal.dispose=()=>{abort();session.removeEventListener('abort',abort);};
+  return {root,current,async call(path,opts={}){
+    abort();const request=new AbortController();c=request;timer=setTimeout(()=>request.abort(),10000);
+    try{return await api(path,{...opts,signal:request.signal,rejectRedirect:true});}
+    finally{if(c===request){clearTimeout(timer);c=null;}}
+  }};
+}
+function reportMessageDialog(v,t,id){
+  if(!batchThreadCurrent(v,t)||!v.reportsAvailable||app.state.viewer.role!=='guest'||navigator.onLine===false)return;
+  const source=t.messages.find(m=>m.id===id&&!m.deleted_at);if(!source||!source.author_id||source.author_id===v.identity.viewer)return;
+  const d=reportModal(v,'Report message',`<p>Only the workspace owner receives this message reference and your reason, not the message content. They may need to ask you for more information.</p>
+    <p>No text, caption, files or other history are included. No automatic action is taken.</p>
+    <div class="moot-report-review" hidden></div><p class="moot-report-recipient" hidden></p>
+    <label for="moot-report-reason" hidden>Reason</label><select id="moot-report-reason" hidden><option value="">Choose a reason</option>${Object.entries(reportReasons).map(([k,label])=>`<option value="${k}">${esc(label)}</option>`).join('')}</select>
+    <p role="status">Checking current message and owner…</p>
+    <div class="moot-forward-batch-actions"><button type="button" class="btn btn-primary" id="moot-report-send" hidden disabled>Send report</button><button type="button" id="moot-report-check" hidden>Check status</button><button type="button" id="moot-report-open" hidden>My reports</button></div>`,()=>batchThreadCurrent(v,t));
+  const review=d.root.querySelector('.moot-report-review'),recipient=d.root.querySelector('.moot-report-recipient'),reason=d.root.querySelector('select'),reasonLabel=d.root.querySelector('label'),status=d.root.querySelector('[role=status]'),send=d.root.querySelector('#moot-report-send'),check=d.root.querySelector('#moot-report-check'),open=d.root.querySelector('#moot-report-open');
+  let ready=null,body=null,busy=false,rejected=false;
+  const current=d.current;
+  function showReceipt(r){
+    const c=parseReportCase(v,r);if(c.message_id!==id)throw new Error('Unverified report reference.');
+    review.hidden=recipient.hidden=true;reason.hidden=reasonLabel.hidden=true;send.hidden=check.hidden=true;open.hidden=false;
+    status.textContent='Report #'+c.id+' · '+reportReasons[c.reason]+'. '+(c.reviewed_at?'Marked reviewed by the owner.':'Sent to the workspace owner for manual review.')+(body&&body.reason!==c.reason?' A previous report already exists; no new report was sent.':'');
+  }
+  async function receipt(){
+    const r=await d.call('/message-reports/receipt?message_id='+id);
+    if(!current())return;
+    if(r?.room_id!==app.state.room.id||r.viewer_id!==v.identity.viewer||r.message_id!==id||!['missing','committed'].includes(r.state)||r.state==='missing'&&r.report!==null)throw new Error('Unverified report receipt.');
+    if(r.state==='committed'){showReceipt(r.report);return;}
+    status.textContent=rejected?'The report was not confirmed. Close and review the current message before trying again.':'No report receipt yet. You can explicitly retry the same reason and message.';
+    check.hidden=false;send.hidden=rejected;send.disabled=rejected;send.textContent='Retry same report';
+  }
+  async function load(){
+    busy=true;try{
+      const r=await d.call('/message-reports/preview?'+new URLSearchParams({conversation:t.id,message_id:String(id)}));
+      if(!current())return;
+      if(r?.room_id!==app.state.room.id||r.viewer_id!==v.identity.viewer||r.message_id!==id||r.conversation!==t.id||r.source_created_at!==source.created_at||!Object.hasOwn(reportScopes,r.source_kind)||!reportPerson(r.reporter)||r.reporter.id!==v.identity.viewer||!reportPerson(r.subject)||r.subject.id!==source.author_id||!reportPerson(r.owner)||!(/^[a-f0-9]{64}$/.test(r.revision)))throw new Error('Unverified message review.');
+      if(r.existing){showReceipt(r.existing);return;}
+      const roster=verifiedBatchRoster(v,await d.call('/members?view=directory'));if(!current())return;
+      for(const person of [r.reporter,r.subject,r.owner])if(roster.get(person.id)?.name!==person.name)throw new Error('Contact changed.');
+      if(role(roster.get(r.owner.id))!=='Owner'||r.owner.id===r.subject.id)throw new Error('Owner changed.');
+      ready=r;review.innerHTML=`<p><strong>From:</strong> <span dir="auto">${esc(reportPersonLabel(r.reporter))}</span></p><p><strong>Report about:</strong> <span dir="auto">${esc(reportPersonLabel(r.subject))}</span></p><p>${esc(reportScopes[r.source_kind])} #${id} · ${esc(fmtDateNum(r.source_created_at)+' '+msgTime(r.source_created_at))}</p>`;
+      recipient.textContent='To workspace owner: '+reportPersonLabel(r.owner);recipient.hidden=review.hidden=false;reasonLabel.hidden=reason.hidden=false;send.hidden=false;status.textContent='Choose a reason. No report has been sent.';
+    }catch(e){if(current()){handleError(e);if(current())status.textContent=e.status===400?e.message:'Could not verify the current message or owner. Close and try again.';}}
+    finally{busy=false;}
+  }
+  reason.onchange=()=>{if(current()){const chosen=Object.hasOwn(reportReasons,reason.value);send.disabled=!ready||!chosen||busy;status.textContent=chosen?'Reference and reason only; no message content. The owner may ask for details.':'Choose a reason. No report has been sent.';}};
+  send.onclick=async()=>{
+    if(!current()||busy||rejected||(!body&&(!ready||!Object.hasOwn(reportReasons,reason.value))))return;
+    if(!body)body={message_id:id,conversation:t.id,owner_id:ready.owner.id,revision:ready.revision,reason:reason.value};
+    busy=true;send.disabled=true;reason.disabled=true;check.hidden=true;status.textContent='Sending report…';
+    try{
+      try{await d.call('/message-reports',{method:'POST',body});}
+      catch(e){if(!current())return;handleError(e);if(!current())return;if(e.status>=400&&e.status<500)rejected=true;}
+      if(current())await receipt();
+    }catch(e){if(current()){handleError(e);if(current()){status.textContent='Report delivery not confirmed. Check status before trying again.';send.hidden=true;check.hidden=false;}}}
+    finally{busy=false;}
+  };
+  check.onclick=async()=>{if(!current()||busy||!body)return;busy=true;check.disabled=true;try{await receipt();}catch(e){if(current()){handleError(e);if(current())status.textContent='Could not check the report. Try checking status again.';}}finally{busy=false;check.disabled=false;}};
+  open.onclick=()=>{if(current())messageReportsDialog(v);};
+  void load();
+}
+function messageReportsDialog(v){
+  if(!visible(v)||!v.reportsAvailable||navigator.onLine===false)return;
+  const owner=app.state.viewer.role==='owner';
+  const d=reportModal(v,owner?'Message reports':'My reports',`<p>${owner?'Private to you as workspace owner. Only references and reasons, not message content. Mark reviewed records your review, not a resolution or action.':'Your reports to the workspace owner. Reviewed means the owner marked the case reviewed, not that any action was taken.'}</p>
+    <p role="status">Loading reports…</p><div class="moot-forward-batch-list" role="list" aria-label="Report cases"></div><div class="moot-forward-batch-actions"><button type="button" id="moot-reports-refresh">Refresh</button><button type="button" id="moot-reports-newer" hidden>Newer</button><button type="button" id="moot-reports-older" hidden>Older</button></div>`);
+  const list=d.root.querySelector('[role=list]'),status=d.root.querySelector('[role=status]'),refresh=d.root.querySelector('#moot-reports-refresh'),older=d.root.querySelector('#moot-reports-older'),newer=d.root.querySelector('#moot-reports-newer');
+  let records=new Map(),cursors=[null],next=null,busy=false;
+  const current=d.current;
+  function parse(r){
+    if(r?.room_id!==app.state.room.id||r.viewer_id!==v.identity.viewer||r.mode!==(owner?'owner':'own')||!Array.isArray(r.items)||r.items.length>20||!(r.next_before===null||Number.isSafeInteger(r.next_before)&&r.next_before>0))throw new Error('Unverified reports.');
+    return {...r,items:r.items.map(row=>parseReportCase(v,row))};
+  }
+  function paint(){
+    list.innerHTML=[...records.values()].map(r=>`<div role="listitem" class="moot-report-case" data-report-case="${r.id}"><strong>Report #${r.id} · ${esc(reportReasons[r.reason])}</strong><p>About: <span dir="auto">${esc(reportPersonLabel(r.subject))}</span></p><p>${owner?'From: '+esc(reportPersonLabel(r.reporter)):'To: '+esc(reportPersonLabel(r.owner))}</p><p>${esc(reportScopes[r.source_kind])} #${r.message_id} · ${esc(fmtDateNum(r.source_created_at)+' '+msgTime(r.source_created_at))}</p><p>${r.reviewed_at?'Reviewed by owner':'Awaiting owner review'}</p>${owner&&!r.reviewed_at?`<button type="button" class="btn btn-soft" data-review-report="${r.id}"${busy?' disabled':''}>Mark report #${r.id} reviewed</button>`:''}</div>`).join('');
+    older.hidden=next===null;newer.hidden=cursors.length<=1;
+  }
+  function lock(value){busy=value;refresh.disabled=older.disabled=newer.disabled=value;for(const b of list.querySelectorAll('button'))b.disabled=value;}
+  async function page(wanted=cursors){
+    if(!current()||busy)return;lock(true);records.clear();list.replaceChildren();older.hidden=newer.hidden=true;status.textContent='Loading reports…';
+    try{
+      const cursor=wanted.at(-1),path='/message-reports?limit=20'+(cursor?'&before='+cursor:'');
+      const first=parse(await d.call(path));if(!current())return;
+      // Re-read held projections after current roster check. Reports are
+      // deliberate metadata, not retained source visibility or message reads.
+      if(first.items.length)verifiedBatchRoster(v,await d.call('/members?view=directory'));if(!current())return;
+      const r=first.items.length?parse(await d.call(path)):first;if(!current())return;
+      records=new Map(r.items.map(item=>[item.id,item]));cursors=[...wanted];next=r.next_before;
+      status.textContent=records.size?records.size+' report'+(records.size===1?'':'s')+' on this page.':'No reports'+(cursors.length>1?' on this page.':' yet.');paint();
+    }catch(e){if(current()){handleError(e);if(current())status.textContent='Could not check reports. Refresh to try again.';}}
+    finally{if(current())lock(false);}
+  }
+  refresh.onclick=()=>void page();older.onclick=()=>{if(next!==null)void page([...cursors,next]);};newer.onclick=()=>{if(cursors.length>1)void page(cursors.slice(0,-1));};
+  list.onclick=async e=>{
+    const button=e.target.closest('button[data-review-report]'),id=Number(button?.dataset.reviewReport),original=records.get(id);
+    if(!current()||!owner||busy||!original||original.reviewed_at)return;
+    lock(true);status.textContent='Marking report #'+id+' reviewed…';
+    try{
+      try{await d.call('/message-reports/'+id,{method:'PATCH',body:{reviewed:true}});}catch(e){if(!current())return;handleError(e);}
+      if(!current())return;const r=await d.call('/message-reports/'+id);if(!current())return;
+      if(r?.room_id!==app.state.room.id||r.viewer_id!==v.identity.viewer||r.report?.id!==id)throw new Error('Unverified report status.');
+      const first=parseReportCase(v,r.report);
+      // A late successful read can outlive a removed reporter or subject.
+      verifiedBatchRoster(v,await d.call('/members?view=directory'));if(!current())return;
+      const latest=await d.call('/message-reports/'+id);if(!current())return;
+      if(latest?.room_id!==app.state.room.id||latest.viewer_id!==v.identity.viewer||latest.report?.id!==first.id)throw new Error('Unverified current report.');
+      const item=parseReportCase(v,latest.report);records.set(id,item);paint();
+      status.textContent=item.reviewed_at?'Report #'+id+' marked reviewed. No moderation action was taken.':'Review not confirmed. Check the current report before trying again.';
+    }catch(e){if(current()){handleError(e);if(current()){if([403,404].includes(e.status)){records.delete(id);paint();status.textContent='This report is no longer available. Refresh reports.';}else status.textContent='Review not confirmed. Refresh reports to check the current status.';}}}
+    finally{if(current())lock(false);}
+  };
+  void page();
 }
 function savedMessagesDialog(v,restore=null){
   if(!visible(v)||!v.savedAvailable)return;
@@ -4810,6 +4940,8 @@ export function chatPreviewAction(e){
     case 'workspace-options': workspaceOptions();break;
     case 'draft-recovery': draftRecoveryDialog(v);break;
     case 'saved-messages': if(v.savedAvailable)savedMessagesDialog(v);break;
+    case 'message-reports': if(v.reportsAvailable)messageReportsDialog(v);break;
+    case 'report-message': if(t&&v.reportsAvailable)reportMessageDialog(v,t,Number(el.dataset.id));break;
     case 'save-message':if(t&&v.savedAvailable)void saveCurrentMessage(v,t,el);break;
     case 'switch-workspace': closeModal();v.root.querySelector('[data-action=workspace-menu]').click();break;
     case 'pending-contact': void pendingContacts(v);break;

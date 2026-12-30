@@ -19,6 +19,7 @@ mod chat_groups;
 mod personal_chat_pins;
 mod personal_chat_archive;
 mod personal_dm_blocks;
+mod message_reports;
 mod personal_chat_unread;
 mod personal_saved;
 mod forward_batches;
@@ -998,6 +999,11 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
                 json!({"method":"POST","path":"/api/v1/forward-files","summary":"Human stock account: atomically forward an exact reviewed ordinary file to one direct recipient within existing room quota"}),
                 json!({"method":"GET","path":"/api/v1/forward-files/receipt/:request_id","summary":"Read your current authorized file-forward receipt without resending"}),
                 json!({"method":"GET|PATCH","path":"/api/v1/messages/:id/saved","summary":"Read or explicitly set a private saved reference for one current message"}),
+                json!({"method":"GET","path":"/api/v1/message-reports/preview","summary":"Human guest: review one current received message reference and exact current workspace owner; no message content copied"}),
+                json!({"method":"POST","path":"/api/v1/message-reports","summary":"Human guest: explicitly submit one metadata-only report to the workspace owner"}),
+                json!({"method":"GET","path":"/api/v1/message-reports/receipt","summary":"Human guest: check your existing report for an exact message without resubmitting"}),
+                json!({"method":"GET","path":"/api/v1/message-reports","summary":"Owner: private report queue; human guest: only your own reports"}),
+                json!({"method":"GET|PATCH","path":"/api/v1/message-reports/:id","summary":"Current exact owner: explicitly mark one report reviewed, no automated action"}),
                 json!({"method":"GET|PATCH","path":"/api/v1/conversations/direct-block","summary":"Human stock account: read or set your own block of new direct messages in both directions; existing history/group activity unchanged"}),
                 json!({"method":"GET|PATCH","path":"/api/v1/conversations/pins","summary":"Read or explicitly set your personal Chats list pins (up to 10), separate from shared message pins"}),
                 json!({"method":"GET|PATCH","path":"/api/v1/conversations/unread","summary":"Set or clear a private unread reminder without acknowledging actual messages"}),
@@ -1606,8 +1612,16 @@ fn dispatch_api(
                 if qget(query,"personal_saved").is_some_and(|s|s=="1"){out["personal_saved_available"]=json!(!ctx.demo&&crate::personal_saved::supported(&member.kind));}
                 if qget(query,"forward_batches").is_some_and(|s|s=="1"){out["forward_batches_available"]=json!(!ctx.demo&&crate::forward_batches::supported(&member.kind));}
                 if qget(query,"forward_files").is_some_and(|s|s=="1"){out["forward_files_available"]=json!(!ctx.demo&&crate::forward_batches::supported(&member.kind));}
-                if qget(query,"direct_blocks").is_some_and(|s|s=="1"){out["direct_blocks_available"]=json!(!ctx.demo&&crate::personal_dm_blocks::supported(&member.kind));}Ok(out)
+                if qget(query,"direct_blocks").is_some_and(|s|s=="1"){out["direct_blocks_available"]=json!(!ctx.demo&&crate::personal_dm_blocks::supported(&member.kind));}
+                if qget(query,"message_reports").is_some_and(|s|s=="1"){out["message_reports_available"]=json!(!ctx.demo&&crate::message_reports::supported(&member.kind));}Ok(out)
             }
+            (_, ["message-reports", ..]) if ctx.demo => Err(forbidden("Message reports are unavailable in demo mode.")),
+            ("GET", ["message-reports","preview"]) => e.message_report_preview(&room.id,&member.id,&qget(query,"conversation").ok_or_else(||bad("An exact conversation is required."))?,id_num(&qget(query,"message_id").ok_or_else(||bad("A message reference is required."))?)?),
+            ("GET", ["message-reports","receipt"]) => e.message_report_receipt(&room.id,&member.id,id_num(&qget(query,"message_id").ok_or_else(||bad("A message reference is required."))?)?),
+            ("GET", ["message-reports"]) => e.message_reports_page(&room.id,&member.id,qget(query,"limit").map(|v|id_num(&v)).transpose()?.unwrap_or(20),qget(query,"before").map(|v|id_num(&v)).transpose()?),
+            ("POST", ["message-reports"]) => e.submit_message_report(&room.id,&member.id,body),
+            ("GET", ["message-reports",id]) => e.message_report_case(&room.id,&member.id,id_num(id)?),
+            ("PATCH", ["message-reports",id]) => e.review_message_report(&room.id,&member.id,id_num(id)?,body),
             (_, ["conversations","direct-block"]) if ctx.demo => Err(forbidden("Personal direct-message blocking is unavailable in demo mode.")),
             ("GET", ["conversations","direct-block"]) => e.personal_dm_block(&room.id,&member.id,&qget(query,"conversation").ok_or_else(||bad("An exact direct conversation is required."))?),
             ("PATCH", ["conversations","direct-block"]) => e.set_personal_dm_block(&room.id,&member.id,body),
