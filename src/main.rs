@@ -1730,7 +1730,7 @@ fn dispatch_api(
             ("GET", ["chat-attachments"]) => {
                 let conv=qget(query,"conversation").ok_or_else(||not_found("No visible attachment in this conversation."))?;
                 let number=|key:&str|qget(query,key).map(|v|v.parse::<i64>().map_err(|_|bad("Invalid attachment page."))).transpose();
-                e.list_chat_attachments(&room.id,&member.id,&conv,number("limit")?.unwrap_or(20),number("before")?)
+                e.list_chat_attachments(&room.id,&member.id,&conv,number("limit")?.unwrap_or(20),number("before")?,qget(query,"type").as_deref())
             },
             ("GET", ["chat-attachments",id,"preview"]) => match (id.parse::<i64>(), qget(query,"conversation")) {
                 (Ok(id),Some(conv)) if id>0 => e.chat_attachment_preview(&room.id,&member.id,&conv,id),

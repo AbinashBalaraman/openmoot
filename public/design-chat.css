@@ -575,6 +575,10 @@ html[data-om-design] #moot-link-list li > button {width:auto;min-width:84px;min-
 
 html[data-om-design] #app .moot-thread-header #moot-return-files:not([hidden]){font-size:.75rem;max-width:84px;padding:4px;line-height:1.2;min-height:44px;}
 .moot-catalog-help,#moot-catalog-status {margin:0;font-size:.85rem;color:var(--om-muted);}
+/* Current-chat file-type filters stay compact and touchable on a small phone. */
+#modal-root .moot-catalog-types {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;}
+#modal-root .moot-catalog-types button {min-width:44px;min-height:44px;padding:4px 2px;font-size:.81rem;line-height:1.2;overflow-wrap:normal;border:1px solid var(--om-control,var(--line));border-radius:10px;font-weight:600;background:transparent;color:inherit;}
+#modal-root .moot-catalog-types button[aria-pressed="true"] {background:var(--om-selected,var(--moot-out));border-color:var(--om-accent,var(--moot-focus));color:var(--om-ink,currentColor);}
 .moot-catalog-pages {display:flex;gap:6px;flex-wrap:wrap;}
 .moot-catalog-pages button {min-height:44px;flex:1 1 auto;}
 #moot-catalog-results button {min-height:64px;gap:8px;}

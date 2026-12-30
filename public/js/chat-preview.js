@@ -2551,63 +2551,102 @@ function clearFileCatalog(v){
   const op=v.fileCatalog;if(!op)return;
   if(app.modal===op.modal)closeModal();else op.dispose();
 }
+function catalogFileType(a){
+  if(a.voice_note)return 'voice';
+  return /\.(png|jpe?g|gif|webp|avif|heic|heif|bmp|tiff?)$/i.test(a.name)?'images':'other';
+}
 function fileCatalog(v,t,restoring=false){
   if(!active(v,t)||!t.ready||t.revoked||app.state?.chat_attachments_available!==true)return;
   clearFileRead(v);
-  const saved=restoring?t.returnFiles:null;
-  showDialog('Photos & files · '+threadTitle(t),'<p class="moot-catalog-help">Files shared here. Open a message to preview or download.</p><p id="moot-catalog-status" role="status"></p><div class="moot-catalog-pages"><button type="button" class="btn btn-soft" id="moot-catalog-newer" hidden>Newer files</button><button type="button" class="btn btn-soft" id="moot-catalog-older" hidden>Older files</button></div><ul id="moot-catalog-results" class="moot-rows"></ul>');
-  const op={thread:t,session:app.sessionAbort.signal,modal:app.modal,controller:null};
+  const saved=restoring&&t.returnFiles?.kind!=='links'?t.returnFiles:null;
+  const kinds={all:'All',images:'Images',voice:'Voice',other:'Other'};
+  let type=saved?.type||'all';
+  if(!Object.hasOwn(kinds,type))type='all';
+  showDialog('Photos & files · '+threadTitle(t),'<p class="moot-catalog-help" id="moot-catalog-help">Open a message to use its files.</p><div class="moot-catalog-types" role="group" aria-label="File type">'+Object.entries(kinds).map(([k,label])=>'<button type="button" data-file-type="'+k+'" aria-pressed="'+String(type===k)+'">'+label+'</button>').join('')+'</div><p id="moot-catalog-status" role="status" tabindex="-1"></p><div class="moot-catalog-pages"><button type="button" class="btn btn-soft" id="moot-catalog-newer" hidden>Newer files</button><button type="button" class="btn btn-soft" id="moot-catalog-older" hidden>Older files</button><button type="button" class="btn btn-soft" id="moot-catalog-retry" hidden>Check again</button></div><ul id="moot-catalog-results" class="moot-rows"></ul>');
+  const op={kind:'files',thread:t,session:app.sessionAbort.signal,modal:app.modal,controller:null};
   const status=document.getElementById('moot-catalog-status'),list=document.getElementById('moot-catalog-results'),
-    newer=document.getElementById('moot-catalog-newer'),older=document.getElementById('moot-catalog-older');
+    help=document.getElementById('moot-catalog-help'),newer=document.getElementById('moot-catalog-newer'),older=document.getElementById('moot-catalog-older'),retry=document.getElementById('moot-catalog-retry');
+  const controls=[...status.closest(".moot-modal").querySelectorAll('[data-file-type]')];
   if(!op.modal||op.session.aborted)return;
   v.fileCatalog=op;
-  let cursors=saved?.cursors||[null],next=null,loaded=false,busy=false;
+  let cursors=saved?.cursors||[null],next=null,loaded=false,busy=false,records=new Map(),retryPage=cursors;
   const current=()=>currentFileCatalog(v,op)&&list.isConnected;
+  const paintTypes=()=>{for(const b of controls)b.setAttribute('aria-pressed',String(b.dataset.fileType===type));help.textContent=type==='images'?'Images by filename, not file contents.':type==='voice'?'Recorded voice notes. Open a message to listen.':'Open a message to use its files.';};
   op.abort=()=>clearFileCatalog(v);
-  op.dispose=()=>{if(v.fileCatalog===op)v.fileCatalog=null;op.controller?.abort();op.session.removeEventListener('abort',op.abort);list.replaceChildren();};
+  op.dispose=()=>{if(v.fileCatalog===op)v.fileCatalog=null;op.controller?.abort();op.session.removeEventListener('abort',op.abort);records.clear();list.replaceChildren();};
   op.modal.dispose=op.dispose;op.session.addEventListener('abort',op.abort,{once:true});
+  async function checkScope(signal){
+    const scope=await globalSearchScope(v,signal);
+    if(!current()||signal.aborted)return false;
+    if(t.peer?!scope.members.has(t.peer):isGroup(t.id)?!scope.groups.has(t.id):t.id!=='room'){
+      if(isGroup(t.id))v.groups=v.groups.filter(g=>g.id!==t.id);
+      if(t.peer){v.roster?.delete(t.peer);v.directory=v.directory.filter(x=>x.id!==t.id);}
+      closeRevokedGroup(v,t);return false;
+    }
+    return true;
+  }
+  function setBusy(value){busy=value;newer.disabled=older.disabled=retry.disabled=value;for(const btn of list.querySelectorAll('button'))btn.disabled=value;}
+  function clearRows(){records.clear();list.replaceChildren();loaded=false;newer.hidden=older.hidden=true;}
+  function fail(err){
+    handleError(err);clearRows();
+    status.textContent=[403,404].includes(err.status)?'Files in this chat are no longer available. Check again.':'Could not check current files. Try again.';
+    retry.hidden=false;
+  }
   async function page(wanted,restoreId=null){
     if(!current()||busy)return;
-    if(navigator.onLine===false){status.textContent='Reconnect to see files in this chat.';return;}
-    busy=true;older.disabled=newer.disabled=true;status.textContent='Loading files…';
-    const c=new AbortController();op.controller=c;
+    retryPage=wanted;
+    if(navigator.onLine===false){clearRows();status.textContent='Offline. Reconnect to check files.';retry.hidden=false;return;}
+    setBusy(true);retry.hidden=true;status.textContent='Checking files…';const c=new AbortController();op.controller=c;
+    const filter=type;
     try{
-      const before=wanted.at(-1);
-      const r=await api('/chat-attachments?conversation='+encodeURIComponent(t.id)+'&limit=20'+(before?'&before='+before:''),{signal:c.signal,rejectRedirect:true});
-      if(!current()||c.signal.aborted)return;
-      if(r.conversation!==t.id||!Array.isArray(r.attachments)||r.attachments.length>20||
-        r.attachments.some((m,i)=>m.conversation!==t.id||!chatAttachment(m)||typeof m.author!=='string'||typeof m.created_at!=='string'||
+      const before=wanted.at(-1),r=await api('/chat-attachments?conversation='+encodeURIComponent(t.id)+'&limit=20'+(filter==='all'?'':'&type='+filter)+(before?'&before='+before:''),{signal:c.signal,rejectRedirect:true});
+      if(!current()||c.signal.aborted||op.controller!==c)return;
+      if(r.conversation!==t.id||(filter!=='all'&&r.type!==filter)||!Array.isArray(r.attachments)||r.attachments.length>20||
+        r.attachments.some((m,i)=>m.conversation!==t.id||!chatAttachment(m)||typeof m.author!=='string'||typeof m.created_at!=='string'||(filter!=='all'&&catalogFileType(chatAttachment(m))!==filter)||
           (before&&m.id>=before)||(i&&m.id>=r.attachments[i-1].id)))throw Error('Unverified file catalogue');
       const rows=r.attachments,n=r.next_before;
       if(n!==null&&(!Number.isSafeInteger(n)||n!==rows.at(-1)?.id||rows.length!==20))throw Error('Invalid file page');
-      next=n;cursors=wanted;loaded=true;
+      if(!await checkScope(c.signal)||!current()||op.controller!==c)return;
+      next=n;cursors=wanted;loaded=true;records=new Map(rows.map(m=>[m.id,chatAttachment(m)]));
       const first=20*(cursors.length-1)+1;
-      status.textContent=rows.length?(cursors.length===1&&!next?rows.length+' shared '+(rows.length===1?'file':'files'):'Files '+first+'–'+(first+rows.length-1)):(cursors.length===1?'No files shared in this chat yet.':'No files remain on this page.');
+      status.textContent=rows.length?(filter==='all'&&cursors.length===1&&!next?rows.length+' shared '+(rows.length===1?'file':'files'):filter==='all'?'Files '+first+'–'+(first+rows.length-1):rows.length+' '+(rows.length===1?'matching file':'matching files')+' on this page.'):(filter==='all'&&cursors.length===1?'No files shared in this chat yet.':'No matching files on this page.');
       list.replaceChildren();
       add(list,rows.map(m=>{
         const a=chatAttachment(m),kind=a.voice_note?'Voice message':a.preview_kind==='png'?'Picture':/\.jpe?g$/i.test(a.name)?'Picture · download only':'File';
         return '<li>'+button('catalog-message', '<span class="moot-catalog-icon">'+chatFileIcon+'</span><span class="moot-row-text"><strong dir="auto">'+esc(a.voice_note?'Voice message':a.name)+'</strong><small>'+esc(kind+' · '+chatFileSize(a.size))+'</small><small title="'+esc(fmtDateLong(m.created_at))+'">'+esc(m.author+' · '+fmtDateNum(m.created_at))+'</small></span>'+arrowIcon,'data-id="'+m.id+'" aria-label="Open message for '+esc((a.voice_note?'Voice message':a.name)+', '+chatFileSize(a.size)+', '+m.author+', '+fmtDateLong(m.created_at))+'"')+'</li>';
       }).join(''));
       newer.hidden=cursors.length===1;older.hidden=next===null;
-      if(restoreId!==null){const row=[...list.querySelectorAll('button')].find(x=>Number(x.dataset.id)===restoreId);(row||status).focus({preventScroll:true});}
-    }catch(err){
-      if(!current()||c.signal.aborted)return;
-      handleError(err);
-      if([403,404].includes(err.status)){clearFileCatalog(v);toast('Files are no longer available in this chat.');return;}
-      status.textContent=loaded?'Could not load that page. Previous results remain.':'Could not load files. Close and try again.';
-    }finally{busy=false;older.disabled=newer.disabled=false;}
+      if(restoreId!==null){const row=[...list.querySelectorAll('button')].find(x=>Number(x.dataset.id)===restoreId);if(!row)status.textContent+=' Previous file is no longer on this page.';(row||status).focus({preventScroll:true});}
+    }catch(err){if(!current()||c.signal.aborted||op.controller!==c)return;fail(err);}
+    finally{if(current()&&op.controller===c)setBusy(false);}
   }
+  for(const b of controls)b.addEventListener('click',()=>{
+    const wanted=b.dataset.fileType;if(!current()||wanted===type||!Object.hasOwn(kinds,wanted))return;
+    op.controller?.abort();op.controller=null;type=wanted;paintTypes();clearRows();busy=false;next=null;cursors=[null];void page(cursors);
+  });
   older.addEventListener('click',()=>{if(next!==null&&loaded)void page([...cursors,next]);});
   newer.addEventListener('click',()=>{if(cursors.length>1&&loaded)void page(cursors.slice(0,-1));});
-  list.addEventListener('click',e=>{
+  retry.addEventListener('click',()=>void page(retryPage));
+  list.addEventListener('click',async e=>{
     const row=e.target.closest('[data-chat-action=catalog-message]');
     if(!row||!current()||busy)return;
-    e.stopPropagation();
-    const id=Number(row.dataset.id);if(!Number.isSafeInteger(id)||id<1)return;
-    t.returnFiles={cursors:[...cursors],id};t.returnSearch=null;
-    closeModal();t.reviewingJump=true;paintHeading(v);void reload(v,t,id,false,false,false,true);
+    e.stopPropagation();const id=Number(row.dataset.id),record=records.get(id);if(!record)return;
+    if(navigator.onLine===false){status.textContent='Offline. Reconnect to open the message.';return;}
+    setBusy(true);status.textContent='Checking this message…';const c=new AbortController();op.controller=c;
+    try{
+      const r=await api('/messages/'+id,{signal:c.signal,rejectRedirect:true});
+      if(!current()||c.signal.aborted||op.controller!==c)return;
+      const m=r.message,a=chatAttachment(m);
+      if(!await checkScope(c.signal)||!current()||op.controller!==c)return;
+      if(!a||m.id!==id||m.conversation!==t.id||a.name!==record.name||a.size!==record.size||a.preview_kind!==record.preview_kind||a.voice_note?.duration_ms!==record.voice_note?.duration_ms){
+        records.delete(id);row.closest('li').remove();status.textContent='This file is no longer available here. Check again.';retry.hidden=false;return;
+      }
+      t.returnFiles={kind:'files',type,cursors:[...cursors],id};t.returnSearch=null;
+      closeModal();t.reviewingJump=true;t.initialSearchId=id;paintHeading(v);void reload(v,t,id,false,false,false,true);
+    }catch(err){if(!current()||c.signal.aborted||op.controller!==c)return;fail(err);}
+    finally{if(current()&&op.controller===c)setBusy(false);}
   });
-  void page(cursors,saved?.id??null);
+  paintTypes();void page(cursors,saved?.id??null);
 }
 // Only ordinary visible message bodies are eligible; generated attachment
 // labels and inert quote excerpts are not independently shared links.

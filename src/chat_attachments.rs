@@ -263,21 +263,37 @@ impl Engine {
 
     /// Read-only file catalogue. The existing room quota bounds the candidate
     /// set; only metadata is projected and every page rechecks current access.
-    pub fn list_chat_attachments(&self, room: &str, viewer: &str, conv: &str, limit: i64, before: Option<i64>) -> AResult<Value> {
+    pub fn list_chat_attachments(&self, room: &str, viewer: &str, conv: &str, limit: i64, before: Option<i64>, file_type: Option<&str>) -> AResult<Value> {
         qualified()?;
         if conv.is_empty() || conv.len()>256 {return Err(unavailable());}
         if !(1..=20).contains(&limit) || before.is_some_and(|n|n<=0) {return Err(bad("Invalid attachment page."));}
+        let kind=file_type.unwrap_or("all");
+        if !matches!(kind,"all"|"images"|"voice"|"other") {return Err(bad("Invalid attachment type."));}
         let tx=Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred).map_err(db_err)?;
         let actual=self.validate_conversation(room,viewer,conv,None).map_err(|_| unavailable())?;
         if actual!=conv {return Err(unavailable());}
         let mut rows=Vec::new();
         if schema_available(&tx).map_err(db_err)? {
             {
-                let mut query=tx.prepare("SELECT a.message_id,a.name,a.size,a.preview_kind,m.author_name,m.created_at
+                // Only classify already-visible metadata. Images are a filename
+                // convention, not a content inspection. Structured voice wins
+                // over suffixes, and a fresh pre-voice store needs no migration.
+                let (voice_join,voice)=if kind!="all" && crate::voice_notes::schema_available(&tx).map_err(db_err)? {
+                    (" LEFT JOIN chat_voice_notes vn ON vn.message_id=a.message_id", "vn.message_id IS NOT NULL")
+                }else{("","0")};
+                let image="(lower(a.name) LIKE '%.png' OR lower(a.name) LIKE '%.jpg' OR lower(a.name) LIKE '%.jpeg' OR lower(a.name) LIKE '%.gif' OR lower(a.name) LIKE '%.webp' OR lower(a.name) LIKE '%.avif' OR lower(a.name) LIKE '%.heic' OR lower(a.name) LIKE '%.heif' OR lower(a.name) LIKE '%.bmp' OR lower(a.name) LIKE '%.tif' OR lower(a.name) LIKE '%.tiff')";
+                let predicate=match kind {
+                    "images"=>format!("NOT ({voice}) AND {image}"),
+                    "voice"=>voice.to_string(),
+                    "other"=>format!("NOT ({voice}) AND NOT {image}"),
+                    _=>"1".into(),
+                };
+                let sql=format!("SELECT a.message_id,a.name,a.size,a.preview_kind,m.author_name,m.created_at
                     FROM chat_attachments a JOIN messages m ON m.id=a.message_id AND m.room_id=a.room_id
-                     AND m.conversation=a.conversation AND m.author_id=a.author_id
+                     AND m.conversation=a.conversation AND m.author_id=a.author_id{voice_join}
                     WHERE a.room_id=?1 AND a.conversation=?2 AND m.kind='attachment' AND m.deleted_at IS NULL
-                     AND (?3 IS NULL OR a.message_id<?3) ORDER BY a.message_id DESC LIMIT ?4").map_err(db_err)?;
+                     AND (?3 IS NULL OR a.message_id<?3) AND ({predicate}) ORDER BY a.message_id DESC LIMIT ?4");
+                let mut query=tx.prepare(&sql).map_err(db_err)?;
                 let mapped=query.query_map(params![room,conv,before,limit+1],|r|{
                     Ok(json!({"id":r.get::<_,i64>(0)?,"kind":"attachment","conversation":conv,
                       "author":r.get::<_,String>(4)?,"created_at":r.get::<_,String>(5)?,"attachment":metadata(r)?}))
@@ -292,7 +308,11 @@ impl Engine {
         }
         let next=if more {rows.last().and_then(|v|v["id"].as_i64())}else{None};
         tx.commit().map_err(db_err)?;
-        Ok(json!({"conversation":conv,"attachments":rows,"next_before":next}))
+        let mut result=json!({"conversation":conv,"attachments":rows,"next_before":next});
+        // Old unfiltered callers keep the exact response shape. A typed client
+        // must see the explicit type acknowledgement before showing results.
+        if file_type.is_some(){result["type"]=json!(kind);}
+        Ok(result)
     }
 
     /// Cross-chat search over only currently authorized ordinary file metadata.
