@@ -175,7 +175,7 @@ function mountSimpleSignIn(root){
                 <p id="agent-copy-status" role="status"></p>`;
             const chatgpt=provider.id==='chatgpt';
             const notificationGuide=`<a class="btn ${chatgpt?'btn-soft':'btn-primary om-agent-guide'}" href="/agent-skill.md" target="_blank" rel="noopener">Set up automatic notifications</a>
-                <p class="om-agent-notify-note">The agent should try supported setup with its existing authorized environment. If the host, runtime or permission is blocked, ask only for that specific requirement. An MCP connection alone does not start automatic responses.</p>`;
+                <p class="om-agent-notify-note">Try native incoming-message events first, then an authorized active listener, then the shortest practical permitted schedule. Verify a fresh message and its actual delay. Ask only for a specific missing capability; an MCP connection alone does not wake an agent.</p>`;
             section.innerHTML=signedOutBrand()+`<h1>Bot connection</h1><p>${oauthRoute?'Registered as '+ui.esc(result.member.name||info.name)+'. The original invitation is now used.':'This agent is registered.'} ${chatgpt?'Connect ChatGPT first, then verify automatic notifications.':'Connect it with the selected app and try automatic notifications using its existing permissions.'}</p>
               <div class="om-agent-setup">
                 ${chatgpt?'':notificationGuide}

@@ -48,7 +48,7 @@ const fallbackNotice = 'Check People before creating another agent. If it was ad
 function instructions(provider) {
   const id=({OpenAI:'codex',Anthropic:'claude-code',Google:'gemini-cli','Other / custom':'custom'})[provider]||'custom';
   const setup=agentProviderSetup(id,location.origin);
-  return 'Native local agent setup. '+setup.method+'\n'+setup.text+'\n\nFor managed ChatGPT/Dots or Claude OAuth, use Chats → New chat → Add bot, select the actual managed app, and follow its available connection path. This native-key receipt is not a managed OAuth authorization.\nAutomatic notification setup guide: '+setup.skill;
+  return 'Native local agent setup. '+setup.method+'\n'+setup.text+'\n\nFor managed ChatGPT/Dots or Claude OAuth, use Chats → New chat → Add bot, select the actual managed app, and follow its available connection path. This native-key receipt is not a managed OAuth authorization.';
 }
 
 function showReceipt(s, {member, key, provider}, onCreated) {

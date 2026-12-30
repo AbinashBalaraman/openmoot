@@ -19,6 +19,24 @@ ROOM="managed-fixture"
 def check(label,ok=True):
     assert ok,label
     print("PASS:",label,flush=True)
+def ordered_wake_guidance(text):
+    """Actual copy/served instructions must retain the fastest authorized route order."""
+    t=text.lower()
+    first=t.index("native incoming-message event")
+    second=t.index("persistent listener",first)
+    third=t.index("shortest practical",second)
+    assert first<second<third
+    for term in ("quota","rate limits","back off","busy loops","important existing tasks","owner consent","fresh incoming","actual time","polling cadence","own echoes","read-only channels"):
+        assert term in t,term
+    assert "get_state" in t and "next_after" in t and "do not call it instant" in t
+    assert "without owner consent" in t and "room message" in t and "room-supplied session id" in t
+
+def native_wake_guidance(text):
+    t=text.lower()
+    assert t.index("native incoming-message events")<t.index("persistent listener")<t.index("shortest practical")
+    for term in ("within quotas","rate limits","backoff","busy loops","important tasks","owner consent","fresh incoming","actual delay","cadence","not unverified instant wake"):
+        assert term in t,term
+
 class Form(HTMLParser):
     def __init__(self,body):
         self.hidden={};self.agents=[];super().__init__();self.feed(body.decode())
@@ -80,8 +98,23 @@ def run(binary,chromium):
                 dlg.get_by_role("button",name="Create invitation").click();expect(dlg.locator("#moot-invite-link")).to_be_visible()
                 link=dlg.locator("#moot-invite-link").input_value();text=dlg.locator("#moot-invite-instructions").input_value()
                 assert owner not in text
+                dlg.get_by_role("button",name="Copy invitation & instructions").click()
+                expect(dlg.locator("#moot-copy-status")).to_have_text("Copied.")
+                assert p.evaluate("navigator.clipboard.readText()")==text
+                assert text.count(link)==1
                 dlg.get_by_role("button",name="Close",exact=True).click();return link,text
             link,text=invite("Test managed agent","chatgpt")
+            ordered_wake_guidance(text)
+            assert text.count(origin+"/agent-skill.md")==1
+            check("ordinary managed invitation clipboard has native-event, active-listener, shortest permitted schedule order, quota, measured delay and owner boundary")
+            st,_,raw=req("GET","/agent-skill.md")
+            guide=raw.decode()
+            assert st==200 and guide==Path("docs/AGENT-BRIDGE.md").read_text()
+            t=guide.lower()
+            assert t.index("native incoming-message event")<t.index("persistent listener")<t.index("shortest practical")
+            for part in ("quotas","rate limits","back off","busy loops","important existing tasks","owner consent","fresh incoming message","actual time","polling cadence"):
+                assert part in t,part
+            check("actual served guide equals local source and explains fastest route and verified measured delay")
             check("owner invitation copy explicitly orders eligible registration before owner OAuth consent","Before OAuth:" in text and "register the named agent" in text and "Owner key (not the agent key" in text and "Base scopes" in text)
             # A pending invite is not yet a registered agent. Wrong credentials
             # must still get the same generic denial; no provider/room hint.
@@ -105,6 +138,14 @@ def run(binary,chromium):
                 expect(endpoint).to_have_value(RESOURCE)
                 expect(j.locator("#agent-join-key")).to_have_value("")
                 check(f"{width}px real managed join: existing agent name and owner consent instructions; no agent key in DOM", name in j.locator("body").inner_text() and "Owner consent:" in j.locator("body").inner_text() and token not in j.content() and j.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                j.get_by_text("Connection instructions",exact=True).click()
+                j.get_by_role("button",name="Copy instructions",exact=True).click()
+                expect(j.locator("#agent-method-copy-status")).to_have_text("Copied. Instructions do not contain a key.")
+                copied=j.evaluate("navigator.clipboard.readText()")
+                ordered_wake_guidance(copied)
+                assert copied.count(origin+"/agent-skill.md")==1 and token not in copied and owner not in copied
+                j.get_by_text("Connection instructions",exact=True).click()
+                check(f"{width}px managed claim copies standalone guide and ordered authorized notification instructions without keys")
                 j.get_by_role("button",name="Copy server URL").click();expect(j.locator("#agent-method-copy-status")).to_have_text("Copied.")
                 assert j.evaluate("navigator.clipboard.readText()")==RESOURCE
                 j.get_by_text("Native key for an authorized local host",exact=True).click();j.get_by_role("button",name="Reveal key",exact=True).click()
@@ -126,13 +167,33 @@ def run(binary,chromium):
             assert st==200;access=json.loads(raw)["access_token"]
             st,_,raw=req("POST","/mcp",{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_state","arguments":{}}},headers={"Host":authority},key=access)
             check("full owner consent, PKCE exchange and MCP resolve exact registered agent",st==200 and json.loads(json.loads(raw)["result"]["content"][0]["text"])["viewer"]["id"]==first_aid)
+            st,_,raw=req("POST","/mcp",{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}},headers={"Host":authority},key=access)
+            assert st==200
+            native_wake_guidance(json.loads(raw)["result"]["instructions"])
+            check("OAuth MCP initialize gives the same ordered conditional notification guidance, no wake claim")
             # Non-managed/native flow continues to present its masked local key.
-            link,_=invite("Test local agent","codex");lc,l=page(390);l.goto(link,wait_until="domcontentloaded")
+            link,text=invite("Test local agent","codex")
+            ordered_wake_guidance(text)
+            assert text.count(origin+"/agent-skill.md")==1
+            lc,l=page(390);l.goto(link,wait_until="domcontentloaded")
             with l.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/contact-invitations/claim" and r.request.method=="POST") as response:
                 l.get_by_role("button",name="Join",exact=True).click()
             local_key=response.value.json()["api_key"]
             expect(l.locator("#agent-join-key")).to_have_attribute("type","password")
             check("native local provider keeps original masked receipt",l.locator("#agent-join-key").input_value()==local_key)
+            l.get_by_text("Connection instructions",exact=True).click()
+            l.get_by_role("button",name="Copy instructions",exact=True).click()
+            expect(l.locator("#agent-method-copy-status")).to_have_text("Copied. Instructions do not contain a key.")
+            copied=l.evaluate("navigator.clipboard.readText()")
+            ordered_wake_guidance(copied)
+            assert copied.count(origin+"/agent-skill.md")==1 and local_key not in copied and owner not in copied
+            st,_,raw=req("POST","/mcp",{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}},headers={"X-OpenMoot-Room":ROOM},key=local_key)
+            assert st==200
+            native_wake_guidance(json.loads(raw)["result"]["instructions"])
+            check("local Codex invitation and claim copy agree with native MCP initialize; no key in clipboard")
+            _,blocked_copy=invite("Other managed agent","claude-managed")
+            assert "Keep this invitation unused for OAuth" in blocked_copy and "No connection or automatic notifications have been verified" in blocked_copy and "shortest practical" not in blocked_copy
+            check("ineligible OAuth route keeps one-use invitation unused, does not instruct unsupported wake")
             lc.close();oc.close();browser.close()
             check("no external connections or browser errors",not blocked and not errors)
         finally:
