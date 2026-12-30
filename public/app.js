@@ -4016,6 +4016,7 @@ const ACTIONS = {
     if (m) openModal(modals.editMessageModal(m), { label: 'Edit message' });
   },
   'delete-msg'(el) {
+    if(chatPreview.deleteInPreview(el))return;
     const m = findMessage(el.dataset.id);
     if (!m) return;
     openModal(modals.confirmModal({

@@ -2688,15 +2688,15 @@ impl Engine {
                 "Only the author or the conversation moderator can delete a message.",
             ));
         }
-        self.conn
-            .execute(
-                "UPDATE messages SET deleted_at = ? WHERE id = ?",
-                params![self.now_iso(), row.id],
-            )
-            .map_err(db_err)?;
-        self.reclaim_chat_attachment(&row)?;
+        self.tombstone_message_in_tx(&row)?;
         tx.commit().map_err(db_err)?;
         Ok(json!({"ok": true, "id": row.id}))
+    }
+    /// Both deletion routes reach the same legacy tombstone and reclaim
+    /// operation, only after their own current ACL checks inside a transaction.
+    pub(crate) fn tombstone_message_in_tx(&self,row:&RawMessage)->AResult<()> {
+        self.conn.execute("UPDATE messages SET deleted_at = ? WHERE id = ?",params![self.now_iso(),row.id]).map_err(db_err)?;
+        self.reclaim_chat_attachment(row)?;Ok(())
     }
     pub fn react(&self, room_id: &str, member_id: &str, id: i64, emoji: &str) -> AResult<Value> {
         self.change_reaction(room_id,member_id,id,emoji,None)

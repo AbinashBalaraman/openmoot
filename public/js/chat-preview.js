@@ -1,10 +1,10 @@
 import { app, api, ApiError, openModal, closeModal, toast } from './store.js';
-import { esc, dayKey, fmtDateLong, fmtDateNum, msgTime, leftLabel, avatarFor, renderMessage, messageLinkParts, CHAT_FILE_LIMIT, safeChatFileName, chatAttachment, chatFileSize, chatFileIcon, voiceDuration, notificationReadiness, notificationReadinessMarkup, agentJoinInstructions, agentProviders, agentProvider, agentProviderHint, agentOAuthForProvider, agentOAuthReadiness, chatgptWebSetupMarkup, agentProviderSetup } from './ui.js';
+import { esc, dayKey, fmtDateLong, fmtDateNum, fmtTime, msgTime, leftLabel, avatarFor, renderMessage, messageLinkParts, CHAT_FILE_LIMIT, safeChatFileName, chatAttachment, chatFileSize, chatFileIcon, voiceDuration, notificationReadiness, notificationReadinessMarkup, agentJoinInstructions, agentProviders, agentProvider, agentProviderHint, agentOAuthForProvider, agentOAuthReadiness, chatgptWebSetupMarkup, agentProviderSetup } from './ui.js';
 
 const DIRECTORY_STEP = 30, DIRECTORY_BATCH = 100;
 const blank = () => ({
   identity: null, selected: null, directory: [], directoryDepth: DIRECTORY_STEP, room: null, next: null,
-  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,batchForwardPending:null,batchForwardDialog:null,savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
+  roster: null, rosterRequest: null, groups: [], directoryQueued: false, moreQueued: false, personalPins:null,pinRevision:0,pinWrite:null,archiveMode:'active',archiveInfo:null,archiveReady:true,nameTimer:null,nameChoice:null,nameReady:true,nameFailed:false,savedAvailable:false,batchForwardAvailable:false,batchForwardPending:null,batchForwardDialog:null,deleteChecks:new Map(),deleteDialog:null,deletedKnown:new Map(),savedKnown:new Map(),savedRevision:0,savedWrite:null,savedDialog:null,archiveKnown:new Map(),archiveRevision:0,archiveWrite:null,archiveRead:null,unreadInfo:null,unreadKnown:new Map(),unreadRevision:0,unreadWrite:null,unreadRead:null,
   drafts: new Map(), work: new Map(), agentConnections:new Map(), voicePositions:new Map(), pollActions:new Map(), reactionActions:new Map(), filter: 'all', query: '', reads: null, request: null, search: null, globalSearchDialog:null,memberPicker:null,rosterRevision:0,
   sync: null, lastSync: 0, summary: null, error: '', root: null, mobileOpen: false,
 });
@@ -14,7 +14,7 @@ let view = blank();
 let hooks = {};
 export function configureChatPreview(options) { hooks = options; }
 export function resetChatPreview() {
-  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();
+  cancelVoice(view); clearFileRead(view); view.reads?.abort(); view.request?.abort(); view.search?.abort(); view.summary?.abort(); view.sync?.abort(); view.rosterRequest?.controller.abort();view.memberPicker?.controller?.abort();view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();
   cancelInitialHistoryRetry(view.selected);
   if (mobileEntry()) history.replaceState(null,'');
   mobileNav=null;
@@ -706,7 +706,7 @@ function paintHeading(v) {
   if(stack._mootMarkup!==stackHtml){stack.innerHTML=stackHtml;stack._mootMarkup=stackHtml;}
   const tools = v.root.querySelector('#moot-thread-tools');
   if(t.id!=='room') { tools.replaceChildren(); tools._mootMarkup=''; if(t.details&&canDock())paintDetails(v,t); return; }
-  const pin = app.state.pins?.[0];
+  const pin = app.state.pins?.find(m=>v.deletedKnown.get(m.id)!=='room');
   const today = app.state.today;
   const meeting = today?.open;
   const when=meeting?.closes_at ? leftLabel(meeting.closes_at,Date.now()+app.clockOffset) : '';
@@ -1002,11 +1002,11 @@ function parsePage(t,r) {
     if(typeof r.personal_saved_available!=='boolean'||r.messages.some(m=>typeof m.saved_by_me!=='boolean'))throw new Error('Unverified saved message state.');
     const v=view;if(active(v,t)&&r._savedRevision===v.savedRevision){v.savedAvailable=r.personal_saved_available&&!app.demo;for(const m of r.messages){if(m.saved_by_me&&!m.deleted_at)v.savedKnown.set(m.id,{conversation:t.id,saved:true});else v.savedKnown.delete(m.id);}}
   }
-  return r.messages.filter(m=>!m.deleted_at).sort((a,b)=>a.id-b.id);
+  return r.messages.filter(m=>!m.deleted_at&&view.deletedKnown.get(m.id)!==t.id).sort((a,b)=>a.id-b.id);
 }
 function merge(t,msgs) {
   const rows=new Map(t.messages.map(m=>[m.id,m]));
-  for(const m of msgs) if(m.deleted_at) rows.delete(m.id); else rows.set(m.id,m);
+  for(const m of msgs) if(m.deleted_at||view.deletedKnown.get(m.id)===t.id) rows.delete(m.id); else rows.set(m.id,m);
   t.messages=[...rows.values()].sort((a,b)=>a.id-b.id);
 }
 async function select(v,id,peer,moveFocus=true,fromHistory=false,userInitiated=false,restorePrivate=null,searchReturn=null) {
@@ -4123,6 +4123,96 @@ function batchForwardStatus(v,t,op,dispatch=false){
   void run(dispatch);
 }
 
+// Ordinary Delete is an explicit revision-bound review. The previous
+// unqualified classic/native route remains unchanged for legacy clients.
+function parseDeleteReview(v,t,id,r){
+  if(r?.viewer_id!==v.identity.viewer||r.conversation!==t.id||r.id!==id||!['present','deleted'].includes(r.state))throw new Error('Unverified deletion status.');
+  if(r.state==='deleted'){
+    if(r.message!==undefined||r.audience!==undefined||r.revision!==undefined)throw new Error('Unverified deletion status.');return r;
+  }
+  const m=r.message,a=r.audience,kind=t.id==='room'?'room':t.peer?'dm':t.id.startsWith('channel:')?'channel':'group';
+  if(!m||m.id!==id||m.conversation!==t.id||m.deleted_at||typeof m.text!=='string'||typeof m.author!=='string'||typeof m.kind!=='string'||typeof m.created_at!=='string'||typeof m.pinned!=='boolean'||!['author','moderator'].includes(r.authority)||r.authority==='author'&&m.author_id!==v.identity.viewer||typeof r.revision!=='string'||!/^[a-f0-9]{64}$/.test(r.revision)||!a||a.kind!==kind||typeof a.title!=='string'||!Number.isSafeInteger(a.member_count)||a.member_count<1||kind==='dm'&&(a.peer_id!==t.peer||a.member_count!==2))throw new Error('Unverified deletion review.');
+  return r;
+}
+function deletionAudienceLabel(t,a){
+  if(a.kind==='dm')return 'Direct message with '+a.title+' · Tag '+pickerCompareTag(a.peer_id);
+  const kind={room:'Room chat',group:'Group',channel:'Channel'}[a.kind];
+  return kind+' · '+a.title+' · '+a.member_count+' member'+(a.member_count===1?'':'s')+(a.kind==='room'?'':' · Tag '+pickerCompareTag('chat:'+t.id));
+}
+function deletionReviewMarkup(t,r){
+  const m=r.message,a=r.audience,file=chatAttachment(m),poll=m.poll;
+  const attachment=m.kind==='attachment'?`<strong dir="auto">${file?file.voice_note?'Voice message · '+esc(voiceDuration(file.voice_note.duration_ms)):esc(file.name):'Attachment message'}</strong>`:'';
+  const pollMarkup=poll?`<strong>Poll</strong><div dir="auto">${esc(poll.question||m.text)}</div><ul>${(Array.isArray(poll.options)?poll.options:[]).map(o=>`<li dir="auto">${esc(o.label)}</li>`).join('')}</ul>`:'';
+  const text=m.text&&(!poll||m.text!==poll.question)?`<div dir="auto" class="moot-delete-text">${esc(m.text)}</div>`:'';
+  const effects=[m.pinned?'It will disappear from shared Pinned messages.':'',file?'The stored attachment in this chat is removed; downloads may remain.':'',poll?'The poll will no longer be available in the chat.':'',m.linked_work?'Linked work is not deleted.':''].filter(Boolean);
+  return `<p class="moot-delete-audience"><strong>For everyone in:</strong> <span dir="auto">${esc(deletionAudienceLabel(t,a))}</span></p>
+    <div class="moot-delete-card"><div class="moot-delete-meta"><strong dir="auto">${esc(m.author||'Message')}</strong><small title="${esc(fmtDateLong(m.created_at))}">${esc(fmtDateNum(m.created_at))} · ${esc(fmtTime(m.created_at))}</small></div>${r.authority==='moderator'?'<p class="moot-delete-moderator">Deleting as moderator</p>':''}<div class="moot-delete-preview" aria-label="Current message to delete" tabindex="0">${attachment}${pollMarkup}${text}</div></div><p class="moot-delete-scroll-hint" hidden>Scroll the message to review all text.</p>
+    <p>Removes this message from the chat for everyone and from Saved messages. Copies, downloads and backups may remain.</p>${effects.length?`<p class="moot-delete-effects">${esc(effects.join(' '))}</p>`:''}`;
+}
+function exactDeletedInPreview(v,t,id){
+  v.deletedKnown.set(id,t.id);v.deleteChecks.delete(id);v.savedKnown.delete(id);v.voicePositions.delete(id);
+  if(Array.isArray(app.state?.pins))app.state.pins=app.state.pins.filter(m=>m.id!==id);
+  if(v.selected===t){rememberScroll(v,t);t.messages=t.messages.filter(m=>m.id!==id);
+    const d=draft(v,t);if(d.reply===id&&!d.pending)d.status='The original message was deleted. Cancel the reply or keep your draft.';
+    if(active(v,t)){paintLog(v,t);paintComposer(v,t);paintHeading(v);}
+  }
+}
+function deleteMessageDialog(v,t,id){
+  if(!active(v,t)||t.revoked||navigator.onLine===false)return;
+  const prior=v.deleteChecks.get(id)===t.id;
+  showDialog('Delete message',`<div class="moot-delete-review"><p id="moot-delete-status" role="status">Checking the current message…</p><div id="moot-delete-content" hidden></div><div class="moot-delete-actions"><p id="moot-delete-action-scope" class="moot-delete-action-scope" hidden></p><button type="button" id="moot-delete-check" hidden>Check again</button><button type="button" id="moot-delete-cancel">Cancel</button><button type="button" id="moot-delete-confirm" class="btn btn-danger" hidden disabled>Delete for everyone</button></div></div>`);
+  const modal=app.modal,root=document.querySelector('#modal-root .moot-delete-review'),session=app.sessionAbort.signal;
+  const status=root.querySelector('#moot-delete-status'),content=root.querySelector('#moot-delete-content'),go=root.querySelector('#moot-delete-confirm'),check=root.querySelector('#moot-delete-check'),actionScope=root.querySelector('#moot-delete-action-scope');
+  let controller=null,timer=null,review=null,busy=false;
+  const current=()=>still(v)&&app.tab==='chat'&&v.root?.isConnected&&v.selected===t&&(!isSmall()||v.mobileOpen)&&!t.revoked&&!session.aborted&&app.modal===modal&&root.isConnected;
+  const abort=()=>{clearTimeout(timer);controller?.abort();controller=null;};
+  const dialog={abort};v.deleteDialog=dialog;session.addEventListener('abort',abort,{once:true});
+  function measurePreview(){if(!current())return;const box=content.querySelector('.moot-delete-preview'),hint=content.querySelector('.moot-delete-scroll-hint');if(box&&hint)hint.hidden=box.scrollHeight<=box.clientHeight+1;}
+  window.addEventListener('resize',measurePreview);
+  modal.dispose=()=>{abort();session.removeEventListener('abort',abort);window.removeEventListener('resize',measurePreview);if(v.deleteDialog===dialog)v.deleteDialog=null;};
+  async function call(path,opts={}){abort();const c=new AbortController();controller=c;timer=setTimeout(()=>c.abort(),10000);try{return await api(path,{...opts,signal:c.signal,rejectRedirect:true});}finally{if(controller===c){clearTimeout(timer);controller=null;}}}
+  const path='/messages/'+id+'/delete-preview?conversation='+encodeURIComponent(t.id);
+  function clear(){review=null;content.replaceChildren();content.hidden=true;go.hidden=true;go.disabled=true;check.hidden=true;check.disabled=true;actionScope.hidden=true;actionScope.textContent='';}
+  function applyCurrent(r,original){
+    // Update only the already-loaded exact source row, without a new history
+    // page or an ACK, and do not overwrite a newer observed projection.
+    if(original&&t.messages.find(m=>m.id===id)===original){rememberScroll(v,t);const m={...r.message};if(original.earlier_history===true)m.earlier_history=true;merge(t,[m]);if(active(v,t)){paintLog(v,t);paintComposer(v,t);}}
+  }
+  async function verify({attempted=false,rejected=false,initial=false}={}){
+    clear();status.textContent=attempted?'Checking whether the message is deleted…':'Checking the current message and audience…';
+    const original=t.messages.find(m=>m.id===id);
+    try{
+      const first=parseDeleteReview(v,t,id,await call(path));if(!current())return;
+      // A held successful review/receipt does not establish current access.
+      // Read the same exact message again, never any other private history.
+      const latest=parseDeleteReview(v,t,id,await call(path));if(!current())return;
+      if(latest.state==='deleted'){
+        exactDeletedInPreview(v,t,id);closeModal();toast(attempted?'Message is deleted (checked).':'This message is already deleted.');if(visible(v))void refreshDirectory(v);return;
+      }
+      applyCurrent(latest,original);review=latest;content.innerHTML=deletionReviewMarkup(t,latest);content.hidden=false;go.hidden=false;go.disabled=false;check.hidden=true;actionScope.textContent='For everyone in: '+deletionAudienceLabel(t,latest.audience);actionScope.hidden=false;measurePreview();requestAnimationFrame(measurePreview);
+      status.textContent=attempted?(rejected?'The message or audience changed. Review the current version before deleting.':'The message is still present. Deletion was not confirmed. Review before trying again.'):(first.state==='present'&&first.revision!==latest.revision?'The message or audience changed. Review this current version.':'');
+    }catch(e){if(!current())return;handleError(e);if(!current())return;clear();check.hidden=false;check.disabled=false;status.textContent=attempted?'Could not verify the current message. Deletion is unconfirmed; do not assume it was removed.':'Could not verify the current message or audience. Nothing was sent.';}
+  }
+  root.querySelector('#moot-delete-cancel').onclick=()=>{if(current())closeModal();};
+  check.onclick=()=>{if(!current()||busy)return;busy=true;void verify({attempted:v.deleteChecks.get(id)===t.id}).finally(()=>{if(current())busy=false;});};
+  go.onclick=async()=>{
+    if(!current()||!active(v,t)||busy||!review||go.disabled||navigator.onLine===false)return;
+    busy=true;const shown=review;v.deleteChecks.set(id,t.id);clear();status.textContent='Deleting the reviewed message…';let rejected=false;
+    try{const r=parseDeleteReview(v,t,id,await call('/messages/'+id+'/delete-confirmed',{method:'POST',body:{conversation:t.id,expected_revision:shown.revision}}));if(!current())return;if(r.state!=='deleted'||typeof r.already!=='boolean')throw new Error('Unverified deletion receipt.');}
+    catch(e){if(!current())return;handleError(e);if(!current())return;rejected=e.status===409;}
+    // Always use read-only verification, including after a lost response.
+    // A surviving changed revision is presented for a new deliberate tap.
+    try{if(current())await verify({attempted:true,rejected});}finally{if(current())busy=false;}
+  };
+  busy=true;void verify({attempted:prior,initial:true}).finally(()=>{if(current())busy=false;});
+}
+export function deleteInPreview(el){
+  if(!el.closest('.moot-chat'))return false;
+  const v=view,t=v.selected,id=Number(el.dataset.id);
+  if(!active(v,t)||!Number.isSafeInteger(id)||!t.messages.some(m=>m.id===id&&!m.deleted_at)||navigator.onLine===false)return true;
+  deleteMessageDialog(v,t,id);return true;
+}
+
 function forwardDialog(v,t,m){
   if(navigator.onLine===false||!active(v,t)||isGroup(t.id)||!m||m.deleted_at||m.poll||!['chat','dm','forward','message','reply'].includes(m.kind))return;
   const others=members().filter(p=>p.id!==v.identity.viewer&&p.id!==t.peer);
@@ -4620,7 +4710,7 @@ export function pauseChatPreview() {
   view.summary=null; view.directoryQueued=view.moreQueued=false;
   view.rosterRequest?.controller.abort(); view.rosterRequest=null;
   view.pinWrite?.controller?.abort();clearTimeout(view.pinWrite?.timer);
-  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();
+  view.archiveWrite?.controller?.abort();clearTimeout(view.archiveWrite?.timer);view.archiveRead?.controller?.abort();clearTimeout(view.archiveRead?.timer);view.unreadWrite?.controller?.abort();clearTimeout(view.unreadWrite?.timer);view.unreadRead?.controller?.abort();clearTimeout(view.unreadRead?.timer);clearTimeout(view.nameTimer);view.nameChoice?.controller?.abort();clearTimeout(view.nameChoice?.timer);view.savedWrite?.controller?.abort();clearTimeout(view.savedWrite?.timer);view.savedDialog?.abort?.();view.batchForwardDialog?.abort?.();view.deleteDialog?.abort?.();
   const picker=view.memberPicker;
   if(picker?.controller){
     picker.controller.abort();picker.controller=null;picker.checking=false;picker.failed=!picker.ready;

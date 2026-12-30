@@ -824,3 +824,28 @@ html[data-om-design] #app .moot-list-actions .moot-quick[hidden]{display:none}
 #modal-root .moot-forward-batch .moot-forward-dest-row:last-child{border-bottom:0}
 #modal-root .moot-forward-batch .moot-forward-dest-row small{color:var(--om-muted,var(--moot-muted));font-size:.75rem;line-height:1.2}
 #modal-root .moot-forward-batch input[type="search"]{width:100%;min-height:44px}
+
+/* Message deletion review: exact named audience and complete current source. */
+#modal-root .moot-delete-review,#modal-root #moot-delete-content{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
+#modal-root .moot-delete-review p{margin:0;overflow-wrap:anywhere}
+#modal-root .moot-delete-review #moot-delete-status:empty{display:none}
+#modal-root .moot-delete-audience{font-weight:550}
+#modal-root .moot-delete-card{border:1px solid var(--om-line,var(--moot-line));border-radius:12px;padding:8px;display:grid;gap:3px;min-width:0}
+#modal-root .moot-delete-meta{display:flex;align-items:baseline;gap:4px 8px;flex-wrap:wrap;overflow-wrap:anywhere}
+#modal-root .moot-delete-meta small,#modal-root .moot-delete-moderator,#modal-root .moot-delete-scroll-hint{color:var(--om-muted,var(--moot-muted));font-size:.75rem}
+#modal-root .moot-delete-preview{display:grid;gap:4px;max-height:min(42vh,340px);overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;min-width:0}
+#modal-root .moot-delete-preview:focus-visible{outline:2px solid var(--moot-focus);outline-offset:1px;border-radius:4px}
+#modal-root .moot-delete-preview ul{padding-inline-start:24px}
+#modal-root .moot-delete-text{white-space:pre-wrap;unicode-bidi:plaintext}
+#modal-root .moot-delete-effects{font-weight:600}
+#modal-root .moot-delete-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center}
+#modal-root .moot-delete-action-scope{display:none}
+#modal-root .moot-delete-actions button{min-height:44px;min-width:44px;max-width:100%;white-space:normal}
+#modal-root:has(.moot-delete-review) ~ #toast-root{z-index:99}
+@media (max-height:500px){
+ #modal-root .modal:has(.moot-delete-review) .modal-head{margin-bottom:4px;gap:6px}
+ #modal-root .modal:has(.moot-delete-review) .modal-head h2{font-size:1rem}
+ #modal-root .moot-delete-review,#modal-root #moot-delete-content{gap:4px}
+ #modal-root .moot-delete-preview{max-height:92px}
+ #modal-root .moot-delete-action-scope:not([hidden]){display:block;flex-basis:100%;font-weight:600;font-size:.81rem;line-height:1.25}
+}
