@@ -20,6 +20,7 @@ mod personal_chat_pins;
 mod personal_chat_archive;
 mod personal_chat_unread;
 mod personal_saved;
+mod forward_batches;
 mod attachments;
 mod chat_attachments;
 mod voice_notes;
@@ -983,6 +984,9 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
                 json!({"method":"DELETE","path":"/api/v1/chat-groups/:id/members/:member-id","summary":"Creator removes a noncreator member, or a member leaves"}),
                 json!({"method":"GET","path":"/api/v1/conversations","summary":"Page through your authorized conversation summaries and get viewer-scoped sync cursors"}),
                 json!({"method":"GET","path":"/api/v1/saved-messages","summary":"Page your own saved message references in current authorized chats"}),
+                json!({"method":"GET","path":"/api/v1/forward-batches/audience","summary":"Human stock account: check an exact current room or direct forwarding audience"}),
+                json!({"method":"POST","path":"/api/v1/forward-batches","summary":"Human stock account: explicitly confirm and forward 2–10 original ordinary texts together"}),
+                json!({"method":"GET","path":"/api/v1/forward-batches/receipt/:request_id","summary":"Read your current authorized batch-forward receipt without resending"}),
                 json!({"method":"GET|PATCH","path":"/api/v1/messages/:id/saved","summary":"Read or explicitly set a private saved reference for one current message"}),
                 json!({"method":"GET|PATCH","path":"/api/v1/conversations/pins","summary":"Read or explicitly set your personal Chats list pins (up to 10), separate from shared message pins"}),
                 json!({"method":"GET|PATCH","path":"/api/v1/conversations/unread","summary":"Set or clear a private unread reminder without acknowledging actual messages"}),
@@ -1588,7 +1592,8 @@ fn dispatch_api(
                 let unread=qget(query,"unread_view");
                 if unread.as_deref().is_some_and(|s|!matches!(s,"all"|"unread")){return Err(bad("Choose all or unread conversations."));}
                 let mut out=e.conversations_personal_search(&room.id,&member.id,limit,qget(query,"cursor").as_deref(),qget(query,"personal_pins").is_some_and(|s|s=="1"||s=="true"),archive.as_deref(),unread.as_deref(),qget(query,"name").as_deref(),qget(query,"name_id").as_deref())?;
-                if qget(query,"personal_saved").is_some_and(|s|s=="1"){out["personal_saved_available"]=json!(!ctx.demo&&crate::personal_saved::supported(&member.kind));}Ok(out)
+                if qget(query,"personal_saved").is_some_and(|s|s=="1"){out["personal_saved_available"]=json!(!ctx.demo&&crate::personal_saved::supported(&member.kind));}
+                if qget(query,"forward_batches").is_some_and(|s|s=="1"){out["forward_batches_available"]=json!(!ctx.demo&&crate::forward_batches::supported(&member.kind));}Ok(out)
             }
             ("GET", ["conversations","pins"]) => e.personal_chat_pins_with_preferences(&room.id,&member.id,qget(query,"archive_status").is_some_and(|s|s=="1"),qget(query,"unread_status").is_some_and(|s|s=="1")),
             ("PATCH", ["conversations","pins"]) => e.set_personal_chat_pin_with_preferences(&room.id,&member.id,body,qget(query,"archive_status").is_some_and(|s|s=="1"),qget(query,"unread_status").is_some_and(|s|s=="1")),
@@ -1601,6 +1606,10 @@ fn dispatch_api(
                 let through=body["through_id"].as_i64().ok_or_else(||bad("through_id must be a positive message ID."))?;
                 e.acknowledge(&room.id,&member.id,conv,through)
             }
+            (_, ["forward-batches", ..]) if ctx.demo => Err(forbidden("Batch forwarding is unavailable in demo mode.")),
+            ("GET", ["forward-batches", "audience"]) => e.forward_batch_audience(&room.id,&member.id,&qget(query,"destination").ok_or_else(||bad("Choose an exact destination."))?),
+            ("GET", ["forward-batches", "receipt", id]) => e.forward_batch_receipt(&room.id,&member.id,id),
+            ("POST", ["forward-batches"]) => e.forward_batch(&room.id,&member.id,body),
             ("GET", ["saved-messages"]) => {
                 let limit=qget(query,"limit").map(|s|s.parse::<i64>().map_err(|_|bad("Invalid limit."))).transpose()?.unwrap_or(30);
                 e.personal_saved_page(&room.id,&member.id,limit,qget(query,"before").as_deref())

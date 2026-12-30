@@ -482,7 +482,7 @@ function renderChatAttachment(m, readOnly) {
     (a.preview_kind!=='none'?'<button type="button" class="btn btn-soft" data-chat-action="preview-chat-file" data-id="'+m.id+'" aria-label="Preview '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Preview</button>':'')+
     '<button type="button" class="btn btn-soft" data-chat-action="download-chat-file" data-id="'+m.id+'" aria-label="Download '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Download</button></div></div>';
 }
-export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null, reactionStatus = null, personalSavedAvailable = false, personalSaved = false, personalSaveBusy = false } = {}) {
+export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null, reactionStatus = null, personalSavedAvailable = false, personalSaved = false, personalSaveBusy = false, batchForwardAvailable = false, batchForwardPending = false } = {}) {
   const viewer = state.viewer || {};
   const you = m.author_id && m.author_id === viewer.id;
   const deleted = Boolean(m.deleted_at);
@@ -545,6 +545,8 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
       (bubble ? `<button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${file?'Copy text':'Copy'}</button>` : '') +
       (bubble && allowForward && !m.poll && ['chat','dm','forward','message','reply'].includes(m.kind)
         ? `<button type="button" class="msg-action" data-chat-action="forward-message" data-id="${m.id}">Forward</button>` : '') +
+      (bubble && allowForward && batchForwardAvailable && !m.poll && ['chat','dm','forward','message','reply'].includes(m.kind)
+        ? `<button type="button" class="msg-action" data-chat-action="select-forward-messages" data-id="${m.id}">${batchForwardPending?'Check previous forward':'Select messages'}</button>` : '') +
       (bubble&&personalSavedAvailable?`<button type="button" class="msg-action" data-chat-action="save-message" data-id="${m.id}" data-saved="${!personalSaved}"${personalSaveBusy?' disabled':''}>${personalSaved?'Remove saved message':'Save message'}</button>`:'') +
       `<span class="react-sep" aria-hidden="true"></span>` +
       ((canModerate!==false) && (!isDm || bubble) && (m.kind !== 'meeting-summary' || viewer.role === 'owner')

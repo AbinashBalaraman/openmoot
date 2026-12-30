@@ -787,3 +787,40 @@ html[data-om-design] #app .moot-list-actions .moot-quick[hidden]{display:none}
 /* A prior Save toast must not intercept Saved-list controls on mobile.
    The list provides its own inline operation status and retry feedback. */
 #modal-root:has(.moot-saved-list) ~ #toast-root{z-index:99}
+
+/* Deliberate ordinary text batch forwarding: bounded list, exact full copy
+   preview, native checkbox semantics. No changes to the composer or old action. */
+#modal-root .moot-forward-batch{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
+#modal-root .moot-forward-batch p{margin:0;overflow-wrap:anywhere}
+#modal-root .moot-forward-batch-list{margin:0;padding:0;max-height:min(45vh,360px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--om-line,var(--moot-line));border-radius:12px;min-width:0}
+#modal-root .moot-forward-batch-choice{display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;padding:8px;align-items:center;min-height:44px;border-bottom:1px solid var(--om-line,var(--moot-line));cursor:pointer}
+#modal-root .moot-forward-batch-choice:last-child{border-bottom:0}
+#modal-root .moot-forward-batch-choice:has(input:checked){background:var(--om-selected,var(--moot-out))}
+#modal-root .moot-forward-batch-choice:has(input:focus-visible){outline:2px solid var(--moot-focus);outline-offset:-2px}
+#modal-root .moot-forward-batch-choice input{width:20px;height:20px;min-width:20px;padding:0;accent-color:var(--moot-accent)}
+#modal-root .moot-forward-batch-choice > span{min-width:0;display:grid;gap:2px}
+#modal-root .moot-forward-batch-choice strong,#modal-root .moot-forward-batch-choice small{overflow-wrap:anywhere;line-height:1.2;font-size:.79rem}
+#modal-root .moot-forward-batch-choice small,#modal-root .moot-forward-batch-note{color:var(--om-muted,var(--moot-muted));font-size:.75rem}
+#modal-root .moot-forward-batch-excerpt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap}
+#modal-root .moot-forward-batch select{width:100%;min-height:44px;min-width:0}
+#modal-root .moot-forward-batch-actions{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;align-items:center}
+#modal-root .moot-forward-batch button{min-height:44px;min-width:44px;max-width:100%;white-space:normal}
+#modal-root .moot-forward-batch-preview{padding:6px 6px 6px 26px}
+#modal-root .moot-forward-batch-preview li{padding:6px 4px;border-bottom:1px solid var(--om-line,var(--moot-line));overflow-wrap:anywhere}
+#modal-root .moot-forward-batch-preview li:last-child{border-bottom:0}
+#modal-root .moot-forward-batch-preview li div{white-space:pre-wrap;unicode-bidi:plaintext}
+#modal-root .moot-forward-batch-warning{font-weight:600}
+#modal-root .moot-forward-audience summary{min-height:44px;display:flex;align-items:center;cursor:pointer;text-decoration:underline}
+#modal-root .moot-forward-audience ul{max-height:140px;overflow:auto;padding-inline-start:24px;overflow-wrap:anywhere}
+#modal-root .moot-forward-batch-status:empty{display:none}
+#modal-root:has(.moot-forward-batch) ~ #toast-root{z-index:99}
+@media (max-height:500px){
+ #modal-root .modal:has(.moot-forward-batch) .modal-head{margin-bottom:4px;gap:6px}
+ #modal-root .modal:has(.moot-forward-batch) .modal-head h2{font-size:1rem}
+ #modal-root .moot-forward-batch{gap:4px}
+ #modal-root .moot-forward-batch-list{max-height:100px}
+}
+#modal-root .moot-forward-batch .moot-forward-dest-row{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;text-align:start;min-width:0;width:100%;padding:8px;overflow-wrap:anywhere;border-bottom:1px solid var(--om-line,var(--moot-line));border-radius:0}
+#modal-root .moot-forward-batch .moot-forward-dest-row:last-child{border-bottom:0}
+#modal-root .moot-forward-batch .moot-forward-dest-row small{color:var(--om-muted,var(--moot-muted));font-size:.75rem;line-height:1.2}
+#modal-root .moot-forward-batch input[type="search"]{width:100%;min-height:44px}

@@ -517,6 +517,7 @@ pub(crate) fn initialize_stock_schema(conn: &rusqlite::Connection) -> rusqlite::
     crate::personal_chat_archive::verify_schema(conn)?;
     crate::personal_chat_unread::verify_schema(conn)?;
     crate::personal_saved::verify_schema(conn)?;
+    crate::forward_batches::verify_schema(conn)?;
     crate::chat_attachments::verify_schema(conn)?;
     crate::voice_notes::verify_schema(conn)?;
     crate::agent_notifications::verify_schema(conn)?;
