@@ -9,3 +9,7 @@
 *.sqlite3-shm
 __pycache__/
 /.openmoot-backend
+
+# Private native Events cursor key and interrupted publication files.
+*.mcp-event-key
+.mcp-event-key-*

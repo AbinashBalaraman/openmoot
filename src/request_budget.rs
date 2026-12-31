@@ -20,6 +20,8 @@ static WAITS:Budget=Budget::new(8);
 static STREAMS:Budget=Budget::new(8);
 static MCP:Budget=Budget::new(12);
 pub(crate) static MCP_WAITS:Budget=Budget::new(6);
+/// Long-lived modern event streams do not consume ordinary MCP capacity.
+pub(crate) static MCP_STREAMS:Budget=Budget::new(8);
 pub(crate) fn for_url(url:&str) -> &'static Budget {
     match url.split('?').next().unwrap_or("") {
         "/api/v1/events" => &STREAMS,

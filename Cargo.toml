@@ -34,6 +34,7 @@ sha2 = "=0.10.9"
 base64 = "=0.22.1"
 subtle = "=2.6.1"
 unicode-normalization = "=0.1.26"
+chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc"] }
 
 [profile.release]
 opt-level = 2

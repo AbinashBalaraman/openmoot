@@ -12,6 +12,7 @@ The included modified tiny_http 0.12.0 source retains its [MIT](vendor/tiny_http
 
 | Package | Version | Declared license |
 | --- | --- | --- |
+| aead | 0.5.2 | MIT OR Apache-2.0 |
 | ahash | 0.8.17 | MIT OR Apache-2.0 |
 | android_system_properties | 0.1.7 | MIT OR Apache-2.0 |
 | ascii | 1.1.0 | Apache-2.0 OR MIT |
@@ -22,9 +23,12 @@ The included modified tiny_http 0.12.0 source retains its [MIT](vendor/tiny_http
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 |
 | cc | 1.15.0 | MIT OR Apache-2.0 |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
+| chacha20 | 0.9.1 | Apache-2.0 OR MIT |
+| chacha20poly1305 | 0.10.1 | Apache-2.0 OR MIT |
 | chrono | 0.4.46 | MIT OR Apache-2.0 |
 | chrono-tz | 0.10.4 | MIT OR Apache-2.0 |
 | chunked_transfer | 1.5.0 | MIT OR Apache-2.0 |
+| cipher | 0.4.4 | MIT OR Apache-2.0 |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 |
 | cpufeatures | 0.2.17 | MIT OR Apache-2.0 |
 | crypto-common | 0.1.7 | MIT OR Apache-2.0 |
@@ -43,6 +47,7 @@ The included modified tiny_http 0.12.0 source retains its [MIT](vendor/tiny_http
 | httpdate | 1.0.4 | MIT OR Apache-2.0 |
 | iana-time-zone | 0.1.65 | MIT OR Apache-2.0 |
 | iana-time-zone-haiku | 0.1.2 | MIT OR Apache-2.0 |
+| inout | 0.1.4 | MIT OR Apache-2.0 |
 | itoa | 1.0.19 | MIT OR Apache-2.0 |
 | js-sys | 0.3.107 | MIT OR Apache-2.0 |
 | libc | 0.2.191 | MIT OR Apache-2.0 |
@@ -51,10 +56,12 @@ The included modified tiny_http 0.12.0 source retains its [MIT](vendor/tiny_http
 | memchr | 2.8.4 | Unlicense OR MIT |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
+| opaque-debug | 0.3.1 | MIT OR Apache-2.0 |
 | phf | 0.12.1 | MIT |
 | phf_shared | 0.12.1 | MIT |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 |
+| poly1305 | 0.8.0 | Apache-2.0 OR MIT |
 | ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | quote | 1.0.47 | MIT OR Apache-2.0 |
@@ -81,6 +88,7 @@ The included modified tiny_http 0.12.0 source retains its [MIT](vendor/tiny_http
 | typenum | 1.20.1 | MIT OR Apache-2.0 |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 |
+| universal-hash | 0.5.1 | MIT OR Apache-2.0 |
 | vcpkg | 0.2.15 | MIT/Apache-2.0 |
 | version_check | 0.9.5 | MIT/Apache-2.0 |
 | wasi | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
@@ -96,4 +104,5 @@ The included modified tiny_http 0.12.0 source retains its [MIT](vendor/tiny_http
 | windows-strings | 0.5.1 | MIT OR Apache-2.0 |
 | zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | zerocopy-derive | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
+| zeroize | 1.9.2 | Apache-2.0 OR MIT |
 | zmij | 1.0.23 | MIT |

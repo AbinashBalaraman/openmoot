@@ -232,6 +232,24 @@ with tempfile.TemporaryDirectory(prefix="selfhost-accept-")as tmp:
         expect(page.locator("#moot-provider-method")).to_contain_text("Dedicated key");page.get_by_role("button",name="Create invitation").click()
         expect(page.locator("#moot-invite-link")).to_be_visible();p=page.locator("#moot-invite-instructions").input_value()
         verify("owner can add ordinary dedicated bot via provider-specific GUI","OPENMOOT_AGENT_KEY" in p and code not in p and json.loads((b.dir/"owner-access.json").read_text())["api_key"] not in p)
+        invitation=page.locator("#moot-invite-link").input_value().split("#",1)[1]
+        status,_,raw=b.request("POST","/api/v1/contact-invitations/claim",{"code":invitation});assert status==200
+        bot=json.loads(raw);agent_key=bot["api_key"];agent_id=bot["member"]["id"]
+        cursor_key=b.dir/"openmoot.db.mcp-event-key"
+        assert not cursor_key.exists()
+        meta={"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"installer-fixture","version":"1"},"io.modelcontextprotocol/clientCapabilities":{"extensions":{"io.modelcontextprotocol/events":{}}}}
+        def modern(method,params=None):
+            params=dict(params or {},_meta=meta)
+            headers={"Accept":"application/json, text/event-stream","Mcp-Protocol-Version":"2026-07-28","Mcp-Method":method}
+            if "name" in params:headers["Mcp-Name"]=params["name"]
+            return b.request("POST","/mcp",{"jsonrpc":"2.0","id":9,"method":method,"params":params},key=agent_key,headers=headers)
+        st,_,raw=modern("server/discover");assert st==200 and "io.modelcontextprotocol/events" in json.loads(raw)["result"]["capabilities"]["extensions"]
+        st,_,raw=modern("events/list");assert st==200 and json.loads(raw)["result"]["events"][0]["delivery"]==["push"]
+        st,_,raw=modern("tools/call",{"name":"get_state","arguments":{}});assert st==200 and json.loads(raw)["result"]["structuredContent"]["viewer"]["id"]==agent_id
+        verify("actual installer ordinary native agent claims original invite, modern push discovery identifies exact agent and creates only private transport key",private(cursor_key,0o600) and cursor_key.stat().st_nlink==1 and cursor_key.stat().st_size==32 and private(b.dir,0o700) and private(b.dir/"openmoot.db",0o600))
+        b.assert_log_private(agent_key,cursor_key.read_bytes().hex())
+        cursor_digest=hashlib.sha256(cursor_key.read_bytes()).digest()
+
         page.get_by_role("button",name="Close",exact=True).click()
         page.reload(wait_until="domcontentloaded");expect(page.get_by_role("heading",name="Chats",exact=True)).to_be_visible(timeout=20000)
         verify("browser session reconnects to same room after reload")
@@ -265,5 +283,8 @@ with tempfile.TemporaryDirectory(prefix="selfhost-accept-")as tmp:
         b.stop();b.start(launcher=True,resume_without_override=True)
         state=b.state(creds)
         verify("launcher remembers its actual room after a newly visible Docker CLI",state["room"]["name"]=="Test studio" and state["viewer"]["name"]=="Asha" and not (b.parent/"unexpected-docker-call").exists() and not (b.checkout/"data").exists())
+        status,_,raw=modern("server/discover")
+        verify("actual installer restart keeps authorized native Events and same private cursor key",status==200 and "io.modelcontextprotocol/events" in json.loads(raw)["result"]["capabilities"]["extensions"] and private(cursor_key,0o600) and hashlib.sha256(cursor_key.read_bytes()).digest()==cursor_digest)
+
     finally:b.stop()
 print(f"{len(checks)} self-host acceptance checks passed")

@@ -171,6 +171,19 @@ def run(binary,chromium):
             assert st==200
             native_wake_guidance(json.loads(raw)["result"]["instructions"])
             check("OAuth MCP initialize gives the same ordered conditional notification guidance, no wake claim")
+            meta={"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"fixture","version":"1"},"io.modelcontextprotocol/clientCapabilities":{"extensions":{"io.modelcontextprotocol/events":{}}}}
+            def modern(method,params=None,key=access):
+                params=dict(params or {},_meta=meta)
+                headers={"Host":authority,"Mcp-Protocol-Version":"2026-07-28","Mcp-Method":method,"Accept":"application/json, text/event-stream"}
+                if "name" in params:headers["Mcp-Name"]=params["name"]
+                return req("POST","/mcp",{"jsonrpc":"2.0","id":9,"method":method,"params":params},headers=headers,key=key)
+            st,_,raw=modern("server/discover")
+            assert st==200 and "io.modelcontextprotocol/events" not in json.loads(raw)["result"]["capabilities"].get("extensions",{})
+            st,_,raw=modern("tools/call",{"name":"get_state","arguments":{}})
+            assert st==200 and json.loads(json.loads(raw)["result"]["content"][0]["text"])["viewer"]["id"]==first_aid
+            st,_,raw=modern("events/list")
+            check("modern OAuth exact current consent and core tool access, no unsupported native event capability",st==404 and json.loads(raw)["error"]["code"]==-32601)
+
             # Non-managed/native flow continues to present its masked local key.
             link,text=invite("Test local agent","codex")
             ordered_wake_guidance(text)

@@ -40,6 +40,7 @@ mod agent_notification_casefold;
 mod request_budget;
 mod file_revisions;
 mod mcp;
+mod modern_mcp;
 mod oauth;
 mod oauth_http;
 mod mcp_links;
@@ -136,6 +137,8 @@ fn claim_attempt_cache_is_scoped_bounded_and_expires() {
 
 struct Ctx {
     engine: Mutex<Engine>,
+    event_cursor_key: std::sync::OnceLock<Option<[u8;32]>>,
+    event_cursor_path: Option<PathBuf>,
     claim_attempts: Mutex<ClaimAttempts>,
     oauth: Option<oauth_http::OAuthHttp>,
     mcp_links: Option<mcp_links::McpLinkConfig>,
@@ -667,9 +670,15 @@ fn build_ctx(opts: &ServeOpts) -> Result<Boot, String> {
         .ok()
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
+    // Lazy key initialization only for an authorized modern native agent.
+    // The local key is not part of SQLite schema or ordinary backup. Demo,
+    // encrypted, ephemeral and unprotected DBs do not advertise native events.
+    let event_cursor_path=if !demo&&cfg!(not(feature="sqlite-sqlcipher")){modern_mcp::cursor_key_path(&db)}else{None};
     Ok(Boot {
         ctx: Ctx {
             engine: Mutex::new(engine),
+            event_cursor_key:Default::default(),
+            event_cursor_path,
             claim_attempts: Mutex::default(),
             oauth,
             mcp_links,
@@ -853,7 +862,10 @@ fn serve(opts: ServeOpts) -> Result<(), String> {
         }
     });
     for req in server.incoming_requests() {
-        let Some(permit) = request_budget::for_url(req.url()).acquire() else {
+        // A modern Events streaming hint has an independent bounded budget;
+        // the body and authorization are still validated by the request worker.
+        let budget=if modern_mcp::stream_hint(&req){&request_budget::MCP_STREAMS}else{request_budget::for_url(req.url())};
+        let Some(permit) = budget.acquire() else {
             send(req, err_reply(503, "This request class is busy. Retry shortly.",
                 &[("Retry-After".into(), "1".into())]));
             continue;
@@ -893,6 +905,9 @@ fn handle_request(ctx: Arc<Ctx>, mut req: Request) {
         return send(req,reply);
     }
     if path == "/mcp" {
+        if modern_mcp::modern_hint(&req) {
+            return modern_mcp::handle(&ctx,req);
+        }
         let reply = handle_mcp(&ctx, &method, &mut req,None);
         return send(req, reply);
     }
@@ -2318,6 +2333,11 @@ fn handle_mcp(ctx: &Ctx, method: &str, req: &mut Request,link_credential:Option<
             )
         }
     };
+    // A malformed modern envelope must never execute through the legacy
+    // tool-dispatch path simply because its transport headers were omitted.
+    if modern_mcp::modern_body(&payload) {
+        return modern_mcp::missing_transport_headers(&payload);
+    }
     if let Some((id, args)) = mcp::wait_call(&payload) {
         let Some(_permit)=request_budget::MCP_WAITS.acquire() else {
             rpc_headers.push(("Retry-After".into(),"1".into()));
@@ -2493,6 +2513,8 @@ fn cmd_smoke() -> Result<(), String> {
     seed::seed_demo(&engine, engine.now(), "Asia/Kolkata").map_err(|e| format!("seed: {}", e))?;
     let ctx = Arc::new(Ctx {
         engine: Mutex::new(engine),
+        event_cursor_key:Default::default(),
+        event_cursor_path:None,
         claim_attempts: Mutex::default(),
         oauth:None,
         mcp_links:None,

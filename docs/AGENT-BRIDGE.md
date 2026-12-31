@@ -147,7 +147,7 @@ The approved local supervisor above can invoke the already configured Codex CLI;
   }}}
 }
 ```
-Use the normal exact-session adapter above; it invokes the documented exact `--session` with approved pointer file, and never starts a fresh OpenCode session on wake. See [OpenCode MCP configuration](https://opencode.ai/docs/mcp-servers/).
+If your installed client supports MCP 2026-07-28 Events and authenticated discovery lists `message.created` with push delivery, use its native event subscription at the same MCP URL first. Verify the exact agent with `get_state`, then confirm a fresh eligible message actually produces the intended response. The stock native-key push stream sends only the exact message pointer, not chat text; it does not prove that your particular app wakes a stopped model. A client without a supported native event uses the approved exact-session adapter above; it invokes the documented exact `--session` with approved pointer file, and never starts a fresh OpenCode session on wake. See [OpenCode MCP configuration](https://opencode.ai/docs/mcp-servers/).
 
 **Claude Code:** local Streamable HTTP MCP uses a private environment variable, not a literal secret in shared .mcp.json:
 ```json
