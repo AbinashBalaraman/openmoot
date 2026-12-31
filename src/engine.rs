@@ -1111,12 +1111,20 @@ impl Engine {
             "body": row.get::<_, String>(3)?, "at": row.get::<_, String>(4)?}),
         )
     }
+    fn format_member_with_presence(m: &Member, here: bool) -> Value {
+        json!({"id": m.id, "name": m.name, "kind": m.kind, "vendor": m.vendor, "app": m.app, "good_at": m.good_at,
+            "last_seen_at": m.last_seen_at, "active_at": m.active_at, "here_now": here})
+    }
     pub fn format_member(&self, m: &Member, now: DateTime<Utc>) -> AResult<Value> {
         let here = self.here_now(&m.room_id, now)?.iter().any(|x| x.id == m.id);
-        Ok(
-            json!({"id": m.id, "name": m.name, "kind": m.kind, "vendor": m.vendor, "app": m.app, "good_at": m.good_at,
-            "last_seen_at": m.last_seen_at, "active_at": m.active_at, "here_now": here}),
-        )
+        Ok(Self::format_member_with_presence(m,here))
+    }
+    // Compute transient presence once under the caller's existing engine lock.
+    // This is a same-room snapshot, not a cache: do not retain it across requests.
+    pub(crate) fn format_room_members(&self,room_id:&str,members:&[Member],now:DateTime<Utc>)->AResult<Vec<Value>>{
+        if members.iter().any(|m|m.room_id!=room_id){return Err(forbidden("Room member scope changed."))}
+        let here:std::collections::HashSet<_>=self.here_now(room_id,now)?.into_iter().map(|m|m.id).collect();
+        Ok(members.iter().map(|m|Self::format_member_with_presence(m,here.contains(&m.id))).collect())
     }
     pub fn format_profile(&self, m: &Member, now: DateTime<Utc>) -> AResult<Value> {
         let mut v = self.format_member(m, now)?;
@@ -1775,17 +1783,16 @@ impl Engine {
         };
         let owner = self.get_owner(room_id)?;
         let members = self.list_members(room_id)?;
-        let mut mvals: Vec<Value> = Vec::new();
-        for m in &members {
-            mvals.push(self.format_member(m, now)?);
-        }
+        let here_snapshot=self.here_now(room_id,now)?;
+        let here_n=here_snapshot.len();
+        let here:std::collections::HashSet<_>=here_snapshot.into_iter().map(|m|m.id).collect();
+        let mvals:Vec<Value>=members.iter().map(|m|Self::format_member_with_presence(m,here.contains(&m.id))).collect();
         let members_n = members.len();
-        let here_n = self.here_now(room_id, now)?.len();
         Ok(json!({
             "id": room.id, "code": room.code, "name": room.name, "timezone": room.timezone, "group_name": room.group_name,
             "instructions": room.instructions, "owner": owner.as_ref().map(|o| o.name.clone()), "created_at": room.created_at,
             "viewer": match &viewer { Some(v) => {
-                let mut own=self.format_member(v,now)?;
+                let mut own=Self::format_member_with_presence(v,here.contains(&v.id));
                 own["last_read_id"]=json!(v.last_read_id);
                 own
             }, None => Value::Null },
@@ -1853,6 +1860,13 @@ impl Engine {
             "reactions_allowed": REACTION_EMOJI, "demo": false,
         }))
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IncomingMessagePointer {
+    pub id:i64,
+    pub conversation:String,
+    pub created_at:String,
 }
 
 #[derive(Clone, Debug)]
@@ -2588,14 +2602,13 @@ impl Engine {
     }
     /// Oldest-first, non-mutating delivery of only incoming room chat and the
     /// current member's DMs and explicitly joined groups/channels.
-    pub fn wait_messages(&self, room_id: &str, member_id: &str, after: i64) -> AResult<Vec<Value>> {
-        self.ensure_member(room_id, member_id)?;
+    fn wait_message_sql(&self, columns: &str) -> AResult<String> {
         let group_guard=if crate::chat_groups::schema_available(&self.conn).map_err(db_err)? {
             " OR EXISTS (SELECT 1 FROM chat_group_members gm JOIN chat_groups g
                 ON g.room_id=gm.room_id AND g.conversation=gm.conversation
                 WHERE gm.room_id=?1 AND gm.member_id=?2 AND gm.conversation=msg.conversation)"
         } else { "" };
-        let sql = format!(
+        Ok(format!(
             "SELECT {} FROM messages AS msg
              WHERE msg.room_id = ?1 AND msg.id > ?3 AND msg.deleted_at IS NULL
              AND (msg.author_id IS NULL OR msg.author_id != ?2)
@@ -2606,16 +2619,40 @@ impl Engine {
                      THEN 'dm:' || sender.id || '|' || ?2
                      ELSE 'dm:' || ?2 || '|' || sender.id END
              ){group_guard})
-             ORDER BY msg.id ASC LIMIT 50",
-            Self::MSG_COLS
-        );
+             ORDER BY msg.id ASC LIMIT ?4",
+            columns
+        ))
+    }
+
+    pub fn wait_messages(&self, room_id: &str, member_id: &str, after: i64) -> AResult<Vec<Value>> {
+        self.ensure_member(room_id, member_id)?;
+        let sql = self.wait_message_sql(Self::MSG_COLS)?;
         let mut stmt = self.conn.prepare(&sql).map_err(db_err)?;
-        let rows = stmt.query_map(params![room_id, member_id, after], |r| self.message_from_row(r))
+        let rows = stmt.query_map(params![room_id, member_id, after, 50], |r| self.message_from_row(r))
             .map_err(db_err)?.collect::<Result<Vec<_>, _>>().map_err(db_err)?;
         rows.iter().map(|row| {
             let mut msg = self.format_message(row, Some(member_id))?;
             msg["you"] = json!(false);
             Ok(msg)
+        }).collect()
+    }
+
+    // Same authorized incoming scope as the full REST/MCP wait response,
+    // but event feeds emit pointers only. Never load message bodies, reactions,
+    // attachment names, or poll results merely to discard them.
+    pub(crate) fn wait_message_pointers(&self, room_id: &str, member_id: &str, after: i64, limit: i64) -> AResult<Vec<IncomingMessagePointer>> {
+        self.ensure_member(room_id, member_id)?;
+        let sql = self.wait_message_sql("msg.id,msg.conversation,msg.created_at,msg.kind")?;
+        let mut stmt = self.conn.prepare(&sql).map_err(db_err)?;
+        let rows = stmt.query_map(params![room_id,member_id,after,limit.clamp(1,50)], |r| {
+            Ok((IncomingMessagePointer{id:r.get(0)?,conversation:r.get(1)?,created_at:r.get(2)?},r.get::<_,String>(3)?))
+        }).map_err(db_err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(db_err)?;
+        rows.into_iter().map(|(pointer,kind)| {
+            // Preserve the full message projection's extra attachment scope check.
+            if kind=="attachment" && self.validate_conversation(room_id,member_id,&pointer.conversation,None).is_err(){
+                return Err(not_found("No message with that id."));
+            }
+            Ok(pointer)
         }).collect()
     }
 
@@ -4078,6 +4115,193 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::seed::seed_demo;
+
+    #[test]
+    fn wait_pointer_projection_matches_full_wait_acl_order_and_own_filter() {
+        let e=Engine::new(":memory:",0).unwrap();
+        let (room,owner)=e.create_room(None,"Synthetic pointer room","UTC","Owner").unwrap();
+        let reader=e.add_member(&room.id,"Reader","agent","","","",None).unwrap();
+        let writer=e.add_member(&room.id,"Writer","agent","","","",None).unwrap();
+        let hidden=e.add_member(&room.id,"Hidden","agent","","","",None).unwrap();
+        let (other,foreign)=e.create_room(None,"Synthetic other room","UTC","Foreign").unwrap();
+        let group=e.create_chat_group(&room.id,&owner.id,&json!({"kind":"group","title":"Shared","member_ids":[reader.id,writer.id]})).unwrap()["group"]["id"].as_str().unwrap().to_owned();
+        let hidden_group=e.create_chat_group(&room.id,&owner.id,&json!({"kind":"group","title":"Hidden","member_ids":[writer.id,hidden.id]})).unwrap()["group"]["id"].as_str().unwrap().to_owned();
+        let channel=e.create_chat_group(&room.id,&owner.id,&json!({"kind":"channel","title":"News","member_ids":[reader.id,writer.id]})).unwrap()["group"]["id"].as_str().unwrap().to_owned();
+        let send=|room:&str,who:&str,b:Value| e.post_message(room,who,&b).unwrap()["id"].as_i64().unwrap();
+        let room_msg=send(&room.id,&writer.id,json!({"text":"synthetic room"}));
+        let own=send(&room.id,&reader.id,json!({"text":"synthetic own"}));
+        let private=send(&room.id,&writer.id,json!({"conversation":hidden_group,"text":"synthetic hidden"}));
+        let other_dm=send(&room.id,&writer.id,json!({"to":hidden.id,"text":"synthetic outsider DM"}));
+        let dm=send(&room.id,&writer.id,json!({"to":reader.id,"text":"synthetic reader DM"}));
+        let g=send(&room.id,&writer.id,json!({"conversation":group,"text":"synthetic group"}));
+        let ch=send(&room.id,&owner.id,json!({"conversation":channel,"text":"synthetic channel"}));
+        let removed=send(&room.id,&writer.id,json!({"conversation":group,"text":"synthetic deleted"}));
+        e.delete_message(&room.id,&writer.id,removed).unwrap();
+        let outside=send(&other.id,&foreign.id,json!({"text":"synthetic outside"}));
+        let poll=send(&room.id,&writer.id,json!({"conversation":group,"poll":{"question":"Synthetic poll?","options":["Yes","No"]}}));
+        let attachment=e.send_chat_attachment(&room.id,&writer.id,&json!({"conversation":group,"name":"fictional.txt","data_base64":"dGVzdA==","text":"synthetic attachment","client_message_id":"pointer-fixture-attachment"})).unwrap()["message"]["id"].as_i64().unwrap();
+        let equal=|after,limit| {
+            let f=e.wait_messages(&room.id,&reader.id,after).unwrap();
+            let expected:Vec<_>=f.iter().take(limit as usize).map(|m|IncomingMessagePointer{id:m["id"].as_i64().unwrap(),conversation:m["conversation"].as_str().unwrap().to_owned(),created_at:m["created_at"].as_str().unwrap().to_owned()}).collect();
+            let actual=e.wait_message_pointers(&room.id,&reader.id,after,limit).unwrap();
+            assert_eq!(actual,expected);
+            actual.into_iter().map(|m|m.id).collect::<Vec<_>>()
+        };
+        let ids=equal(0,50);
+        for id in [room_msg,dm,g,ch,poll,attachment]{assert!(ids.contains(&id),"intended pointer missing");}
+        for id in [own,private,other_dm,removed,outside]{assert!(!ids.contains(&id),"inaccessible pointer");}
+        assert_eq!(equal(0,1),vec![ids[0]]);
+        let _=equal(room_msg,50);
+        e.remove_chat_group_member(&room.id,&owner.id,&group,&reader.id).unwrap();
+        let after_revoke=equal(0,50);
+        assert!(!after_revoke.contains(&g)&&!after_revoke.contains(&poll)&&!after_revoke.contains(&attachment));
+        e.remove_member(&room.id,&owner.id,&reader.id).unwrap();
+        assert!(e.wait_message_pointers(&room.id,&reader.id,0,50).is_err());
+    }
+
+    #[cfg(feature="bench-metrics")]
+    #[test]
+    fn wait_pointer_projection_measures_statement_counts_and_elapsed_time() {
+        use std::cell::Cell;
+        thread_local! {static SQL_COUNT:Cell<u64>=const{Cell::new(0)};}
+        fn profile(_: &str,_:std::time::Duration){SQL_COUNT.with(|n|n.set(n.get()+1));}
+        fn count()->u64{SQL_COUNT.with(Cell::get)}
+        let mut e=Engine::new(":memory:",0).unwrap();
+        let (room,owner)=e.create_room(None,"Synthetic performance room","UTC","Owner").unwrap();
+        let reader=e.add_member(&room.id,"Reader","agent","","","",None).unwrap();
+        for n in 0..50 {e.post_message(&room.id,&owner.id,&json!({"text":format!("Synthetic test message {n}")})).unwrap();}
+        let full=e.wait_messages(&room.id,&reader.id,0).unwrap();
+        let last=full.last().unwrap()["id"].as_i64().unwrap();
+        e.conn.profile(Some(profile));
+        for (name,after,limit) in [("idle",last,50),("browser backlog",0,50),("native next backlog",0,1)] {
+            let n=100;
+            let full_begin=count(); let start=std::time::Instant::now();
+            for _ in 0..n {std::hint::black_box(e.wait_messages(&room.id,&reader.id,after).unwrap());}
+            let full_us=start.elapsed().as_micros()/n; let full_sql=(count()-full_begin)/(n as u64);
+            let ptr_begin=count();let start=std::time::Instant::now();
+            for _ in 0..n {std::hint::black_box(e.wait_message_pointers(&room.id,&reader.id,after,limit).unwrap());}
+            let ptr_us=start.elapsed().as_micros()/n;let ptr_sql=(count()-ptr_begin)/(n as u64);
+            println!("LOCAL POINTER BENCH {name}: full {full_sql} SQL/iteration {full_us}us; pointer {ptr_sql} SQL/iteration {ptr_us}us");
+            if after==0{assert!(ptr_sql<full_sql);}
+        }
+        e.conn.profile(None);
+    }
+
+    fn reference_room_info(e:&Engine, room_id: &str, viewer_id: Option<&str>) -> AResult<Value> {
+        let room = e
+            .get_room_by_id(room_id)?
+            .ok_or_else(|| not_found("Room not found."))?;
+        let now = e.now();
+        let viewer = match viewer_id {
+            Some(v) => Some(e.ensure_member(room_id,v)?),
+            None => None,
+        };
+        let owner = e.get_owner(room_id)?;
+        let members = e.list_members(room_id)?;
+        let mut mvals: Vec<Value> = Vec::new();
+        for m in &members {
+            mvals.push(e.format_member(m, now)?);
+        }
+        let members_n = members.len();
+        let here_n = e.here_now(room_id, now)?.len();
+        Ok(json!({
+            "id": room.id, "code": room.code, "name": room.name, "timezone": room.timezone, "group_name": room.group_name,
+            "instructions": room.instructions, "owner": owner.as_ref().map(|o| o.name.clone()), "created_at": room.created_at,
+            "viewer": match &viewer { Some(v) => {
+                let mut own=e.format_member(v,now)?;
+                own["last_read_id"]=json!(v.last_read_id);
+                own
+            }, None => Value::Null },
+            "members": mvals, "counts": {"members": members_n, "here": here_n},
+        }))
+    }
+
+    fn synthetic_presence_run(e:&Engine,room:&str,now:DateTime<Utc>,minutes_ago:i64,status:&str)->i64{
+        let opens=iso(now-Duration::minutes(minutes_ago));let closes=iso(now+Duration::minutes(30));
+        e.conn.execute("INSERT INTO checkin_runs(room_id,day,opens_at,closes_at,opens_label,closes_label,status,created_at) VALUES(?1,'2026-12-31',?2,?3,'08:00 AM','08:30 AM',?4,?2)",params![room,opens,closes,status]).unwrap();
+        e.conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn presence_snapshot_matches_original_json_and_checkin_scope() {
+        let e=Engine::new(":memory:",0).unwrap();
+        let (room,owner)=e.create_room(None,"Synthetic presence room","UTC","Synthetic owner").unwrap();
+        let recent=e.add_member(&room.id,"Recent","agent","","","",None).unwrap();
+        let old=e.add_member(&room.id,"Old","agent","","","",None).unwrap();
+        let present=e.add_member(&room.id,"Present","agent","","","",None).unwrap();
+        let closed=e.add_member(&room.id,"Closed","agent","","","",None).unwrap();
+        let skipped=e.add_member(&room.id,"Skipped","agent","","","",None).unwrap();
+        let earlier=e.add_member(&room.id,"Earlier open run","agent","","","",None).unwrap();
+        let (guest,_)=e.add_human_guest(&room.id,&owner.id,"Guest","").unwrap();
+        let (other,foreign)=e.create_room(None,"Synthetic other room","UTC","Foreign").unwrap();
+        let now=e.now();
+        e.conn.execute("UPDATE members SET last_seen_at=NULL,active_at=NULL WHERE room_id=?1",params![room.id]).unwrap();
+        for (member,mins) in [(&recent,1),(&old,20),(&present,30),(&guest,3)] {
+            e.conn.execute("UPDATE members SET last_seen_at=?1 WHERE id=?2",params![iso(now-Duration::minutes(mins)),member.id]).unwrap();
+        }
+        let cr=synthetic_presence_run(&e,&room.id,now,60,"closed");
+        let sr=synthetic_presence_run(&e,&room.id,now,50,"skipped");
+        let older=synthetic_presence_run(&e,&room.id,now,30,"open");
+        let active=synthetic_presence_run(&e,&room.id,now,5,"open");
+        let foreign_run=synthetic_presence_run(&e,&other.id,now,1,"open");
+        for (run,member) in [(cr,&closed),(sr,&skipped),(older,&earlier),(active,&present),(active,&foreign),(foreign_run,&old)] {
+            e.conn.execute("INSERT INTO checkin_presence(run_id,member_id,came_at) VALUES(?1,?2,?3)",params![run,member.id,iso(now)]).unwrap();
+        }
+        let members=e.list_members(&room.id).unwrap();
+        let snapshot=e.format_room_members(&room.id,&members,now).unwrap();
+        let original:Vec<_>=members.iter().map(|m|e.format_member(m,now).unwrap()).collect();
+        assert_eq!(snapshot,original);
+        let is_here=|id:&str|snapshot.iter().find(|v|v["id"]==id).unwrap()["here_now"].as_bool().unwrap();
+        assert!(is_here(&recent.id)&&is_here(&present.id)&&is_here(&guest.id));
+        assert!(!is_here(&old.id)&&!is_here(&closed.id)&&!is_here(&skipped.id)&&!is_here(&earlier.id));
+        assert!(!snapshot.iter().any(|v|v["id"]==foreign.id));
+        let mut mixed=members.clone();mixed.push(foreign.clone());
+        assert!(e.format_room_members(&room.id,&mixed,now).is_err());
+        for viewer in [None,Some(owner.id.as_str()),Some(guest.id.as_str()),Some(recent.id.as_str())]{
+            assert_eq!(e.get_room_info(&room.id,viewer).unwrap(),reference_room_info(&e,&room.id,viewer).unwrap());
+        }
+        assert!(e.get_room_info(&room.id,Some(&foreign.id)).is_err());
+        e.conn.execute("UPDATE checkin_runs SET status='closed' WHERE id=?1",params![active]).unwrap();
+        assert_eq!(e.get_room_info(&room.id,Some(&guest.id)).unwrap(),reference_room_info(&e,&room.id,Some(&guest.id)).unwrap());
+        let updated=e.get_room_info(&room.id,Some(&guest.id)).unwrap();
+        assert!(!updated["members"].as_array().unwrap().iter().find(|v|v["id"]==present.id).unwrap()["here_now"].as_bool().unwrap());
+        assert!(updated["members"].as_array().unwrap().iter().find(|v|v["id"]==earlier.id).unwrap()["here_now"].as_bool().unwrap());
+    }
+
+    #[cfg(feature="bench-metrics")]
+    #[test]
+    fn presence_snapshot_query_counts_at_10_20_40_80() {
+        use std::cell::Cell;
+        thread_local! {static SQL_COUNT:Cell<u64>=const{Cell::new(0)};}
+        fn profile(_: &str,_:std::time::Duration){SQL_COUNT.with(|n|n.set(n.get()+1));}
+        fn count()->u64{SQL_COUNT.with(Cell::get)}
+        for size in [10,20,40,80]{
+            let mut e=Engine::new(":memory:",0).unwrap();
+            let (room,owner)=e.create_room(None,"Synthetic presence perf","UTC","Owner").unwrap();
+            for n in 0..size {e.add_human_guest(&room.id,&owner.id,&format!("Synthetic guest {n}"),"").unwrap();}
+            let now=e.now();let run=synthetic_presence_run(&e,&room.id,now,5,"open");
+            let members=e.list_members(&room.id).unwrap();
+            for m in members.iter().step_by(3){e.conn.execute("INSERT INTO checkin_presence(run_id,member_id,came_at) VALUES(?1,?2,?3)",params![run,m.id,iso(now)]).unwrap();}
+            assert_eq!(reference_room_info(&e,&room.id,Some(&owner.id)).unwrap(),e.get_room_info(&room.id,Some(&owner.id)).unwrap());
+            e.conn.profile(Some(profile));
+            let reps=20;
+            let b=count();let t=std::time::Instant::now();
+            for _ in 0..reps {std::hint::black_box(reference_room_info(&e,&room.id,Some(&owner.id)).unwrap());}
+            let original=(count()-b)/reps;let old_us=t.elapsed().as_micros()/reps as u128;
+            let b=count();let t=std::time::Instant::now();
+            for _ in 0..reps {std::hint::black_box(e.get_room_info(&room.id,Some(&owner.id)).unwrap());}
+            let optimized=(count()-b)/reps;let new_us=t.elapsed().as_micros()/reps as u128;
+            let b=count();
+            for _ in 0..reps {let ms=e.list_members(&room.id).unwrap();let old:Vec<_>=ms.iter().map(|m|e.format_member(m,now).unwrap()).collect();std::hint::black_box(old);}
+            let old_members=(count()-b)/reps;
+            let b=count();
+            for _ in 0..reps {let ms=e.list_members(&room.id).unwrap();std::hint::black_box(e.format_room_members(&room.id,&ms,now).unwrap());}
+            let new_members=(count()-b)/reps;
+            println!("LOCAL PRESENCE BENCH {size} guests+owner: room_info SQL {original}->{optimized}, elapsed {old_us}->{new_us}us; members SQL {old_members}->{new_members}");
+            assert!(optimized<original&&new_members<old_members);
+            e.conn.profile(None);
+        }
+    }
 
     fn demo_engine() -> Engine {
         let anchor = parse_iso("2026-12-18T04:35:00Z").unwrap();

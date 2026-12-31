@@ -1876,11 +1876,9 @@ fn dispatch_api(
                     })).collect();
                     Ok(json!({"members": roster}))
                 } else {
-                    let mut ms = Vec::new();
-                    for m in members {
-                        let mut v = e.format_member(&m, now)?;
-                        v["role"] = json!(m.kind);
-                        ms.push(v);
+                    let mut ms=e.format_room_members(&room.id,&members,now)?;
+                    for (v,m) in ms.iter_mut().zip(members.iter()) {
+                        v["role"]=json!(m.kind);
                     }
                     Ok(json!({"members": ms}))
                 }

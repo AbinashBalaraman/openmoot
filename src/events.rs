@@ -89,12 +89,11 @@ fn read_batch(ctx: &Ctx, token: &str, state: &StreamState) -> AResult<Batch> {
         return Err(AppError::new(401,"Live event feed authorization ended."));
     }
     e.tick(e.now(), false)?;
-    let messages=e.wait_messages(&state.room,&state.member,state.after)?.into_iter().filter_map(|m|{
-        let id=m["id"].as_i64()?;
-        let conv=m["conversation"].as_str()?;
+    let messages=e.wait_message_pointers(&state.room,&state.member,state.after,50)?.into_iter().map(|m|{
+        let conv=m.conversation;
         let scope=if conv=="room" {"room"} else if conv.starts_with("group:") {"group"}
             else if conv.starts_with("channel:") {"channel"} else {"dm"};
-        Some(json!({"id":id,"scope":scope,"conversation":conv}))
+        json!({"id":m.id,"scope":scope,"conversation":conv})
     }).collect();
     let inbox=e.list_inbox(&state.room,&state.member,None,Some(state.inbox_after),Some(50))?;
     let inbox_cursor=inbox["latest_id"].as_i64().unwrap_or(state.inbox_after);

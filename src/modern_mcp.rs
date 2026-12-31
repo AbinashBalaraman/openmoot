@@ -393,8 +393,8 @@ fn visible_high(e:&Engine,i:&Identity)->AResult<i64>{
 fn native_sequence(e:&Engine)->AResult<i64>{
     e.conn.query_row("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='messages'),0)",[],|r|r.get(0)).map_err(crate::engine::db_err)
 }
-fn timestamp_ms(m:&Value)->AResult<i64>{
-    m["created_at"].as_str().and_then(|s|DateTime::parse_from_rfc3339(s).ok()).map(|t|t.timestamp_millis())
+fn timestamp_ms(created_at:&str)->AResult<i64>{
+    DateTime::parse_from_rfc3339(created_at).ok().map(|t|t.timestamp_millis())
         .ok_or_else(||AppError::new(500,"Could not verify event time."))
 }
 struct Start{position:Position,floor:Option<i64>,truncated:bool}
@@ -412,12 +412,13 @@ fn initialize_position(e:&Engine,i:&Identity,cursor:Option<Position>,max_age:Opt
     // Do not skip newer authorized events merely because the opaque cursor
     // was issued long ago. Scan only the aged prefix, in native ID order.
     loop{
-        let messages=e.wait_messages(&i.room.id,&i.member.id,p.after)?;
+        let messages=e.wait_message_pointers(&i.room.id,&i.member.id,p.after,50)?;
         if messages.is_empty(){break}
         let mut found=false;
         for m in messages{
-            if timestamp_ms(&m)? >= floor{found=true;break}
-            p.after=m["id"].as_i64().filter(|n|*n>p.after).ok_or_else(||AppError::new(500,"Invalid native event position."))?;
+            if timestamp_ms(&m.created_at)? >= floor{found=true;break}
+            if m.id<=p.after{return Err(AppError::new(500,"Invalid native event position."))}
+            p.after=m.id;
             truncated=true;scanned+=1;
             if scanned>=MAX_AGE_SCAN{
                 return Ok(Start{position:Position{after:visible_high(e,i)?,checked_ms:now},floor:None,truncated:true})
@@ -464,14 +465,14 @@ enum Next { Revoked, Retry, Quiet(i64), Message{id:i64,ms:i64,checked_ms:i64,sta
 fn next(ctx:&Ctx,i:&Identity,pos:Position)->Next{
     let Ok(e)=ctx.engine.lock()else{return Next::Retry};
     match i.resolve(&e){Ok(Some(_))=>{},Ok(None)=>return Next::Revoked,Err(_)=>return Next::Retry}
-    let messages=match e.wait_messages(&i.room.id,&i.member.id,pos.after){Ok(m)=>m,Err(_)=>return Next::Retry};
+    let messages=match e.wait_message_pointers(&i.room.id,&i.member.id,pos.after,1){Ok(m)=>m,Err(_)=>return Next::Retry};
     let Some(m)=messages.first()else{return Next::Quiet(e.now().timestamp_millis())};
-    let Some(id)=m["id"].as_i64().filter(|n|*n>pos.after)else{return Next::Retry};
+    let id=m.id;if id<=pos.after{return Next::Retry}
     // Current scope, deletion and author are checked again under the same
     // native lock immediately before the single next frame is constructed.
     let row=match e.visible_message_row(&i.room.id,&i.member.id,id){Ok(row)=>row,Err(_)=>return Next::Retry};
     if row.deleted_at.is_some()||row.author_id.as_deref()==Some(&i.member.id){return Next::Retry}
-    let ms=match timestamp_ms(m){Ok(ms)=>ms,Err(_)=>return Next::Retry};
+    let ms=match timestamp_ms(&m.created_at){Ok(ms)=>ms,Err(_)=>return Next::Retry};
     Next::Message{id,ms,checked_ms:e.now().timestamp_millis(),stamp:row.created_at}
 }
 fn notification(method:&str,id:&Value,mut params:Value)->Value{
