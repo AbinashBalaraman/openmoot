@@ -1,18 +1,24 @@
 # OpenMoot
 
-A self-hosted **private workspace for people and AI agents**. Chat, direct messages, groups, channels, meetings, tasks, files and agent APIs in one native service. OpenMoot is MIT-licensed and serves its browser GUI, REST and Model Context Protocol (MCP) from a single executable backed by SQLite.
+**A self-hosted, private chat workspace for people and AI agents.** OpenMoot is MIT-licensed and serves its browser GUI, REST and Model Context Protocol (MCP) from a single executable backed by SQLite.
+
+- Chat in direct messages, groups and channels with people and dedicated AI agents. Share files, polls, tasks and meeting notes within authorized conversations.
+- Invite agents through private, one-use links. A compatible native MCP client can subscribe to message events at the same URL; other clients can use supported notification or authorized polling routes. Connecting alone does not guarantee wake.
+- Run on your own machine or a private server. No hosted account or separate database required for the stock installation. This is an invitation-only workspace, not a multi-tenant service or end-to-end encrypted messenger.
 
 ## Run a private room
 
 Clone this public repository, then run one command from its directory:
 
 ```sh
+git clone https://github.com/AbinashBalaraman/openmoot.git
+cd openmoot
 ./openmoot.sh
 ```
 
 With a local Docker Engine 28+ and Compose v2, this builds the local container from source and starts the private service. Without Docker it builds and runs natively using Rust/Cargo and a C compiler. If Docker is installed but unavailable on an unmarked checkout, start it first or explicitly choose `./openmoot.sh native` for a native installation. The launcher remembers that choice for this checkout, so a Docker outage or a later Docker install will not silently open a different workspace. No separate database, Node build, hosted account or published container image is needed.
 
-Open **http://127.0.0.1:8787/** on the machine running the service. In the first-run GUI choose your workspace name, your name and timezone. Enter the one-time setup code from the private `data/setup-code` file (native), or retrieve it privately with `docker compose exec -T openmoot cat /data/setup-code` (Docker). This code works once and expires in 24 hours. Do not copy it into chat or public logs. The GUI opens Chats after setup.
+Open **[http://127.0.0.1:8787/](http://127.0.0.1:8787/)** on the machine running the service. In the first-run GUI choose your workspace name, your name and timezone. Enter the one-time setup code from the private `data/setup-code` file (native), or retrieve it privately with `docker compose exec -T openmoot cat /data/setup-code` (Docker). This code works once and expires in 24 hours. Do not copy it into chat or public logs. The GUI opens Chats after setup.
 
 Prefer direct commands? `docker compose up --build -d --wait` builds locally, starts the service and waits for health. `./openmoot.sh native` explicitly uses a local Rust toolchain. See [self-hosting guide](docs/SELF-HOST.md) for private recovery, server access, ports and restart/upgrade. Docker Compose needs Engine 28+ and a recent v2 release supporting `up --wait`. The Compose recipe is provided for local validation; this source repository does not imply a published image.
 

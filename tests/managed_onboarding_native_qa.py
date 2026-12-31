@@ -50,7 +50,7 @@ def run(binary,chromium):
         env={"PATH":os.defpath,"HOME":tmp,"LANG":"C","OPENROOM_SEED":"0","OPENROOM_DEMO":"0"}
         made=json.loads(subprocess.check_output([binary,"create-room","--db",str(db),"--name","Test room","--owner","Test owner","--timezone","UTC","--code",ROOM,"--json"],env=env,cwd=d,timeout=20))
         owner=made["key"]
-        cfg.write_text(json.dumps({"issuer":ISSUER,"resource":RESOURCE,"room_id":made["room"]["id"],"clients":[{"client_id":CLIENT,"redirect_uri":CALLBACK,"provider":"chatgpt"}]}));cfg.chmod(0o600)
+        cfg.write_text(json.dumps({"issuer":ISSUER,"resource":RESOURCE,"room_id":made["room"]["id"],"clients":[{"client_id":CLIENT,"redirect_uri":CALLBACK,"provider":"chatgpt"}],"dynamic_redirects":[{"redirect_uri":"https://managed.example.test/oauth/callback","provider":"managed-other"}]}));cfg.chmod(0o600)
         with socket.socket() as sock:sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
         origin=f"http://127.0.0.1:{port}";authority=urlsplit(ISSUER).netloc
         process=subprocess.Popen([binary,"--private","--db",str(db),"--expect-room",ROOM,"--host","127.0.0.1","--port",str(port),"--oauth-config",str(cfg),"--no-open"],env=env,cwd=d,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -116,6 +116,29 @@ def run(binary,chromium):
                 assert part in t,part
             check("actual served guide equals local source and explains fastest route and verified measured delay")
             check("owner invitation copy explicitly orders eligible registration before owner OAuth consent","Before OAuth:" in text and "register the named agent" in text and "Owner key (not the agent key" in text and "Base scopes" in text)
+            assert "Automatic public client registration is configured" not in text
+            other_link,other_text=invite("Managed automatic agent","managed-other")
+            ordered_wake_guidance(other_text)
+            assert "Automatic public client registration is configured" in other_text and "without manually entering a Client ID" in other_text and RESOURCE in other_text
+            assert CLIENT not in other_text and owner not in other_text
+            other_c,other_p=page(390)
+            other_p.goto(other_link,wait_until="domcontentloaded")
+            expect(other_p.get_by_role("button",name="Join",exact=True)).to_be_enabled()
+            with other_p.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/contact-invitations/claim" and r.request.method=="POST") as other_response:
+                other_p.get_by_role("button",name="Join",exact=True).click()
+            result=other_response.value.json()
+            assert result["provider"]=="managed-other"
+            assert result["connection"]["oauth"]["dcr_eligible_providers"]==["managed-other"]
+            expect(other_p.get_by_role("heading",name="Bot connection")).to_be_visible()
+            expect(other_p.locator("#agent-mcp-endpoint")).to_have_value(RESOURCE)
+            expect(other_p.locator("#agent-oauth-state")).to_contain_text("OAuth configured")
+            assert "Managed automatic agent" in other_p.locator("body").inner_text()
+            assert result["api_key"] not in other_p.content()
+            other_p.get_by_text("Connection instructions",exact=True).click()
+            assert "Automatic public client registration is configured" in other_p.locator("#agent-connection-instructions").inner_text()
+            assert CLIENT not in other_p.locator("#agent-connection-instructions").inner_text()
+            other_c.close()
+            check("actual managed-other invite and claimed registration show scoped one-URL DCR, no unrelated client or key")
             # A pending invite is not yet a registered agent. Wrong credentials
             # must still get the same generic denial; no provider/room hint.
             _,_,_,(st,_,body)=identify("fictional-invalid-key")

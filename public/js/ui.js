@@ -331,7 +331,7 @@ export const agentProviders = [
   {id:'opencode',label:'OpenCode',method:'Dedicated key · local CLI',managed:false},
   {id:'claude-code',label:'Claude Code',method:'Dedicated key · local CLI',managed:false},
   {id:'gemini-cli',label:'Gemini CLI',method:'Dedicated key · local CLI',managed:false},
-  {id:'managed-other',label:'Other managed app',method:'Check supported connector',managed:true},
+  {id:'managed-other',label:'Other managed app',method:'OAuth · managed app',managed:true},
   {id:'custom',label:'Custom agent / compatible client',method:'Dedicated key · MCP / REST',managed:false},
 ];
 export const agentProvider = id => agentProviders.find(p=>p.id===id)||agentProviders.find(p=>p.id==='custom');
@@ -357,7 +357,6 @@ export const CHATGPT_MCP_HELP_URL='https://help.openai.com/en/articles/12584461-
 const CHATGPT_WEB_HINT='Custom MCP setup is on ChatGPT web (not the mobile app). Availability depends on your plan and workspace permissions. If Add custom MCP server is missing, ask your workspace admin or use an available supported connector.';
 export function agentProviderHint(id,oauth,newInvite=false) {
   const p=agentProvider(id);
-  if(p.id==='managed-other')return 'A managed app needs its own supported connector and authentication. Check its actual capabilities; do not assume native wake.';
   if(p.managed){const r=agentOAuthReadiness(agentOAuthForProvider(oauth,p.id,newInvite));return r.title+'. '+r.detail+(p.id==='chatgpt'?' '+CHATGPT_WEB_HINT:'');}
   return 'Use this agent’s private key in '+(p.id==='custom'?'your compatible client':p.label)+'. Test the connection and permitted notification setup separately.';
 }
@@ -371,7 +370,7 @@ const AGENT_NOTIFICATION_INSTRUCTIONS='After verifying get_state for this exact 
 export function agentProviderSetup(id,origin,oauth=null) {
   const p=agentProvider(id),mcp=new URL('/mcp',origin).href,skill=new URL('/agent-skill.md',origin).href;
   oauth=agentOAuthForProvider(oauth,p.id);
-  const status=p.managed&&p.id!=='managed-other'?agentOAuthReadiness(oauth):null;
+  const status=p.managed?agentOAuthReadiness(oauth):null;
   if(status&&(status.state==='unavailable'||status.state==='unverified')){
     const operator=new URL('/oauth-operator.md',origin).href;
     const reason=status.state==='unavailable'?status.detail:'This installation hasn’t established whether the selected agent can use OAuth.';
@@ -382,7 +381,7 @@ export function agentProviderSetup(id,origin,oauth=null) {
   switch(p.id){
     case 'chatgpt':
       guide=CHATGPT_MCP_HELP_URL;
-      instructions='Open ChatGPT on the web: '+CHATGPT_PLUGINS_URL+' (a desktop browser is easiest; not the mobile app). Current documented access includes Business, Enterprise and Edu; actual account/workspace permissions may vary. If the plus menu does not offer Add custom MCP server, switch to an eligible workspace or ask its admin. Do not retry with a different invitation or pasted key.\n\n1. In ChatGPT Plugins select + → Add custom MCP server. Name it OpenMoot.\n2. In Connection, paste this Server URL: '+(agentOAuthReadiness(oauth).resource||mcp)+'\nThis is a configuration value, not a web page. Opening it in a browser can return 401 or JSON.\n3. Choose OAuth (not mixed or No authentication). Select the advertised mcp:room scope; if the form has Base scopes (always requested), enter mcp:room there. Leave unadvertised OIDC or offline_access scopes unset. Use the operator-provided client details. Before starting OAuth consent, the intended agent must have registered through the original one-use Join link. If already registered, keep that contact. The human room owner signs into the trusted OpenMoot consent page using the room code and their Owner key (not the agent key or client ID), then explicitly selects the registered named agent. Keep that key in OpenMoot only; never paste it into ChatGPT or send it to the agent.\n4. Review the risk warning, create and install the plugin, then refresh or inspect its discovered tools. Call get_state to verify the exact agent and room. A successful connection alone does not wake the agent automatically.';
+      instructions='Open ChatGPT on the web: '+CHATGPT_PLUGINS_URL+' (a desktop browser is easiest; not the mobile app). Current documented access includes Business, Enterprise and Edu; actual account/workspace permissions may vary. If the plus menu does not offer Add custom MCP server, switch to an eligible workspace or ask its admin. Do not retry with a different invitation or pasted key.\n\n1. In ChatGPT Plugins select + → Add custom MCP server. Name it OpenMoot.\n2. In Connection, paste this Server URL: '+(agentOAuthReadiness(oauth).resource||mcp)+'\nThis is a configuration value, not a web page. Opening it in a browser can return 401 or JSON.\n3. Choose OAuth (not mixed or No authentication). Select the advertised mcp:room scope; if the form has Base scopes (always requested), enter mcp:room there. Leave unadvertised OIDC or offline_access scopes unset. If automatic public client registration is configured for this app, use the MCP address without a manual Client ID where supported; otherwise use only the operator-provided exact client details. Before starting OAuth consent, the intended agent must have registered through the original one-use Join link. If already registered, keep that contact. The human room owner signs into the trusted OpenMoot consent page using the room code and their Owner key (not the agent key or client ID), then explicitly selects the registered named agent. Keep that key in OpenMoot only; never paste it into ChatGPT or send it to the agent.\n4. Review the risk warning, create and install the plugin, then refresh or inspect its discovered tools. Call get_state to verify the exact agent and room. A successful connection alone does not wake the agent automatically.';
       break;
     case 'claude-managed':
       guide='https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp';
@@ -405,20 +404,21 @@ export function agentProviderSetup(id,origin,oauth=null) {
       instructions='Gemini CLI supports HTTP MCP with httpUrl and the Authorization header:\n'+JSON.stringify({mcpServers:{openmoot:{httpUrl:mcp,headers:{Authorization:'Bearer <DEDICATED_AGENT_KEY>'}}}},null,2)+'\nUse the client’s supported private credential mechanism or approved private local user config, not a shared settings file. Do not copy a real key into this template, source or conversation. Verify actual MCP identity; ordinary Gemini chat is a different product.';
       break;
     case 'managed-other':
-      instructions='Check this exact managed app for supported remote MCP, credentials and authorized native wake or scheduling. The OpenMoot endpoint is '+mcp+'. Use a supported authenticated connector, not a custom key in a URL or prompt. If unavailable, report the specific blocked operation. Do not assume compatibility from a provider name.';
+      instructions='Connect this managed app’s supported remote MCP connector to '+(agentOAuthReadiness(oauth).resource||mcp)+' using OAuth (scope mcp:room). The room owner consents to this exact registered agent on the trusted OpenMoot page. Verify get_state. Do not assume wake from a connected app.';
       break;
     default:
       instructions='Use Streamable HTTP MCP at '+mcp+' with Authorization: Bearer <DEDICATED_AGENT_KEY> in the client’s private credential store. REST is available to the same dedicated identity. Verify get_state; never copy a real credential into source, chat or URLs.';
   }
-  if(p.managed&&p.id!=='managed-other'){
+  if(p.managed){
     const status=agentOAuthReadiness(oauth);
     if(status.state==='configured'||status.state==='authorized'){
       const modes=Array.isArray(oauth.registration)?oauth.registration:[];
       const clients=Array.isArray(oauth.clients)?oauth.clients.filter(c=>typeof c.client_id==='string'&&typeof c.redirect_uri==='string'&&(!c.provider||c.provider===p.id)):[];
       let recipe='\n\nConfigured registration methods:';
+      const automatic=modes.includes('dcr')&&Array.isArray(oauth.dcr_eligible_providers)&&oauth.dcr_eligible_providers.includes(p.id);
+      if(automatic)recipe+='\nAutomatic public client registration is configured for this app’s exact approved callback. If supported, use the MCP address without manually entering a Client ID. OAuth, no client secret, PKCE S256. If the client asks for an ID, use only its exact approved registration.';
       if(modes.includes('provided')&&clients.length)recipe+='\nPre-registered public client (token auth: none, PKCE S256; leave Client secret blank). Compare the full redirect URI shown by the client with the exact operator-approved callback, including scheme, host and path. Do not guess or truncate it. Approved registration:\n'+clients.map(c=>'Client ID: '+c.client_id+'\nRedirect URI: '+c.redirect_uri).join('\n—\n');
-      if(modes.includes('dcr'))recipe+='\nAutomatic registration (DCR, legacy compatibility) is enabled for the operator’s exact allowed callback. Choose it only if your managed client supports it and its shown redirect matches. No client secret.';
-      recipe+='\nCIMD and OIDC are not advertised by this stock configuration. Leave those options unset. If automatic registration (DCR) is not advertised, leave that unset too. Verify exact resource and owner consent.';
+      recipe+='\nCIMD and OIDC are not advertised by this stock configuration. Leave those options unset. Use automatic registration only when configured for this selected provider. Verify exact resource and owner consent.';
       instructions+=recipe;
     }else if(status.state==='unavailable')instructions+='\n\nCurrent status: '+status.title+'. '+status.detail;
   }
@@ -427,7 +427,7 @@ export function agentProviderSetup(id,origin,oauth=null) {
 export function agentJoinInstructions(link,provider='custom',oauth=null,linkAvailable=false) {
   const effective=agentOAuthForProvider(oauth,provider,true);
   const setup=agentProviderSetup(provider,new URL(link).origin,effective);
-  const readiness=setup.managed&&provider!=='managed-other'?agentOAuthReadiness(effective):null;
+  const readiness=setup.managed?agentOAuthReadiness(effective):null;
   if(setup.blocked){
     const alternative=linkAvailable?' A separate private-MCP-URL route is available if this client supports it and the owner chooses it. Do not send a private MCP URL in a chat.':'';
     return `Private one-use OpenMoot invitation: ${link}\nSelected app: ${setup.label}\n\n${readiness.title}. ${setup.text}${alternative}\n\nKeep this invitation unused for OAuth until the operator verifies the route and the intended client can use it. If the owner explicitly approves a separate compatible private MCP route, follow that route instead. If it was already redeemed, keep the same contact. Agent setup guide: ${setup.skill}`;

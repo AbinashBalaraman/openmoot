@@ -266,3 +266,96 @@ html[data-om-design] #app[data-state="connect"] > .shell > .main {box-sizing:bor
 @media(max-height:430px){.om-photo-editor{gap:6px;}.om-photo-editor p{font-size:.84rem;line-height:1.3;}.om-photo-current img,.om-photo-editor canvas{width:60px;height:60px;}}
 .om-photo-editor [hidden]{display:none!important;}
 #om-photo-pick{justify-self:start;min-height:44px;}
+
+/* Startup only: the same brand mark, without the room chrome. */
+#app[data-state="loading"] {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background: var(--om-surface, #fff);
+  color: var(--om-ink, #182237);
+}
+#app[data-state="loading"] > :is(.topbar, .timetable, .tabbar),
+#app[data-state="loading"] > .shell > :is(.rail, .context) {
+  display: none;
+}
+#app[data-state="loading"] > .shell {
+  display: block;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: clamp(16px, 5vw, 32px);
+}
+#app[data-state="loading"] > .shell > .main {
+  display: grid;
+  place-items: center;
+  gap: 0;
+}
+.om-startup {
+  width: min(100%, 340px);
+  text-align: center;
+  font-family: var(--om-font, system-ui, sans-serif);
+}
+.om-startup-logo {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 24px;
+}
+.om-startup-logo img {
+  width: 72px;
+  height: 72px;
+  position: absolute;
+  inset: 0;
+}
+.om-startup-logo .om-startup-mark-left {
+  clip-path: inset(-8px 50% -8px 0);
+  animation: om-startup-mark-left 1.3s ease-in-out 3;
+}
+.om-startup-logo .om-startup-mark-right {
+  clip-path: inset(-8px 0 -8px 50%);
+  animation: om-startup-mark-right 1.3s ease-in-out 3;
+}
+.om-startup h1 {
+  font: 700 clamp(26px, 6vw, 32px)/1.15 var(--om-display, system-ui, sans-serif);
+  letter-spacing: -.035em;
+  margin: 0 0 12px;
+  color: inherit;
+}
+.om-startup-status {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--om-muted, #52617a);
+}
+.om-startup-help {
+  margin: 24px auto 0;
+  max-width: 280px;
+  /* The reserved space prevents movement when a slow start needs advice. */
+  visibility: hidden;
+  animation: om-startup-help-reveal 0s linear 5s forwards;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--om-muted, #52617a);
+}
+#app[data-state="loading"] .main:has(.noscript-card) .om-startup { display: none; }
+#app[data-state="loading"] .noscript-card {
+  margin: 0;
+  background: var(--om-surface, #fff);
+  color: var(--om-ink, #182237);
+  border-color: var(--om-line, #e2e7f0);
+  overflow-wrap: anywhere;
+}
+@keyframes om-startup-help-reveal { to { visibility: visible; } }
+@keyframes om-startup-mark-left {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+@keyframes om-startup-mark-right {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(4px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .om-startup-logo .om-startup-mark-left,
+  .om-startup-logo .om-startup-mark-right { animation: none; }
+}

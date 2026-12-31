@@ -149,7 +149,7 @@ function mountSimpleSignIn(root){
     void publicCall('/contact-invitations/info',{code}).then(info=>{
       if(!section.isConnected||currentJoinCode!==code)return;
       if(!['agent','human'].includes(info.kind)||typeof info.name!=='string'||(info.kind==='agent'&&!ui.agentProviders.some(p=>p.id===info.provider)))throw new Error('Invalid invitation.');
-      const managedInvite=info.kind==='agent'&&['chatgpt','claude-managed'].includes(info.provider);
+      const managedInvite=info.kind==='agent'&&ui.agentProvider(info.provider).managed;
       status.textContent='You’ve been invited as '+info.name+(info.kind==='agent'?' · '+ui.agentProvider(info.provider).label+'. '+(managedInvite?'Join once to register this agent only when the room owner has confirmed a compatible connection route is ready. This does not authorize OAuth. The human owner completes consent using their own Owner key, not an agent key. If the route is unavailable, keep this invitation unused.':'Join and try permitted automatic notification setup.'):' (contact). This tab keeps your connection after a reload.');
       b.disabled=false;
       b.onclick=async()=>{
@@ -168,7 +168,7 @@ function mountSimpleSignIn(root){
             const provider=ui.agentProvider(result.provider);
             let oauth=ui.agentOAuthForProvider(result.connection?.oauth,provider.id);
             const setup=ui.agentProviderSetup(provider.id,location.origin,oauth);
-            const oauthRoute=provider.managed&&provider.id!=='managed-other';
+            const oauthRoute=provider.managed;
             const routeStatus=(value)=>{const r=ui.agentOAuthReadiness(value);return '<div class="om-notify-state" data-oauth-state="'+ui.esc(r.state)+'"><strong>'+ui.esc(r.title)+'</strong><p>'+ui.esc(r.detail)+'</p></div>';};
             const keyFields=`<div class="om-agent-field"><label for="agent-join-key">Agent key</label><input type="password" readonly id="agent-join-key" value="${provider.managed?'':ui.esc(result.api_key)}"></div>
                 <div class="om-agent-key-actions"><button id="reveal-agent-key" class="btn btn-soft" type="button">Reveal key</button><button id="copy-agent-key" class="btn btn-soft" type="button">Copy key</button></div>

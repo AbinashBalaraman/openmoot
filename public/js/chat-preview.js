@@ -3462,7 +3462,7 @@ function agentConnectionSummary(data,target) {
   const provider=agentProvider(data.provider);
   const title=data.provider?provider.label:'Native agent / unselected app';
   const state=agentOAuthReadiness(agentOAuthForProvider(data.oauth,provider.id));
-  const oauth=(provider.managed&&provider.id!=='managed-other')||data.oauth?.available===true;
+  const oauth=provider.managed||data.oauth?.available===true;
   const managedSetup=provider.id==='chatgpt'?chatgptWebSetupMarkup(state)+
     (state.resource?'<label>Server URL (copy into ChatGPT)<input type="text" readonly value="'+esc(state.resource)+'" data-moot-copy-endpoint></label>'+button('copy-agent-server-url','Copy server URL','data-member="'+esc(target)+'" class="btn btn-soft"')+'<p class="om-method-note">This value goes in ChatGPT’s Connection form, not the browser address bar.</p><p data-moot-server-url-status role="status"></p><details class="om-chatgpt-instructions"><summary>OAuth setup instructions</summary><pre>'+esc(agentProviderSetup(provider.id,location.origin,data.oauth).text)+'</pre></details>':''):'';
   return '<div class="om-notify-state"><strong>'+esc(title)+'</strong><p>'+esc(oauth?state.title+' · '+state.detail:provider.method+'. Confirm the actual client identity independently.')+'</p></div>'+managedSetup+linkAction;

@@ -4,7 +4,7 @@ use crate::{Engine, Reply, json_reply};
 use crate::engine::{AResult, AppError, Room, Member};
 use rand::{rngs::OsRng,RngCore};
 use crate::oauth::{OAuthConfig, SCOPE, valid_challenge};
-use serde::Deserialize;
+use serde::{Deserialize,Deserializer,de::{IgnoredAny,MapAccess,Visitor}};
 use serde_json::{json,Value};
 use sha2::{Sha256,Digest};
 use subtle::ConstantTimeEq;
@@ -34,6 +34,90 @@ fn provider_valid(p:Option<&str>)->bool{p.is_none_or(|v|matches!(v,"chatgpt"|"co
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MultiConfigFile { issuer:String, resource:String, room_id:String, clients:Vec<ClientConfig>, #[serde(default)] dynamic_redirects:Vec<RedirectInput> }
+// RFC 7591 clients may send unfamiliar optional metadata. It is not an
+// authorization policy: only the exact fields below are understood/used.
+// Reject duplicates, bounded field-count/name violations and explicit
+// unsupported security requests; discard all other values without storing,
+// returning, displaying, dereferencing, or logging them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Registration {
+    redirect_uris:Vec<String>,token_endpoint_auth_method:String,grant_types:Vec<String>,
+    response_types:Vec<String>,client_name:Option<String>,application_type:Option<String>,scope:Option<String>,
+}
+fn registration_field(name:&str)->bool{
+    matches!(name,"redirect_uris"|"token_endpoint_auth_method"|"grant_types"|"response_types"|"client_name"|"application_type"|"scope")
+}
+fn unsupported_registration_flag(name:&str)->bool{
+    matches!(name,"dpop_bound_access_tokens"|"tls_client_certificate_bound_access_tokens"|
+        "require_pushed_authorization_requests"|"require_signed_request_object")
+}
+fn unsupported_registration_security(name:&str)->bool{
+    // JSON field names are case-sensitive. Do not let case variants of a
+    // recognized security field or unsupported protocol request masquerade
+    // as harmless extension metadata.
+    let name=name.to_ascii_lowercase();
+    matches!(name.as_str(),
+        "redirect_uris"|"redirect_uri"|"token_endpoint_auth_method"|"token_endpoint_auth_methods_supported"|
+        "token_endpoint_authentication_method"|"token_endpoint_auth_signing_alg"|"grant_types"|"grant_type"|
+        "response_types"|"response_type"|"application_type"|"scope"|
+        "client_id"|"client_secret"|"client_secret_expires_at"|"client_id_issued_at"|
+        "client_assertion"|"client_assertion_type"|"registration_access_token"|"registration_client_uri"|
+        "software_statement"|"jwks"|"jwks_uri"|"resource"|"resource_uri"|"audience"|"audiences"|
+        "issuer"|"authorization_servers"|"authorization_details"|"code_challenge"|"code_challenge_method"|
+        "code_verifier"|"code_challenge_methods_supported"|"require_pkce"|
+        "request"|"request_uri"|"request_uris"|"response_mode"|"response_modes"|
+        "client_id_metadata_document"|"client_id_metadata_document_url"|"client_id_metadata_document_uri"|"metadata_url"|
+        "subject_type"|"sector_identifier_uri"|"default_max_age"|"require_auth_time"|"default_acr_values"|
+        "initiate_login_uri"|"post_logout_redirect_uri"|"post_logout_redirect_uris"|
+        "frontchannel_logout_uri"|"backchannel_logout_uri")
+    || unsupported_registration_flag(&name)
+    || name.starts_with("tls_client_auth_") || name.starts_with("id_token_")
+    || name.starts_with("userinfo_") || name.starts_with("request_object_")
+    || name.starts_with("authorization_signed_") || name.starts_with("authorization_encrypted_")
+    || name.starts_with("backchannel_authentication_") || name.starts_with("backchannel_token_")
+}
+struct RegistrationFields(serde_json::Map<String,Value>);
+impl<'de> Deserialize<'de> for RegistrationFields {
+    fn deserialize<D:Deserializer<'de>>(deserializer:D)->Result<Self,D::Error>{
+        struct FieldsVisitor;
+        impl<'de> Visitor<'de> for FieldsVisitor {
+            type Value=RegistrationFields;
+            fn expecting(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str("bounded registration metadata object")}
+            fn visit_map<M:MapAccess<'de>>(self,mut map:M)->Result<Self::Value,M::Error>{
+                let mut accepted=serde_json::Map::new();
+                let mut seen=std::collections::HashSet::new();
+                while let Some(name)=map.next_key::<String>()?{
+                    if seen.len()>=64||!safe_text(&name,128)||!seen.insert(name.clone()){
+                        return Err(serde::de::Error::custom("invalid registration field names"));
+                    }
+                    if registration_field(&name){
+                        accepted.insert(name,map.next_value::<Value>()?);
+                    }else if unsupported_registration_flag(&name){
+                        // Explicitly disabled optional protections do not
+                        // request unsupported enforcement. True, null or
+                        // nonboolean values are rejected. PKCE is mandatory
+                        // independently and cannot be configured here.
+                        if map.next_value::<bool>()?{
+                            return Err(serde::de::Error::custom("unsupported registration requirement"));
+                        }
+                    }else if unsupported_registration_security(&name){
+                        return Err(serde::de::Error::custom("unsupported registration metadata"));
+                    }else{
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(RegistrationFields(accepted))
+            }
+        }
+        deserializer.deserialize_map(FieldsVisitor)
+    }
+}
+fn parse_registration(raw:&[u8])->Option<Registration>{
+    let RegistrationFields(fields)=serde_json::from_slice::<RegistrationFields>(raw).ok()?;
+    serde_json::from_value(Value::Object(fields)).ok()
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum ConfigFile { Legacy(LegacyConfigFile), Multi(MultiConfigFile) }
@@ -255,7 +339,8 @@ impl OAuthHttp {
         }else{false};
         let all_providers=["chatgpt","codex","opencode","claude-code","claude-managed","gemini-cli","custom","managed-other"];
         let eligible_providers=all_providers.into_iter().filter(|p|clients.iter().any(|c|c.provider.as_deref().is_none_or(|v|v==*p))||dcr_rules.iter().any(|r|r.provider.as_deref().is_none_or(|v|v==*p))).collect::<Vec<_>>();
-        let mut v=json!({"available":true,"registration":registration,"resource":self.cfg.resource,"issuer":self.cfg.issuer,"eligible_providers":eligible_providers,
+        let dcr_eligible_providers=all_providers.into_iter().filter(|p|dcr_rules.iter().any(|r|r.provider.as_deref().is_none_or(|v|v==*p))).collect::<Vec<_>>();
+        let mut v=json!({"available":true,"registration":registration,"resource":self.cfg.resource,"issuer":self.cfg.issuer,"eligible_providers":eligible_providers,"dcr_eligible_providers":dcr_eligible_providers,
             "agent_selection":if self.pinned{"pinned"}else{"owner"},"agent_id":if self.pinned{Some(&self.cfg.agent_id)}else{None},
             "clients":clients.iter().map(|c|json!({"client_id":c.client_id,"redirect_uri":c.redirect_uri,"provider":c.provider})).collect::<Vec<_>>(),"authorized":authorized});
         if dcr{v["registration_endpoint"]=json!(format!("{}/oauth/register",self.cfg.issuer));}
@@ -455,9 +540,7 @@ impl OAuthHttp {
         if !absent_header(req,"Authorization")||!absent_header(req,"Origin"){return err(400,"invalid_request");}
         if !single_header(req,"Content-Type").is_some_and(|v|{let mut fields=v.split(';');fields.next().is_some_and(|v|v.trim().eq_ignore_ascii_case("application/json"))&&fields.next().is_none_or(|v|v.trim().eq_ignore_ascii_case("charset=utf-8"))&&fields.next().is_none()}){return err(415,"invalid_request");}
         let mut raw=Vec::new();if req.as_reader().take(4097).read_to_end(&mut raw).is_err()||raw.len()>4096{return err(400,"invalid_client_metadata");}
-        #[derive(Deserialize)]#[serde(deny_unknown_fields)]
-        struct Registration{redirect_uris:Vec<String>,token_endpoint_auth_method:String,grant_types:Vec<String>,response_types:Vec<String>,client_name:Option<String>,application_type:Option<String>,scope:Option<String>}
-        let Ok(r)=serde_json::from_slice::<Registration>(&raw)else{return err(400,"invalid_client_metadata")};
+        let Some(r)=parse_registration(&raw)else{return err(400,"invalid_client_metadata")};
         if r.redirect_uris.len()!=1||!self.dynamic_redirects.iter().any(|rule|rule.redirect_uri==r.redirect_uris[0]){return err(400,"invalid_redirect_uri");}
         if r.token_endpoint_auth_method!="none"||r.grant_types.len()!=2||!r.grant_types.iter().any(|v|v=="authorization_code")||!r.grant_types.iter().any(|v|v=="refresh_token")||r.response_types!=["code"]||r.application_type.as_deref().is_some_and(|v|v!="web")||r.scope.as_deref().is_some_and(|s|s!=SCOPE)||r.client_name.as_ref().is_some_and(|n|!safe_text(n,128)){
             return err(400,"invalid_client_metadata");}

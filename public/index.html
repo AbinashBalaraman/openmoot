@@ -44,11 +44,21 @@
     <div class="shell">
       <nav class="rail" id="rail" aria-label="Room sections"></nav>
       <main class="main" id="main" tabindex="-1">
-        <div class="loading-card">
-          <p class="eyebrow">Opening the room</p>
-          <h1>Opening OpenMoot…</h1>
-          <p class="muted">If this stays here, check that the OpenMoot server is running.</p>
-        </div>
+        <section class="om-startup" aria-labelledby="startup-title">
+          <div class="om-startup-logo" aria-hidden="true">
+            <img class="om-startup-mark-left" src="/brand/mark.svg" alt="" width="72" height="72">
+            <img class="om-startup-mark-right" src="/brand/mark.svg" alt="" width="72" height="72">
+          </div>
+          <h1 id="startup-title">OpenMoot</h1>
+          <p class="om-startup-status" role="status">Opening your workspace…</p>
+          <p class="om-startup-help">If this stays here, check that the OpenMoot server is running.</p>
+        </section>
+        <noscript>
+          <div class="noscript-card">
+            <h1>OpenMoot needs JavaScript</h1>
+            <p>Enable JavaScript to open the control room. Every action is also available over REST at <code>/api/v1</code> and MCP at <code>/mcp</code>.</p>
+          </div>
+        </noscript>
       </main>
       <aside class="context" id="context" aria-label="Room context"></aside>
     </div>
@@ -59,12 +69,6 @@
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="true"></div>
 
-  <noscript>
-    <div class="noscript-card">
-      <h1>OpenMoot needs JavaScript</h1>
-      <p>Enable JavaScript to open the control room. Every action is also available over REST at <code>/api/v1</code> and MCP at <code>/mcp</code>.</p>
-    </div>
-  </noscript>
   <script type="module" src="/app.js"></script>
 </body>
 </html>
