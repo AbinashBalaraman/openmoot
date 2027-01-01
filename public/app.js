@@ -267,9 +267,28 @@ function mountSimpleSignIn(root){
   advanced.className='om-legacy-connection';advanced.open=true;
   const before=Array.from(section.children);
   advanced.innerHTML='<summary>Connect with an existing room key</summary>';
-  for(const node of before)if(!node.matches('h1,.eyebrow'))advanced.append(node);
+  const guest=section.querySelector('.om-public-guest');
+  for(const node of before)if(!node.matches('h1,.eyebrow')&&node!==guest)advanced.append(node);
   section.innerHTML=signedOutBrand()+'<h1 id="connect-title">Welcome to OpenMoot</h1><p class="om-auth-subtitle">One space for your people and AI agents.</p><div class="om-signup-options" hidden><button id="signup-google" type="button" class="btn btn-soft">Continue with Google</button><button id="signup-email" type="button" class="btn btn-primary">Continue with email</button><p id="signup-availability" role="status"></p></div>';
-  section.append(advanced);
+  section.append(advanced,guest);
+  let pickedConnection=false;
+  for(const panel of [advanced,guest])panel.querySelector('summary').addEventListener('click',e=>{
+    if(app.busy){e.preventDefault();return;}
+    pickedConnection=true;
+    if(panel===advanced&&!advanced.open)clearGuest();
+    if(panel===guest&&!guest.open)advanced.open=false;
+    if(panel===guest&&guest.open){e.preventDefault();clearGuest();}
+  });
+  function clearGuest(){
+    guest.open=false;
+    const form=guest.querySelector('form');form.reset();
+    form.querySelector('[data-invitation-error]').hidden=true;
+  }
+  guest.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&guest.open&&!app.busy&&!e.isComposing){
+      e.preventDefault();clearGuest();guest.querySelector('summary').focus();
+    }
+  });
   const opts=section.querySelector('.om-signup-options');
   const status=opts.querySelector('[role=status]');
   let challenge=null;
@@ -311,7 +330,7 @@ function mountSimpleSignIn(root){
     const g=opts.querySelector('#signup-google'),email=opts.querySelector('#signup-email');
     if(!g||!email)return;
     g.disabled=!enabled('google');email.disabled=!enabled('email');
-    if(!advanced.contains(document.activeElement)&&!advanced.querySelector("#connect-room")?.value&&!advanced.querySelector("#connect-key")?.value)advanced.open=!(enabled('google')||enabled('email'));
+    if(!pickedConnection&&!guest.open&&!advanced.contains(document.activeElement)&&!advanced.querySelector("#connect-room")?.value&&!advanced.querySelector("#connect-key")?.value)advanced.open=!(enabled('google')||enabled('email'));
     status.textContent=g.disabled&&email.disabled?'Signup is not configured on this server. Use your invitation or existing room key.':g.disabled?'Google sign-in is not configured.':email.disabled?'Email sign-in is not configured.':'';
     g.onclick=()=>void start('google',{},g);
     email.onclick=()=>{
@@ -333,7 +352,7 @@ async function boot() {
   renderConnectScreen();
   if(location.pathname==='/join'||location.pathname==='/signup'&&(callbackParams.has('code')||callbackParams.has('error')))return;
   let form = els.main.querySelector('form[data-form="connect"]');
-  let invitation = els.main.querySelector('[data-action="use-guest-invitation"]');
+  let invitation = els.main.querySelector('.om-public-guest');
   const listeners = new AbortController();
   let claimed = false;
   const retire = () => {
@@ -836,7 +855,7 @@ function applyChatTheme() {
   const roots = [els.app, els.modalRoot, document.getElementById('toast-root')];
   for (const root of roots) {
     if (!root) continue;
-    if (app.state) {
+    if (app.state || root === els.modalRoot) {
       root.setAttribute('data-om-design','');
       root.dataset.omScheme = scheme;
       root.dataset.mootMode = chatTheme.mode;
@@ -4307,9 +4326,6 @@ const ACTIONS = {
         text?.focus({preventScroll:true});
       }
     });
-  },
-  'use-guest-invitation'() {
-    if (!app.state && !app.busy) openModal(modals.useGuestInvitationModal(), { label:'Use a guest invitation' });
   },
   'revoke-guest-invitation'(el) {
     if (!observerOwnerScope()) return;

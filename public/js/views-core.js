@@ -589,7 +589,7 @@ export function renderConnect() {
     (app.connectError ? `<div class="auth-msg" role="alert">${esc(app.connectError)}</div>` : '') +
     `<button class="btn btn-primary" type="submit">Open the room</button>` +
     `</form>` +
-    `<button type="button" class="btn btn-ghost" data-action="use-guest-invitation">Use a guest invitation</button>` +
+    `<details class="om-public-guest"><summary>Use a guest invitation</summary><p>Enter the room code and one-use invitation code from your room owner. Access is not remembered on this browser.</p><form class="stack" data-form="accept-guest-invitation"><div class="field"><label for="accept-invitation-room">Room code</label><input id="accept-invitation-room" name="room" maxlength="64" autocapitalize="none" spellcheck="false" autocomplete="off" required></div><div class="field"><label for="accept-invitation-code">Invitation code</label><input id="accept-invitation-code" name="code" type="password" maxlength="80" autocomplete="off" required></div><p class="small" role="alert" data-invitation-error hidden></p><button class="btn btn-primary" type="submit">Accept invitation</button></form></details>` +
     `<p class="small">Private mode is the default. To try a temporary sample room on this computer, start OpenMoot with <code>--demo</code> instead. Demo rooms are separate from private rooms.</p>` +
     `</section>`
   );

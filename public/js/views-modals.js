@@ -903,17 +903,6 @@ export function guestInvitationReceipt(result, room, address) {
     '<button type="button" class="btn btn-dark" data-action="guest-invitations">Back to invitations</button></div>';
 }
 
-export function useGuestInvitationModal() {
-  return head('Use a guest invitation', 'Private room') +
-    '<p>Enter the room code and one-use invitation code from your room owner. Access is not remembered on this browser.</p>' +
-    '<form class="stack" data-form="accept-guest-invitation"><div class="field"><label for="accept-invitation-room">Room code</label>' +
-    '<input id="accept-invitation-room" name="room" maxlength="64" autocapitalize="none" spellcheck="false" autocomplete="off" required></div>' +
-    '<div class="field"><label for="accept-invitation-code">Invitation code</label>' +
-    '<input id="accept-invitation-code" name="code" type="password" maxlength="80" autocomplete="off" required></div>' +
-    '<p class="small" role="alert" data-invitation-error hidden></p>' +
-    '<button class="btn btn-primary" type="submit">Accept invitation</button></form>';
-}
-
 export function guestInvitationRecovery(room, key) {
   return head('Invitation accepted, but the room did not open', 'Copy this key before closing') +
     '<p>The invitation code was already used. Use this new guest API key on the normal connection screen to try again. OpenMoot has not saved it to the browser.</p>' +

@@ -948,3 +948,13 @@ html[data-om-design] #app[data-thread-shell="1"] .moot-log .msg:has(button.moot-
 #moot-mentioned-detail p{overflow-wrap:anywhere;}
 #moot-mentioned-check[hidden],#moot-mentioned-detail[hidden]{display:none!important;}
 #moot-mentioned-check{min-height:44px;}
+
+
+/* Signed-out invitation disclosure, with the same palette as room-key login. */
+html[data-om-design] #app[data-state="connect"] .om-public-guest {margin-top:16px;border-top:1px solid var(--om-line);padding-top:12px;min-width:0;}
+html[data-om-design] #app[data-state="connect"] .om-public-guest > summary {cursor:pointer;color:var(--om-accent-text);background:var(--om-subtle);border:1px solid var(--om-line);border-radius:12px;padding:12px;min-height:48px;font-weight:650;box-sizing:border-box;}
+html[data-om-design] #app[data-state="connect"] .om-public-guest > summary:focus-visible {outline:2px solid var(--om-focus);outline-offset:2px;}
+html[data-om-design] #app[data-state="connect"] .om-public-guest :is(input,button) {width:100%;min-width:0;min-height:48px;box-sizing:border-box;}
+html[data-om-design] #app[data-state="connect"] .om-public-guest label {font-size:.875rem;letter-spacing:0;}
+#modal-root[data-om-design] .modal:has(#invite-recovery-guest-key) .key-reveal {background:var(--om-subtle);border-color:var(--om-line);}
+#modal-root[data-om-design] .modal:has(#invite-recovery-guest-key) .key-reveal code {color:var(--om-accent-text);}
