@@ -958,3 +958,73 @@ html[data-om-design] #app[data-state="connect"] .om-public-guest :is(input,butto
 html[data-om-design] #app[data-state="connect"] .om-public-guest label {font-size:.875rem;letter-spacing:0;}
 #modal-root[data-om-design] .modal:has(#invite-recovery-guest-key) .key-reveal {background:var(--om-subtle);border-color:var(--om-line);}
 #modal-root[data-om-design] .modal:has(#invite-recovery-guest-key) .key-reveal code {color:var(--om-accent-text);}
+
+/* Structured native actions, not a second message; preserve exact action semantics. */
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-actions{grid-template-columns:minmax(0,1fr);gap:2px;align-items:stretch}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-action:not(.msg-action--emoji){width:100%;display:flex;justify-content:flex-start;align-items:center;text-align:start;gap:11px;padding:8px 12px;min-height:44px;font:550 .9rem/1.3 var(--om-font);border-radius:11px!important;color:var(--om-ink);background:transparent;overflow-wrap:anywhere;box-sizing:border-box}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-action:not(.msg-action--emoji) svg{width:18px;height:18px;flex:0 0 18px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-action[data-action="delete-msg"]{color:var(--om-danger);border-top:1px solid var(--om-line);border-radius:8px!important}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-action:not(.msg-action--emoji):hover{background:var(--om-selected)}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-action:focus-visible{outline:2px solid var(--om-focus);outline-offset:-2px}
+.moot-action-heading{font:650 .75rem/1.3 var(--om-font);letter-spacing:.025em;color:var(--om-muted);padding:10px 12px 8px;border-bottom:1px solid var(--om-line)}
+@supports selector(:popover-open){
+ html[data-om-design] #app[data-thread-shell="1"] .moot-log .msg:has(.moot-message-menu[open] .msg-actions[popover]){min-inline-size:0}
+ html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-actions[popover]:not(:popover-open){display:none!important}
+ html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-actions[popover]:popover-open{position:fixed;inset:auto;top:var(--om-menu-y,12px);left:var(--om-menu-x,12px);margin:0;width:min(280px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:min(480px,calc(100dvh - 24px));overflow:auto;overscroll-behavior:contain;display:grid;grid-template-columns:minmax(0,1fr);gap:2px;padding:6px;border:1px solid var(--om-line);border-radius:18px;background:var(--om-surface);color:var(--om-ink);box-shadow:0 14px 40px rgba(0,0,0,.24);visibility:visible;opacity:1;animation:om-action-in .14s cubic-bezier(.2,.8,.2,1) both;z-index:1000;box-sizing:border-box}
+ html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-actions[popover]::backdrop{background:transparent;pointer-events:none}
+ html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .react-menu[open]{grid-column:auto}
+ @media(max-width:899px){html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-actions[popover]:popover-open{inset:auto 10px max(10px,env(safe-area-inset-bottom)) 10px;top:auto;left:10px;width:auto;max-width:none;max-height:min(72dvh,520px);border-radius:22px;padding:8px;animation:om-sheet-in .18s cubic-bezier(.2,.8,.2,1) both}
+ html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-actions[popover]::backdrop{background:rgba(0,0,0,.14)}}
+ @keyframes om-action-in{from{opacity:0;transform:translateY(-3px) scale(.98)}to{opacity:1;transform:none}}
+ @keyframes om-sheet-in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+ @media(prefers-reduced-motion:reduce){html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-actions[popover]:popover-open{animation:none!important;transform:none!important}}
+}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .msg.msg--jump-highlight .om-bubble-content{outline:2px solid var(--om-accent-text);outline-offset:3px;box-shadow:0 0 0 5px color-mix(in srgb,var(--om-accent) 20%,transparent)}
+/* Chat-scoped dialog polish; native file chooser and image viewer stay intact. */
+#modal-root[data-moot-mode] .modal:has(>.moot-dialog-head):not(:has(.moot-image-toolbar)){width:min(440px,100%);max-height:min(86dvh,720px);padding:16px;border:1px solid var(--moot-line);border-radius:20px;box-shadow:0 12px 36px #0004;overscroll-behavior:contain;animation:moot-popup-in .16s cubic-bezier(.2,.8,.2,1) both}
+#modal-root[data-moot-mode] .moot-dialog-head{position:sticky;top:-16px;z-index:2;background:var(--moot-surface);margin:-16px -16px 10px;padding:12px 16px 8px;gap:12px;border-bottom:1px solid var(--moot-line)}
+#modal-root[data-moot-mode] .moot-dialog-head h2{font-size:clamp(17px,4.7vw,20px);line-height:1.28;overflow-wrap:anywhere;min-width:0;margin:0}
+html[data-om-design] #modal-root .moot-dialog-head button[data-action=close-modal]{min-height:44px;min-width:58px;flex:none;color:var(--moot-ink);background:var(--moot-out);border:1px solid var(--moot-line);box-shadow:none;padding:6px 12px;font-weight:650}
+#modal-root[data-moot-mode] .moot-quick-menu{gap:0;border-top:1px solid var(--moot-line);border-bottom:1px solid var(--moot-line)}
+html[data-om-design] #modal-root[data-moot-mode] .moot-modal .moot-quick-menu button{min-height:44px;border:0;border-bottom:1px solid var(--moot-line);padding:8px 10px;border-radius:8px!important;background:transparent;color:var(--moot-ink);font-weight:550;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:start}
+#modal-root[data-moot-mode] .moot-modal .moot-quick-menu button:last-child{border-bottom:0}
+#modal-root[data-moot-mode] .moot-modal .moot-quick-menu button:hover:not(:disabled){background:var(--moot-out)}
+#modal-root[data-moot-mode] #moot-search-form:not(:has(#moot-global-submit)){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;margin-bottom:10px}
+#modal-root[data-moot-mode] #moot-search-form:not(:has(#moot-global-submit)) label{grid-column:1/-1;color:var(--moot-muted)}
+#modal-root[data-moot-mode] #moot-search-form:not(:has(#moot-global-submit)) input{width:100%;min-width:0;margin:0}
+html[data-om-design] #modal-root[data-moot-mode] #moot-search-form:not(:has(#moot-global-submit)) button[type=submit]{color:var(--om-on-accent);background:var(--om-accent);min-height:44px;padding:0 15px;font-weight:650;border:1px solid var(--om-accent)}
+html[data-om-design] #modal-root[data-moot-mode] #moot-search-form:not(:has(#moot-global-submit)) button[type=submit]:hover:not(:disabled){color:var(--om-on-accent);background:var(--om-accent-hover)}
+@media(max-width:899px){#modal-root[data-moot-mode] .modal-backdrop:has(>.modal>.moot-dialog-head):not(:has(.moot-image-toolbar)){align-items:flex-end;padding:10px 10px max(10px,env(safe-area-inset-bottom))}#modal-root[data-moot-mode] .modal:has(>.moot-dialog-head):not(:has(.moot-image-toolbar)){max-height:min(84dvh,700px);border-radius:22px;animation:moot-popup-sheet .18s cubic-bezier(.2,.8,.2,1) both}}
+@keyframes moot-popup-in{from{opacity:0;transform:translateY(4px) scale(.99)}to{opacity:1;transform:none}}
+@keyframes moot-popup-sheet{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){#modal-root[data-moot-mode] .modal:has(>.moot-dialog-head){animation:none!important;transform:none!important}}
+/* Most-used choices are immediately available; remaining supported choices stay in the disclosure. */
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-quick-reactions{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px;padding:4px 4px 6px;border-bottom:1px solid var(--om-line)}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-quick-reactions .msg-action--emoji{flex:1 0 44px;min-inline-size:44px;min-block-size:44px;padding:4px;font-size:1.3rem;line-height:1;border-radius:12px!important;border:1px solid transparent;background:transparent;color:var(--om-ink);display:grid;place-items:center}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-quick-reactions .msg-action--emoji[aria-pressed="true"]{background:var(--om-selected);border-color:var(--om-accent)}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-quick-reactions .msg-action--emoji:hover{background:var(--om-selected)}
+
+/* A compact contextual popover, anchored to the selected message. */
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-context-menu{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-context-menu .moot-quick-reactions{grid-column:1/-1;flex-wrap:nowrap;padding:1px 0 4px}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-context-menu .moot-quick-reactions .msg-action--emoji{flex:1 1 44px;min-width:44px}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-context-menu>.msg-action,
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-context-menu>.moot-more-menu>summary{justify-content:center;gap:5px;padding:4px 3px;font-size:.8125rem;min-height:44px;white-space:nowrap}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-context-menu>.moot-more-menu{min-width:0}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-context-menu>.moot-more-menu[open]{grid-column:1/-1}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-context-menu>.moot-more-menu[open]>summary{justify-content:flex-start;padding-inline:10px;border-bottom:1px solid var(--om-line)}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-secondary-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;padding-top:3px}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-secondary-actions .react-menu[open]{grid-column:1/-1}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-secondary-actions .msg-action:not(.msg-action--emoji){padding:5px 7px;gap:6px;font-size:.8125rem;white-space:normal;min-height:44px}
+html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-secondary-actions .msg-action[data-action="delete-msg"]{border-top:0}
+@supports selector(:popover-open){
+ html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-actions[popover]:popover-open{
+  inset:auto;top:var(--om-menu-y,12px);left:var(--om-menu-x,12px);margin:0;
+  width:min(270px,calc(100vw - 16px));max-width:calc(100vw - 16px);
+  max-height:min(460px,var(--om-menu-available-height,calc(100dvh - 16px)));
+  border-radius:16px;padding:5px;scrollbar-width:thin;animation:om-action-in .14s cubic-bezier(.2,.8,.2,1) both
+ }
+ html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .moot-context-menu[popover]:popover-open{grid-template-columns:repeat(3,minmax(0,1fr))}
+ html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-actions[popover]::backdrop{background:transparent}
+}
+@media(prefers-reduced-motion:reduce){html[data-om-design] #app[data-thread-shell="1"] .moot-log .moot-message-menu .msg-actions[popover]:popover-open{animation:none!important;transform:none!important}}

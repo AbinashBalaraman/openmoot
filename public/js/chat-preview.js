@@ -1085,6 +1085,11 @@ function rememberScroll(v,t) {
   jump.hidden=!(navigator.onLine!==false&&(t.newer||!t.scroll.bottom&&t.newCount));
   jump.textContent=t.newCount ? t.newCount+' new messages ↓':'Jump to latest';
 }
+function markJumpHighlight(v,t,id){
+  if(!Number.isSafeInteger(id)||!t.messages.some(m=>m.id===id&&m.conversation===t.id&&!m.deleted_at))return;
+  const cue={id,until:performance.now()+2600};t.jumpHighlight=cue;
+  setTimeout(()=>{if(t.jumpHighlight!==cue)return;t.jumpHighlight=null;if(active(v,t))v.root.querySelector('.moot-log .msg--jump-highlight')?.classList.remove('msg--jump-highlight');},2600);
+}
 function paintLog(v,t,{jump='preserve',id}={}) {
   if (!active(v,t)) return;
   if(!t.peer)v.taskLinkStamp=linkedTaskStamp();
@@ -1134,6 +1139,8 @@ function paintLog(v,t,{jump='preserve',id}={}) {
   const wantedSet=new Set(wanted);
   for (const node of [...body.children]) if(!wantedSet.has(node)) node.remove();
   for(let i=0;i<wanted.length;i++) if(body.children[i]!==wanted[i]) body.insertBefore(wanted[i],body.children[i]||null);
+  const cue=t.jumpHighlight;
+  for(const node of body.children)node.classList.toggle('msg--jump-highlight',Boolean(cue&&cue.until>performance.now()&&node.dataset.msgId===String(cue.id)));
   if(focusedKey&&!focused.isConnected&&!app.modal) {
     const row=wanted.find(n=>n.dataset.key===focusedKey);
     const candidate=[...(row?.querySelectorAll('button,summary')||[])].find(node=>
@@ -1314,8 +1321,9 @@ async function reconcileVisible(v,t,controller){
   if(msgs.length)paintLog(v,t,{jump:wasBottom&&!t.newer?'latest':'forward'});
   else rememberScroll(v,t);
 }
-async function reload(v,t,around=null,older=false,reconcile=false,forward=false,quote=false,userInitiated=false) {
+async function reload(v,t,around=null,older=false,reconcile=false,forward=false,quote=false,userInitiated=false,highlightJump=false) {
   if((navigator.onLine===false&&!(userInitiated&&canTryLocalHistory()))||!active(v,t) || (reconcile && v.request) || (forward && v.request?.forward)) return;
+  const highlightRequested=Boolean(around&&(highlightJump||quote||t.initialSearchId===around));if(highlightRequested){t.jumpHighlight=null;v.root.querySelector('.moot-log .msg--jump-highlight')?.classList.remove('msg--jump-highlight');}
   v.request?.abort();
   const controller=new AbortController();
   controller.forward=forward;controller.reconcile=reconcile;
@@ -1381,6 +1389,7 @@ async function reload(v,t,around=null,older=false,reconcile=false,forward=false,
         if(focusId)toast('Earlier reading position unavailable. Showing nearby messages.');
       }
     }
+    if(highlightRequested&&focusId===around&&msgs.some(m=>m.id===around&&m.conversation===t.id&&!m.deleted_at))markJumpHighlight(v,t,around);
     paintLog(v,t,{jump:older?'older':forward?'forward':(around||t.scroll?'restore':'latest'),id:focusId});
     return true;
   } catch(e) {
@@ -2241,32 +2250,63 @@ function bindRoot(v){
   let gesture=null,suppressTap=null;
   const interactive='button,a,input,textarea,summary,details,select,label';
   const selectedText=()=>Boolean(getSelection()?.toString());
-  function closeMenus(except=null){
-    for(const menu of log.querySelectorAll('.moot-message-menu[open]'))if(menu!==except)menu.open=false;
+  let outsideDismiss=null;
+  const supportsPopover=p=>typeof p?.showPopover==='function'&&typeof p?.hidePopover==='function';
+  const popoverOpen=p=>supportsPopover(p)&&p.matches(':popover-open');
+  function closeMenu(menu){const panel=menu?.querySelector('.msg-actions');if(popoverOpen(panel))panel.hidePopover();if(menu){menu.open=false;for(const nested of menu.querySelectorAll('details[open]'))nested.open=false;}}
+  function closeMenus(except=null){for(const menu of log.querySelectorAll('.moot-message-menu[open]'))if(menu!==except)closeMenu(menu);}
+  function positionMenu(menu,panel){
+    if(!menu.isConnected||!menu.open||!popoverOpen(panel))return;
+    const anchor=menu.closest('.msg')?.querySelector('.om-bubble-content')||menu.querySelector('summary');if(!anchor)return;
+    const b=anchor.getBoundingClientRect(), l=log.getBoundingClientRect();
+    const w=document.documentElement.clientWidth, viewport=window.visualViewport;
+    const top=Math.max(8,l.top,(viewport?.offsetTop||0)+8);
+    const bottom=Math.min(window.innerHeight-8,l.bottom,(viewport?.offsetTop||0)+(viewport?.height||window.innerHeight)-8);
+    if(bottom<=top||b.bottom<=top||b.top>=bottom){closeMenu(menu);return;}
+    panel.style.setProperty('--om-menu-available-height',`${Math.max(1,bottom-top)}px`);
+    const pw=panel.offsetWidth,ph=panel.offsetHeight;
+    const outgoing=menu.closest('.msg')?.classList.contains('msg--you');
+    const x=Math.max(8,Math.min(w-pw-8,outgoing?b.right-pw:b.left));
+    const below=b.bottom+6,above=b.top-ph-6;
+    const y=below+ph<=bottom?below:above>=top?above:Math.max(top,Math.min(bottom-ph,below));
+    panel.style.setProperty('--om-menu-x',`${x}px`);
+    panel.style.setProperty('--om-menu-y',`${y}px`);
   }
+  function revealMenu(menu,{scroll=true}={}){requestAnimationFrame(()=>{
+    if(!menu?.open||!menu.isConnected)return;const panel=menu.querySelector('.msg-actions');if(!panel)return;
+    if(supportsPopover(panel)){
+      try{panel.setAttribute('popover','manual');if(!popoverOpen(panel))panel.showPopover();positionMenu(menu,panel);return;}catch{panel.removeAttribute('popover');}
+    }
+    if(scroll)panel.scrollIntoView({block:'nearest',inline:'nearest'});
+  });}
   function showMenu(row,{focus=false,toggle=false,scroll=true}={}){
     const menu=row?.querySelector('.moot-message-menu');
     if(!menu||!active(v,v.selected)||app.modal||selectedText())return false;
     const opening=!toggle||!menu.open;
     closeMenus(menu);
-    menu.open=opening;
+    if(opening)menu.open=true;else closeMenu(menu);
     if(focus)menu.querySelector('summary')?.focus({preventScroll:true});
-    if(opening&&scroll)revealMenu(menu);
+    if(opening)revealMenu(menu,{scroll});
     return true;
   }
-  function revealMenu(menu){requestAnimationFrame(()=>{
-    if(menu?.open&&menu.isConnected)menu.querySelector('.msg-actions')?.scrollIntoView({block:'nearest',inline:'nearest'});
-  });}
-  // Platform-generated click after a hold must never activate a newly
-  // revealed button, even if the expanded message shifted beneath the finger.
+  // Platform-generated click after a hold or outside dismissal must never
+  // activate a button beneath the pointer, including Send.
   root.addEventListener('click',e=>{
+    if(outsideDismiss&&performance.now()<outsideDismiss.until&&e.detail!==0){outsideDismiss=null;e.preventDefault();e.stopImmediatePropagation();return;}
     if(suppressTap&&performance.now()<suppressTap.until&&e.detail!==0&&
         (e.pointerType==='touch'||matchMedia('(hover: none)').matches)){
-      suppressTap=null;e.preventDefault();e.stopImmediatePropagation();
+      suppressTap=null;e.preventDefault();e.stopImmediatePropagation();return;
     }
+    const action=e.target.closest('.msg-actions button:not([disabled])');
+    if(action){const menu=action.closest('.moot-message-menu');if(menu)queueMicrotask(()=>{
+      const restore=!app.modal&&menu.querySelector('.msg-actions')?.contains(document.activeElement);
+      closeMenu(menu);if(restore&&menu.isConnected)menu.querySelector('summary')?.focus({preventScroll:true});
+    });}
   },true);
   log.addEventListener('toggle',e=>{
-    if(e.target.matches?.('.moot-message-menu[open]'))closeMenus(e.target);
+    const menu=e.target.closest?.('.moot-message-menu');if(!menu)return;
+    if(e.target===menu){if(menu.open){closeMenus(menu);revealMenu(menu);}else{const panel=menu.querySelector('.msg-actions');if(popoverOpen(panel))panel.hidePopover();for(const nested of menu.querySelectorAll('details[open]'))nested.open=false;}}
+    else if(menu.open){const panel=menu.querySelector('.msg-actions');if(popoverOpen(panel))requestAnimationFrame(()=>positionMenu(menu,panel));}
   },true);
   function clearGesture(){if(gesture?.timer)clearTimeout(gesture.timer);if(gesture?.row)gesture.row.classList.remove('moot-swiping');gesture=null;}
   const canAct=g=>g&&active(v,g.thread)&&g.row.isConnected&&!app.modal&&g.row.querySelector('.moot-message-menu');
@@ -2333,19 +2373,25 @@ function bindRoot(v){
     else closeMenus(row.querySelector('.moot-message-menu'));
   });
   root.addEventListener('pointerdown',e=>{
-    suppressTap=null;
-    if(!e.target.closest('.msg[data-msg-id]'))closeMenus();
-  },{passive:true});
+    suppressTap=null;outsideDismiss=null;
+    const menu=log.querySelector('.moot-message-menu[open]');
+    if(menu&&!menu.contains(e.target)){
+      const panel=menu.querySelector('.msg-actions');const overlay=popoverOpen(panel);closeMenu(menu);
+      if(overlay){outsideDismiss={until:performance.now()+700};e.preventDefault();e.stopPropagation();}
+    }
+  },true);
   log.addEventListener('scroll',()=>{
     const t=v.selected;if(!active(v,t))return;
     rememberScroll(v,t);scheduleRead(v,t);
+    const menu=log.querySelector('.moot-message-menu[open]'),panel=menu?.querySelector('.msg-actions');
+    if(popoverOpen(panel))requestAnimationFrame(()=>positionMenu(menu,panel));
   },{passive:true});
   root.querySelector('.moot-chat').addEventListener('keydown',e=>{
     if(e.key!=='Escape'||app.modal)return;
     // Leave Escape to the composing textarea instead of popping the mobile thread.
     if(e.target===input&&(e.isComposing||e.keyCode===229||v.composition?.input===input))return;
     const menu=e.target.closest('details[open]')||log.querySelector('.moot-message-menu[open]');
-    if(menu){menu.open=false;menu.querySelector('summary')?.focus();e.preventDefault();}
+    if(menu){if(menu.matches('.moot-message-menu'))closeMenu(menu);else menu.open=false;menu.querySelector('summary')?.focus({preventScroll:true});e.preventDefault();}
     else if(v.selected?.details){closeDetails(v,v.selected);e.preventDefault();}
     else if(v.mobileOpen&&isSmall()){back(v);e.preventDefault();}
   });
@@ -2354,6 +2400,7 @@ function back(v,fromHistory=false){
   cancelInitialHistoryRetry(v.selected);
   if(!visible(v))return;
   if(app.modal){closeModal();return;}
+  const openedMenu=v.root.querySelector('.moot-message-menu[open]');if(!fromHistory&&openedMenu){openedMenu.open=false;openedMenu.querySelector('summary')?.focus({preventScroll:true});return;}
   if(!fromHistory&&isSmall()&&['thread','meeting'].includes(mobileEntry()?.kind)){for(const menu of v.root.querySelectorAll('.moot-message-menu[open]'))menu.open=false;history.back();return;}
   if(v.selected?.id==='room'&&v.meetingReplyReturn) {
     const returnToMeetings=v.meetingReplyReturn;
@@ -2372,7 +2419,7 @@ function back(v,fromHistory=false){
 function showDialog(label,html){
   const contextual=['Account','Add contact','Add bot','Invitation ready'].includes(label);
   const close=contextual?`<button type="button" class="om-dialog-close" data-action="close-modal" aria-label="Close">${closeIcon}</button>`:'<button type="button" class="btn btn-soft" data-action="close-modal">Close</button>';
-  openModal(`<div class="modal-head"><h2>${esc(label)}</h2>${close}</div><div class="modal-body moot-modal${contextual?' om-contextual-dialog':''}">${html}</div>`,{label});}
+  openModal(`<div class="modal-head${contextual?'':' moot-dialog-head'}"><h2>${esc(label)}</h2>${close}</div><div class="modal-body moot-modal${contextual?' om-contextual-dialog':''}">${html}</div>`,{label});}
 // These are separate native operations, not tagged chat messages. Do not
 // copy the ordinary composer into them or use an arbitrary display name as
 // a confidential recipient. The existing endpoints do not offer idempotent
@@ -5176,7 +5223,7 @@ export function chatPreviewAction(e){
         const results=el.closest('#moot-results');
         t.returnFiles=null;
         t.returnSearch={term:results?.dataset.query||'',cursors:JSON.parse(results?.dataset.cursors||'[null]'),id:Number(el.dataset.id)};
-        closeModal();t.reviewingJump=true;paintHeading(v);void reload(v,t,Number(el.dataset.id));
+        closeModal();t.reviewingJump=true;paintHeading(v);void reload(v,t,Number(el.dataset.id),false,false,false,false,false,true);
       }
       break;
     case 'close-details': if(t)closeDetails(v,t);break;
@@ -5229,7 +5276,7 @@ export function chatPreviewAction(e){
     case 'forward-message': if(t)forwardDialog(v,t,t.messages.find(m=>m.id===Number(el.dataset.id)));break;
     case 'from-info-search': if(t){closeModal();searchDialog(v,t);}break;
     case 'jump-message':
-      if(t){closeModal();if(el.classList.contains('moot-quote'))void openOriginalQuote(v,t,Number(el.dataset.id));else{t.reviewingJump=true;void reload(v,t,Number(el.dataset.id));}}break;
+      if(t){closeModal();if(el.classList.contains('moot-quote'))void openOriginalQuote(v,t,Number(el.dataset.id));else{t.reviewingJump=true;void reload(v,t,Number(el.dataset.id),false,false,false,false,false,true);}}break;
     case 'copy-message': {
       const message=t?.messages.find(m=>m.id===Number(el.dataset.id)&&!m.deleted_at);
       if(message) {

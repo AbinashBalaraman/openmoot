@@ -532,6 +532,8 @@ function renderChatAttachment(m, readOnly) {
     (a.preview_kind!=='none'?'<button type="button" class="btn btn-soft" data-chat-action="preview-chat-file" data-id="'+m.id+'" aria-label="Preview '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Preview</button>':'')+
     '<button type="button" class="btn btn-soft" data-chat-action="download-chat-file" data-id="'+m.id+'" aria-label="Download '+esc(a.name)+'"'+(readOnly?' disabled':'')+'>Download</button></div></div>';
 }
+const messageActionPaths={reply:'M9 10 4 15l5 5 M4 15h10a6 6 0 0 0 6-6V6','reply-private':'M8 9 3 14l5 5 M3 14h7 M15 12h6v7h-6z M16 12V9a2 2 0 0 1 4 0v3',react:'M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0 M9 10h.01 M15 10h.01 M9 15q3 3 6 0','copy-message':'M8 8h12v13H8z M16 8V3H3v13h5','save-message':'M6 4h12v17l-6-4-6 4z','forward-message':'M15 5l6 6-6 6 M21 11h-8a8 8 0 0 0-8 8','forward-file':'M5 3h8l5 5v5 M13 3v5h5 M5 3v18h7 M14 16h7 M18 13l3 3-3 3','select-forward-messages':'M4 5h16v14H4z M8 12l3 3 5-6',pin:'M8 4h8l-1 6 4 4H5l4-4z M12 14v7','chat-linked-tasks':'M10 7l2-2a4 4 0 0 1 6 6l-2 2 M14 17l-2 2a4 4 0 0 1-6-6l2-2 M9 15l6-6','chat-create-source-task':'M7 4h13v17H7z M4 7v11 M11 12h6 M14 9v6','edit-msg':'m4 20 4-1 11-11-3-3L5 16z M14 7l3 3','message-info':'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 11v6 M12 7h.01','report-message':'M5 21V4 M5 4h13l-2 4 2 4H5','direct-block-dialog':'M12 3 20 6v6c0 4-4 7-8 9-4-2-8-5-8-9V6z M9 12l2 2 4-4','delete-msg':'M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7'};
+function decorateMessageActions(html){return html.replace(/(<(?:button|summary)\b[^>]*class="msg-action"[^>]*>)([^<]+)(<\/(?:button|summary)>)/g,(all,open,label,close)=>{const key=open.startsWith('<summary')?'react':open.match(/data-chat-action="([^"]+)"/)?.[1]||open.match(/data-action="([^"]+)"/)?.[1];const d=messageActionPaths[key];return d?`${open}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${label}${close}`:all;});}
 export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSource = false, parents = state.messages, bubble = false, direct = false, readOnly = false, allowReply = true, allowEdit = true, allowForward = true, allowPrivateReply = false, canModerate, voteStatus = null, reactionStatus = null, personalSavedAvailable = false, personalSaved = false, personalSaveBusy = false, mentionContacts = null, replySourceState = null, batchForwardAvailable = false, batchForwardPending = false, fileForwardAvailable = false, directBlockAvailable = false, reportAvailable = false } = {}) {
   const viewer = state.viewer || {};
   const you = m.author_id && m.author_id === viewer.id;
@@ -582,28 +584,29 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
 
   let actions = '';
   if (!deleted && readOnly) {
-    if (bubble) actions = `<details class="moot-message-menu"><summary aria-label="Message actions">⋯</summary><div class="msg-actions"><button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${copyOriginal?'Copy original text':file?'Copy text':'Copy'}</button>${you?`<button type="button" class="msg-action" data-chat-action="message-info" data-id="${m.id}">Message info</button>`:""}</div></details>`;
+    if (bubble) actions = `<details class="moot-message-menu"><summary aria-label="Message actions">⋯</summary><div class="msg-actions" popover="manual" role="group" aria-label="Message actions"><button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${copyOriginal?'Copy original text':file?'Copy text':'Copy'}</button>${you?`<button type="button" class="msg-action" data-chat-action="message-info" data-id="${m.id}">Message info</button>`:""}</div></details>`;
   } else if (!deleted) {
-    const emojis = (state.reactions_allowed || []).map((e) => {
+    const reactionButtons = (state.reactions_allowed || []).map((e) => {
       const mine=(m.your_reactions||[]).includes(e);
       return `<button type="button" class="msg-action msg-action--emoji${mine?' is-mine':''}" data-action="react" data-id="${m.id}" data-emoji="${esc(e)}" data-reaction-expected="${mine}" aria-pressed="${mine}" aria-label="${mine?'Remove reaction':'React'} ${esc(e)}"${reactionStatus?.blocked?' disabled':''}>${esc(e)}</button>`;
-    }).join('');
+    });
+    const quick=bubble?reactionButtons.slice(0,5).join(''):'';
+    const emojis=(bubble?reactionButtons.slice(5):reactionButtons).join('');
     const canDelete = you || (canModerate ?? (viewer.role === 'owner'));
     const isDm = thread === 'dm';
-    actions =
-      (bubble ? '<details class="moot-message-menu"><summary aria-label="Message actions">⋯</summary><div class="msg-actions">' : '<div class="msg-actions">') +
-      (!allowReply||isDm && !bubble ? '' : `<button type="button" class="msg-action" data-action="reply" data-id="${m.id}">Reply</button>`) +
+    const reply = (!allowReply||isDm && !bubble ? '' : `<button type="button" class="msg-action" data-action="reply" data-id="${m.id}">Reply</button>`);
+    const forward = (bubble && allowForward && !m.poll && ['chat','dm','forward','message','reply'].includes(m.kind)
+        ? `<button type="button" class="msg-action" data-chat-action="forward-message" data-id="${m.id}">Forward</button>` : '');
+    const secondary =
       (bubble && allowPrivateReply ? '<button type="button" class="msg-action" data-chat-action="reply-private" data-id="'+m.id+'">Reply privately</button>' : '') +
-      `<details class="react-menu"><summary class="msg-action">React +</summary><div class="react-pop" role="group" aria-label="Pick a reaction">${emojis}</div></details>` +
+      (emojis?`<details class="react-menu"><summary class="msg-action">${quick?'More reactions':'React +'}</summary><div class="react-pop" role="group" aria-label="Pick a reaction">${emojis}</div></details>`:'') +
       (bubble ? `<button type="button" class="msg-action" data-chat-action="copy-message" data-id="${m.id}">${copyOriginal?'Copy original text':file?'Copy text':'Copy'}</button>` : '') +
-      (bubble && allowForward && !m.poll && ['chat','dm','forward','message','reply'].includes(m.kind)
-        ? `<button type="button" class="msg-action" data-chat-action="forward-message" data-id="${m.id}">Forward</button>` : '') +
       (bubble && allowForward && fileForwardAvailable && file && !file.voice_note
         ? `<button type="button" class="msg-action" data-chat-action="forward-file" data-id="${m.id}">${batchForwardPending?'Check previous forward':'Forward file'}</button>` : '') +
       (bubble && allowForward && batchForwardAvailable && !m.poll && ['chat','dm','forward','message','reply'].includes(m.kind)
         ? `<button type="button" class="msg-action" data-chat-action="select-forward-messages" data-id="${m.id}">${batchForwardPending?'Check previous forward':'Select messages'}</button>` : '') +
       (bubble&&personalSavedAvailable?`<button type="button" class="msg-action" data-chat-action="save-message" data-id="${m.id}" data-saved="${!personalSaved}"${personalSaveBusy?' disabled':''}>${personalSaved?'Remove saved message':'Save message'}</button>`:'') +
-      `<span class="react-sep" aria-hidden="true"></span>` +
+      (!bubble?`<span class="react-sep" aria-hidden="true"></span>`:'') +
       ((canModerate!==false) && (!isDm || bubble) && (m.kind !== 'meeting-summary' || viewer.role === 'owner')
         ? `<button type="button" class="msg-action" data-action="pin" data-id="${m.id}" data-pinned="${m.pinned ? '1' : '0'}">${m.pinned ? 'Unpin' : 'Pin'}</button>`
         : '') +
@@ -615,10 +618,17 @@ export function renderMessage(state, m, { nowMs, thread = 'room', allowTaskSourc
       (canDelete && m.kind !== 'meeting-summary' ? `<button type="button" class="msg-action" data-action="delete-msg" data-id="${m.id}">Delete</button>` : '') +
       (bubble && you ? `<button type="button" class="msg-action" data-chat-action="message-info" data-id="${m.id}">Message info</button>` : '') +
       (bubble && reportAvailable ? `<button type="button" class="msg-action" data-chat-action="report-message" data-id="${m.id}">Report message</button>` : '') +
-      (bubble && directBlockAvailable && !you ? `<button type="button" class="msg-action" data-chat-action="direct-block-dialog">Direct message safety</button>` : '') +
-      `</div>${bubble ? '</details>' : ''}`;
+      (bubble && directBlockAvailable && !you ? `<button type="button" class="msg-action" data-chat-action="direct-block-dialog">Direct message safety</button>` : '');
+    if(bubble) {
+      const more=secondary?`<details class="moot-more-menu"><summary class="moot-more-trigger msg-action" aria-label="More message actions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01 M12 12h.01 M19 12h.01"/></svg>More</summary><div class="moot-secondary-actions" role="group" aria-label="More message actions">${secondary}</div></details>`:'';
+      actions='<details class="moot-message-menu"><summary aria-label="Message actions">⋯</summary><div class="msg-actions moot-context-menu" popover="manual" role="group" aria-label="Message actions">'+
+        (quick?`<div class="moot-quick-reactions" role="group" aria-label="Quick reactions">${quick}</div>`:'')+reply+forward+more+'</div></details>';
+    } else {
+      actions='<div class="msg-actions">'+reply+secondary+'</div>';
+    }
   }
 
+  if(bubble&&actions)actions=decorateMessageActions(actions);
   const requestLine = !deleted && m.kind === 'request' ? renderRequestLine(state, m, { compact: thread !== 'room', readOnly }) : '';
   // Only the native authorized message page marks linked work. Full app
   // state can be stale while chat stays mounted. The picker always verifies
