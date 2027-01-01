@@ -31,6 +31,7 @@ mod chat_attachments;
 mod voice_notes;
 mod coordination;
 mod db;
+mod dirty_epoch;
 mod owner_migration;
 mod review_schema;
 mod engine;
@@ -137,6 +138,8 @@ fn claim_attempt_cache_is_scoped_bounded_and_expires() {
 
 struct Ctx {
     engine: Mutex<Engine>,
+    wait_epoch: Arc<dirty_epoch::DirtyEpoch>,
+    wait_signal_enabled: std::sync::atomic::AtomicBool,
     event_cursor_key: std::sync::OnceLock<Option<[u8;32]>>,
     event_cursor_path: Option<PathBuf>,
     claim_attempts: Mutex<ClaimAttempts>,
@@ -677,6 +680,8 @@ fn build_ctx(opts: &ServeOpts) -> Result<Boot, String> {
     Ok(Boot {
         ctx: Ctx {
             engine: Mutex::new(engine),
+            wait_epoch: Arc::new(dirty_epoch::DirtyEpoch::default()),
+            wait_signal_enabled: std::sync::atomic::AtomicBool::new(false),
             event_cursor_key:Default::default(),
             event_cursor_path,
             claim_attempts: Mutex::default(),
@@ -850,17 +855,7 @@ fn serve(opts: ServeOpts) -> Result<(), String> {
     let shared = Arc::new(boot.ctx);
     meeting_clip::start_cleanup(&shared);
     package_http::start_cleanup(&shared);
-    let timer_ctx = shared.clone();
-    // Advance local schedules even with no browser or MCP client connected.
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(1));
-        let Ok(engine) = timer_ctx.engine.lock() else { break };
-        if engine.tick(engine.now(), false).is_err() {
-            eprintln!("OpenMoot: background tick failed; will retry.");
-            drop(engine);
-            std::thread::sleep(std::time::Duration::from_secs(4));
-        }
-    });
+    start_wait_timer(&shared)?;
     for req in server.incoming_requests() {
         // A modern Events streaming hint has an independent bounded budget;
         // the body and authorization are still validated by the request worker.
@@ -1992,6 +1987,93 @@ fn dispatch_api(
 
 const MAX_CONCURRENT_WAITS: usize = 32;
 static WAIT_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static FAST_PARKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+struct FastParkPermit;
+impl FastParkPermit {
+    fn new() -> Self {
+        FAST_PARKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self
+    }
+}
+impl Drop for FastParkPermit {
+    fn drop(&mut self) {
+        FAST_PARKED.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+// The SQLite connection is owned by the same Engine mutex on all request
+// paths. The commit hook runs inside that mutex BEFORE commit completion;
+// it sends only a conservative dirty signal, not data. A waiter must acquire
+// Engine again before reading, so a failed/rolled-back commit may only cause
+// an extra authoritative read. A single timer samples data_version for other
+// SQLite connections and maintains the existing tick cadence during waits.
+// If the sampler is unavailable, keep the original full polling route.
+fn start_wait_timer(shared: &Arc<Ctx>) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+    let initial_version = {
+        let engine = shared.engine.lock().map_err(|_| "Wait timer initialization unavailable.")?;
+        // The signal path's clock proof below applies to real-clock intervals.
+        // Keep virtual-clock behavior on the original path.
+        if shared.demo || engine.offset_ms != 0 || cfg!(feature = "sqlite-sqlcipher") {
+            None
+        } else {
+            let version: rusqlite::Result<i64> =
+                engine.conn.query_row("PRAGMA data_version", [], |r| r.get(0));
+            if version.is_ok() {
+                let epoch = shared.wait_epoch.clone();
+                engine.conn.commit_hook(Some(move || {
+                    let _ = epoch.notify_dirty();
+                    false
+                }));
+            }
+            version.ok()
+        }
+    };
+    let enabled = initial_version.is_some();
+    let timer_ctx = shared.clone();
+    std::thread::Builder::new().name("openmoot-wait-timer".into()).spawn(move || {
+        let mut next_background = Instant::now() + Duration::from_secs(1);
+        let mut data_version = initial_version;
+        loop {
+            let delay = next_background.saturating_duration_since(Instant::now());
+            std::thread::sleep(delay.min(Duration::from_millis(150)));
+            let periodic = Instant::now() >= next_background;
+            let fast_waits = timer_ctx.wait_signal_enabled.load(Ordering::Acquire)
+                && FAST_PARKED.load(Ordering::Relaxed) != 0;
+            if !periodic && !fast_waits { continue }
+            let Ok(engine) = timer_ctx.engine.lock() else {
+                timer_ctx.wait_epoch.shutdown(); break;
+            };
+            if periodic { next_background = Instant::now() + Duration::from_secs(1); }
+            if timer_ctx.wait_signal_enabled.load(Ordering::Acquire) {
+                let current: rusqlite::Result<i64> =
+                    engine.conn.query_row("PRAGMA data_version", [], |r| r.get(0));
+                match current {
+                    Ok(v) => {
+                        if data_version.replace(v) != Some(v) { let _ = timer_ctx.wait_epoch.notify_dirty(); }
+                    }
+                    Err(_) => {
+                        timer_ctx.wait_signal_enabled.store(false, Ordering::Release);
+                        let _ = timer_ctx.wait_epoch.notify_dirty();
+                    }
+                }
+            }
+            // As before, tick() itself throttles completed schedule sweeps.
+            // One sampler substitutes for per-wait tick calls while parked.
+            if engine.tick(engine.now(), false).is_err() {
+                eprintln!("OpenMoot: background tick failed; will retry.");
+                timer_ctx.wait_signal_enabled.store(false, Ordering::Release);
+                let _ = timer_ctx.wait_epoch.notify_dirty();
+                drop(engine);
+                std::thread::sleep(Duration::from_secs(4));
+                next_background = Instant::now();
+            }
+        }
+    }).map_err(|_| "Could not start background wait timer.".to_string())?;
+    shared.wait_signal_enabled.store(enabled, Ordering::Release);
+    Ok(())
+}
 struct WaitPermit;
 impl Drop for WaitPermit {
     fn drop(&mut self) {
@@ -2054,7 +2136,8 @@ fn wait_for_changes(
         let next_after = messages.last().and_then(|v| v["id"].as_i64()).unwrap_or(after);
         let inbox = inbox_after.map(|id| e.list_inbox(&room.id, &member.id, None, Some(id), Some(50))).transpose()?;
         let inbox_changed = inbox.as_ref().and_then(|v| v["items"].as_array()).is_some_and(|items| !items.is_empty());
-        let meeting = e.get_meeting_state(&room.id, e.now())?;
+        let meeting_now = e.now();
+        let meeting = e.get_meeting_state(&room.id, meeting_now)?;
         let fingerprint = meeting_fingerprint(&meeting);
         let meeting_changed = meeting_at_start.get_or_insert_with(|| fingerprint.clone()) != &fingerprint;
         let handoff = ready_after.map(|after| mcp::ready_wait_snapshot(&e, &room, &member, after)).transpose()?;
@@ -2074,6 +2157,26 @@ fn wait_for_changes(
             if let Some(handoff) = handoff { out["ready_handoff"] = handoff; }
             return Ok((out, room_headers(&e, &room.id)));
         }
+        // Native keys have no time-based expiry in resolve_token. OAuth,
+        // capability links, and ready-handoff requests retain original full
+        // polling, including their subsecond lease/expiry checks. A virtual
+        // clock also retains the old path. For eligible waits, all time-only
+        // meeting fingerprint transitions are at integral seconds: local day
+        // boundaries, scheduled synthetic check-in close (zoned_to_utc),
+        // while database-driven opens/closes notify via the sampler. The
+        // seconds comparison is intentionally polled at the old 150ms
+        // cadence in userspace, with no database or auth result cache.
+        let wall_second = meeting_now.timestamp();
+        let ticket = if resource_grant.is_none() && link_credential.is_none()
+            && ready_after.is_none() && !ctx.demo && e.offset_ms == 0
+            && ctx.wait_signal_enabled.load(Ordering::Acquire)
+        {
+            // Capturing after the read is safe specifically while holding
+            // Engine: all internal mutation and external sampler publication
+            // use that mutex. External changes during/after this read have
+            // not yet been sampled, and will trigger the next version check.
+            ctx.wait_epoch.ticket().ok()
+        } else { None };
         drop(e);
         if permit.is_none() {
             WAIT_COUNT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
@@ -2081,7 +2184,29 @@ fn wait_for_changes(
             }).map_err(|_| AppError::new(503, "Too many pending waits. Retry shortly."))?;
             permit = Some(WaitPermit);
         }
-        std::thread::sleep(deadline.saturating_duration_since(Instant::now()).min(Span::from_millis(150)));
+        if let Some(ticket) = ticket {
+            let _fast = FastParkPermit::new();
+            loop {
+                if !ctx.wait_signal_enabled.load(Ordering::Acquire)
+                    || Utc::now().timestamp() != wall_second {
+                    break;
+                }
+                let due = Instant::now() + Span::from_millis(150);
+                match ctx.wait_epoch.park_until(ticket, deadline, due) {
+                    dirty_epoch::Wake::RecheckDue => continue,
+                    // All other outcomes immediately redo full authoritative
+                    // identity, visibility, meeting/cursor evaluation, even
+                    // after timeout. Neither signal nor timer is a response.
+                    dirty_epoch::Wake::Shutdown | dirty_epoch::Wake::WrongSource => {
+                        ctx.wait_signal_enabled.store(false, Ordering::Release);
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        } else {
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()).min(Span::from_millis(150)));
+        }
     }
 }
 
@@ -2511,6 +2636,8 @@ fn cmd_smoke() -> Result<(), String> {
     seed::seed_demo(&engine, engine.now(), "Asia/Kolkata").map_err(|e| format!("seed: {}", e))?;
     let ctx = Arc::new(Ctx {
         engine: Mutex::new(engine),
+        wait_epoch: Arc::new(dirty_epoch::DirtyEpoch::default()),
+        wait_signal_enabled: std::sync::atomic::AtomicBool::new(false),
         event_cursor_key:Default::default(),
         event_cursor_path:None,
         claim_attempts: Mutex::default(),
